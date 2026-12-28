@@ -105,6 +105,8 @@ enum PluginImportKind {
   binary, // binary/binary-runtime 组件包 → BinaryPluginManager（运行中需先停）
   agentUi, // agent-ui 资源包 → www 解压 agent_ui/
   soPack, // so 载体组件包（mpv/qjs/fjs）→ files 落盘
+  dexPack, // dex 载体组件包（jar 爬虫引擎：根 classes*.dex + libs）→ plugins/jar
+  vpmPack, // VPM 模块包（根 manifest.json+signature.sig+signer.pub 三件套）→ VpmPluginManager（仅 Android）
   sourcePack, // 源码包（source.json / 裸 dr2|dr3|hipy|js）→ 解压 spider/
   livePack, // 电视源包（裸 JSON lives）→ liveProfiles + 启用
   serverPack, // 服务包（zip + 根部 server.json）→ server/node + 服务配置
@@ -139,6 +141,14 @@ abstract final class PluginCenter {
   /// 网关 /agent-ui/* 从该目录静态托管
   static const agentUiDirName = AgentUiPluginDescriptor.dir;
 
+  /// dex 载体插件目录名（JAR 爬虫引擎：plugins/jar/，dex + libs + plugin.json；
+  /// 宿主 JarSpiderHost 同路径读取；用户 jar 缓存在 files/jar_cache，
+  /// 不随插件目录清理）
+  static const jarDirName = JarPluginDescriptor.dir;
+
+  /// 包根任意段 dex 名（classes.dex / classes2.dex …；`assets/` 等目录内不算）
+  static final _rootDexReg = RegExp(r'^classes\d*\.dex$');
+
   /// so 文件名特征 → 插件目录名（installFromFile 自动路由用）。
   /// 新增 so 载体插件时在此登记特征（目录名与对应 Descriptor.filesDir 同源）。
   static const _soDirRoutes = <String, String>{
@@ -151,6 +161,51 @@ abstract final class PluginCenter {
   /// 树，见 QjsPluginManager.assetLibDirs）——包带 source.json manifest 走
   /// 显式声明路径，此处仅供裸包身份判定兜底。
   static const _sourcePackDirs = {'dr2', 'dr3', 'hipy', 'js', 'catLib'};
+
+  /// dex 载体（JAR 爬虫引擎）身份终判（1.3.31）。
+  ///
+  /// 市场里 `.apk` 形态的 import 插件（MPV 内核 / QJS 引擎 / Agent UI）
+  /// 同样是 zip 且包根带 `classes.dex`，但它们是可直接安装的 APK
+  /// （AndroidManifest.xml / resources.arsc / META-INF）。旧判定只看
+  /// `rootDex.isNotEmpty`，会把它们全部当成 dex 载体装进 `plugins/jar/`：
+  /// 目标插件没落盘（市场仍显示「安装」），还覆盖 jar 引擎自己的
+  /// classes.dex。有 plugin.json 时按 PLUGIN-MODEL-V2 身份判定
+  /// （kind=jar-spider / component=jar）；无元数据的旧包沿用
+  /// 「包根 dex + 非 APK 形态」兼容识别。
+  static bool isDexSpiderPack({
+    required bool hasRootDex,
+    required PluginMeta meta,
+    required Iterable<String> entryNames,
+  }) {
+    if (!hasRootDex) return false;
+    final names = entryNames is Set<String> ? entryNames : entryNames.toSet();
+    if (names.contains('AndroidManifest.xml') ||
+        names.contains('resources.arsc') ||
+        names.any((n) => n.startsWith('META-INF/'))) {
+      return false;
+    }
+    if (meta.kind.isNotEmpty || meta.component.isNotEmpty) {
+      return meta.kind == 'jar-spider' || meta.component == 'jar';
+    }
+    return true;
+  }
+
+  /// VPM 模块包身份判定（纯逻辑，可离线单测）：包根三件套
+  /// `manifest.json` + `signature.sig` + `signer.pub` 齐全即 VPM 包。
+  ///
+  /// 必须在 dexPack 判定之前拦截——.vpm 包内同样带根 classes*.dex，
+  /// 旧链会把它误判 dex 载体装进 plugins/jar 覆盖 jar 引擎。备份包只有
+  /// 根 manifest.json（无签名两件套），不会被误判。条目名归一 `\` 与
+  /// 前导 `./`（部分打包工具产物形态）；子目录内的同名文件不算。
+  static bool isVpmPackEntries(Iterable<String> entryNames) {
+    final names = <String>{
+      for (final n in entryNames)
+        n.replaceAll('\\', '/').replaceFirst(RegExp(r'^\./'), ''),
+    };
+    return names.contains('manifest.json') &&
+        names.contains('signature.sig') &&
+        names.contains('signer.pub');
+  }
 
   static Future<Directory> filesPluginDir({String plugin = pluginDirName}) async {
     final base = await getApplicationSupportDirectory();
@@ -168,6 +223,46 @@ abstract final class PluginCenter {
   static Future<bool> detectAgentUiInstall() async {
     final dir = await filesPluginDir(plugin: agentUiDirName);
     return File('${dir.path}/index.html').existsSync();
+  }
+
+  /// dex 载体插件（JAR 爬虫引擎）是否已安装：plugins/jar/ 下任一
+  /// classes*.dex 存在即视为完整（宿主 JarSpiderHost 同判据）
+  static Future<bool> detectJarInstall() async {
+    try {
+      final dir = await filesPluginDir(plugin: jarDirName);
+      if (!dir.existsSync()) return false;
+      return dir.listSync().any(
+            (e) =>
+                e is File &&
+                _rootDexReg.hasMatch(e.path.split(Platform.pathSeparator).last) &&
+                _dexLooksLikeJarBridge(e),
+          );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 1.3.31 自愈：旧宿主（≤1.3.30）会把 `.apk` 形态的 import 插件误装进
+  /// `plugins/jar/`，覆盖 jar 引擎的 classes.dex。校验 dex 内 jar 桥类特征串，
+  /// 让被污染的目录判为「未安装」——市场/插件页才会提示重新导入 jar 引擎。
+  /// dex 的 string_ids 是 MUTF-8 明文，无需解析 dex 结构，子序列匹配即可。
+  static bool _dexLooksLikeJarBridge(File f) {
+    try {
+      final bytes = f.readAsBytesSync();
+      final needle = utf8.encode('Lcom/dsplayer/plugin/jar/JarSpiderBridge;');
+      final n = needle.length;
+      outer:
+      for (var i = 0; i + n <= bytes.length; i++) {
+        if (bytes[i] != needle[0]) continue;
+        for (var j = 1; j < n; j++) {
+          if (bytes[i + j] != needle[j]) continue outer;
+        }
+        return true;
+      }
+      return false;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Android ABI 目录词表（soEntryOf 识别与 32 位补位包/包内 abis 校验共用）
@@ -255,6 +350,15 @@ abstract final class PluginCenter {
         soEntries[name.replaceAll('\\', '/').split('/').last] = content;
       }
     }
+    // VPM 模块包防绕过：三件套齐全的包绝不走组件安装链（包内根 dex 会被
+    // 下方 dex 载体判定截胡装进 plugins/jar）。VPM 安装必须经
+    // VpmPluginManager 的预检→信任确认→install 流程（签名信任不可跳过），
+    // 直调本方法的自动化/市场链路在此明确拒绝。
+    if (isVpmPackEntries(allEntries.keys)) {
+      throw const FormatException(
+        '这是 VPM 模块包，请在插件中心「模块」页导入（需确认签名信任）',
+      );
+    }
     // —— 防呆（2026-09-09）：按元数据与内容特征拦截不可导入的插件 ——
     final meta = PluginMeta.parse(metaRaw);
     // binary 最高优先级：先于 so 特征/agent 路由判定（设计 §3.1），
@@ -272,6 +376,21 @@ abstract final class PluginCenter {
         metaRaw: metaRaw!,
       );
       return (installed: r.installed, version: r.version, name: meta.name);
+    }
+    // dex 载体插件（JAR 爬虫引擎，市场条目 `jar`）：包根 classes*.dex +
+    // lib/<abi>/*.so → plugins/jar/。**优先于 so 载体判定**——包内 lib/ 只是
+    // 插件自身的 native 依赖（quickjs wrapper），不是可 dlopen 的 so 组件。
+    final rootDex = <String, List<int>>{
+      for (final e in allEntries.entries)
+        if (!e.key.contains('/') && _rootDexReg.hasMatch(e.key)) e.key: e.value,
+    };
+    if (isDexSpiderPack(
+      hasRootDex: rootDex.isNotEmpty,
+      meta: meta,
+      entryNames: allEntries.keys,
+    )) {
+      final r = await _installDexEntries(rootDex, allEntries, metaRaw);
+      return (installed: r.installed, version: r.version, name: '');
     }
     if (meta.installMode == 'apk') {
       throw FormatException(
@@ -342,6 +461,47 @@ abstract final class PluginCenter {
     return (installed: soEntries.length, version: meta.version, name: '');
   }
 
+  /// dex 载体插件落盘（JAR 爬虫引擎）：plugins/jar/ 下写任意段 classes*.dex、
+/// 按**宿主进程 ABI** 提取的 so（`libs/<name>.so`，插件自身 System.loadLibrary
+/// 的搜索路径）、随包 plugin.json。覆盖安装保留历史 `jars/` 子目录与
+/// `opt/`（DexClassLoader 优化目录），其余旧产物先清（防缺类残留混跑）；
+/// 用户 jar 缓存在 files/jar_cache，不在本目录内。
+  static Future<({int installed, String version})> _installDexEntries(
+    Map<String, List<int>> dexEntries,
+    Map<String, List<int>> allEntries,
+    String? metaRaw,
+  ) async {
+    final dir = await filesPluginDir(plugin: jarDirName);
+    if (dir.existsSync()) {
+      for (final e in dir.listSync()) {
+        final name = e.path.split(Platform.pathSeparator).last;
+        if (name == 'jars' || name == 'opt') continue;
+        try {
+          e.deleteSync(recursive: true);
+        } catch (_) {}
+      }
+    } else {
+      dir.createSync(recursive: true);
+    }
+    var count = 0;
+    dexEntries.forEach((name, data) {
+      File('${dir.path}/$name').writeAsBytesSync(data, flush: true);
+      count++;
+    });
+    final hostAbi = DeviceAbis.processAbi() ?? 'arm64-v8a';
+    final libs = Directory('${dir.path}/libs')..createSync(recursive: true);
+    for (final e in allEntries.entries) {
+      final so = soEntryOf(e.key);
+      if (so == null || so.$1 != hostAbi) continue;
+      File('${libs.path}/${so.$2}').writeAsBytesSync(e.value, flush: true);
+      count++;
+    }
+    if (metaRaw != null) {
+      File('${dir.path}/plugin.json').writeAsStringSync(metaRaw, flush: true);
+    }
+    return (installed: count, version: PluginMeta.parse(metaRaw).version);
+  }
+
   /// so 文件名 → 路由插件目录名（installFromFile 与 inspectImport 共用，
   /// 防双写腐化）；无命中返回 null（调用方走 mpv 默认）
   static String? routeSoTarget(Iterable<String> soNames) {
@@ -393,7 +553,9 @@ abstract final class PluginCenter {
     }
     String? metaRaw;
     final soNames = <String>[];
+    final rootDex = <String>[];
     final tops = <String>{};
+    final names = <String>{};
     var hasWww = false;
     var hasSourceJson = false;
     var hasServerJson = false;
@@ -401,6 +563,7 @@ abstract final class PluginCenter {
     for (final f in archive) {
       if (!f.isFile) continue;
       final name = f.name;
+      names.add(name);
       if (name == 'source.json') {
         hasSourceJson = true; // 源码包 manifest（type=source 本地形态）
       } else if (name == 'server.json') {
@@ -413,6 +576,11 @@ abstract final class PluginCenter {
         try {
           metaRaw = utf8.decode(f.content as List<int>);
         } catch (_) {}
+        continue;
+      }
+      // dex 载体特征：包根 classes*.dex（assets/ 等子目录不算）
+      if (!name.contains('/') && _rootDexReg.hasMatch(name)) {
+        rootDex.add(name);
         continue;
       }
       if (_agentUiRelPath(name) != null) {
@@ -430,12 +598,24 @@ abstract final class PluginCenter {
       }
       if (name.contains('/')) tops.add(name.split('/').first);
     }
+    // VPM 模块包最优先拦截（先于 dexPack/binary/整合包一切判定）：
+    // .vpm 包内带根 classes*.dex，不拦会被误判 dex 载体装进 jar 目录；
+    // 三件套齐全是强身份信号，不看 plugin.json 元数据。
+    if (isVpmPackEntries(names)) {
+      return (
+        meta: const PluginMeta(kind: 'vpm'),
+        kind: PluginImportKind.vpmPack,
+        soTarget: null,
+        windowsDll: false,
+      );
+    }
     // 源码包身份：根部 manifest 或顶层目录全属本地源集合（裸包无 manifest
     // 只能靠后者识别）
     final sourcePackTops =
         tops.isNotEmpty && tops.every(_sourcePackDirs.contains);
     if (metaRaw == null &&
         soNames.isEmpty &&
+        rootDex.isEmpty &&
         !hasWww &&
         !hasSourceJson &&
         !hasServerJson &&
@@ -454,6 +634,14 @@ abstract final class PluginCenter {
       kind = PluginImportKind.bundlePack;
     } else if (meta.runtimeBinary) {
       kind = PluginImportKind.binary;
+    } else if (isDexSpiderPack(
+      hasRootDex: rootDex.isNotEmpty,
+      meta: meta,
+      entryNames: names,
+    )) {
+      // dex 载体（JAR 爬虫引擎）：根 classes*.dex + 非 APK 形态 + jar 身份，
+      // 优先于 so 载体判定（1.3.31：APK 形态 import 包不再被截胡）
+      kind = PluginImportKind.dexPack;
     } else if (hasServerJson) {
       kind = PluginImportKind.serverPack;
     } else if (hasSourceJson || sourcePackTops) {
@@ -576,10 +764,26 @@ abstract final class PluginCenter {
     return 0;
   }
 
-  /// 卸载 files 来源插件（删除整个插件子目录）
-  static Future<void> uninstall({String plugin = pluginDirName}) async {
+  /// 卸载 files 来源插件（删除整个插件子目录）。
+  /// [keep]：保留的子目录名（JAR 爬虫引擎卸载时保留历史 `jars/` 子目录；
+  /// 用户 jar 缓存在 files/jar_cache，不随插件卸载清理；
+  /// 其余插件传空集 = 整目录删除）。
+  static Future<void> uninstall({
+    String plugin = pluginDirName,
+    Set<String> keep = const {},
+  }) async {
     final dir = await filesPluginDir(plugin: plugin);
-    if (dir.existsSync()) dir.deleteSync(recursive: true);
+    if (!dir.existsSync()) return;
+    if (keep.isEmpty) {
+      dir.deleteSync(recursive: true);
+      return;
+    }
+    for (final e in dir.listSync()) {
+      if (keep.contains(e.path.split(Platform.pathSeparator).last)) continue;
+      try {
+        e.deleteSync(recursive: true);
+      } catch (_) {}
+    }
   }
 
   /// 一键转换：把已安装插件 APK 的 nativeLibraryDir 下的 so 复制到

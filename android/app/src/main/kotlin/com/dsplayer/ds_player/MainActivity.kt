@@ -34,6 +34,9 @@ import com.ryanheise.audioservice.AudioServiceActivity
 import com.dsplayer.ds_player.qjs.QjsEngineBridge
 import com.dsplayer.ds_player.kernel_bridge.FfmpegDecoderLoader
 import com.dsplayer.ds_player.kernel_bridge.KernelBridgeHost
+import com.dsplayer.ds_player.jar_spider.JarSpiderHost
+import com.dsplayer.ds_player.jar_spider.JarStartupPrepare
+import com.dsplayer.ds_player.vpm.VpmHostBridge
 
 // AudioServiceActivity（docs/music/MUSIC-PLAYER-DESIGN.md §八）：音乐前台服务/
 // MediaSession 生命周期宿主基类（audio_service 要求，功能等同 FlutterActivity）
@@ -296,6 +299,14 @@ class MainActivity : AudioServiceActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         engineRef = flutterEngine
+        // 启动期运行环境同步准备（Koreplay feat/arm64-seed-core 的
+        // attachBaseContext → CapabilityBootstrap.install 时序映射）：
+        // 在任何桥注册 / MethodChannel 调用之前同步复核 jar 缓存与壳资源状态，
+        // 登记就绪标志；准备失败只降级、不阻塞冷启动（对齐「插件加载失败
+        // 只当作没有这个能力，不能连累整个启动流程」）。后续注册顺序与
+        // JarStartupPrepare.environmentOrder 一一对应。
+        runCatching { JarStartupPrepare.prepare(this) }
+            .onFailure { JarStartupPrepare.degrade(it) }
         // QJS 引擎进程隔离桥（docs/plugin/QJS-PROCESS-ISOLATION-DESIGN.md §3.1）：
         // 主进程 ↔ :qjs 子进程（bindService + AIDL + DeathRecipient）
         qjsEngineBridge.attach(flutterEngine.dartExecutor.binaryMessenger)
@@ -310,6 +321,11 @@ class MainActivity : AudioServiceActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
             flutterEngine,
         )
+        // JAR 爬虫引擎宿主（市场条目 jar，dex 载体 zip 应用内直装）：
+        // DexClassLoader 加载插件 dex + 任意段 classes*.dex，六方法与代理透传
+        JarSpiderHost.register(this, flutterEngine.dartExecutor.binaryMessenger)
+        // VPM 扩展模块宿主桥（com.dsplayer/vpm_plugin）：注册即初始化宿主并后台加载 lifecycle 模块
+        VpmHostBridge.register(this, flutterEngine.dartExecutor.binaryMessenger)
         // 外部「用 DsPlayer 打开」py 文件（冷启动 intent 也在 Flutter 就绪后补处理）
         PyPluginBridge.handleIncomingIntent(intent)
         // Debug 自动化通道：adb 广播语义指令驱动 app。
@@ -1140,6 +1156,25 @@ class MainActivity : AudioServiceActivity() {
                         result.success(true)
                     }
                     else -> result.notImplemented()
+                }
+            }
+        // 音乐播放页真实频谱（v1.3.9 对照）：只抓本 App 自己的播放会话，
+        // 不新增 RECORD_AUDIO 权限（实现见 SpectrumTap）
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.dsplayer/spectrum")
+            .let { ch ->
+                SpectrumTap.bind(ch)
+                ch.setMethodCallHandler { call, result ->
+                    when (call.method) {
+                        "start" -> {
+                            SpectrumTap.start(this)
+                            result.success(true)
+                        }
+                        "stop" -> {
+                            SpectrumTap.stop()
+                            result.success(true)
+                        }
+                        else -> result.notImplemented()
+                    }
                 }
             }
         // 播放诊断环境快照（docs/player/HARMONY-DIAG-DESIGN.md §4.2）：只读 Build

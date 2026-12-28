@@ -28,6 +28,38 @@
 # 无此问题）。必须保留原名。
 -keep class com.dsplayer.ds_player.kernel_bridge.** { *; }
 
+# JAR 爬虫引擎（市场条目 jar）：IJarSpiderBridge 是本体↔插件 dex 的跨包契约
+# 接口，插件里的 JarSpiderBridge 按原名 implements；R8 改名后 PathClassLoader
+# 委派 parent 找不到原名，会在插件 dex 内自载 stub 接口 → `as IJarSpiderBridge`
+# 抛 ClassCastException（与 kernel_bridge 同款实锤）。宿主类整包 keep。
+-keep class com.dsplayer.ds_player.jar_spider.** { *; }
+
+# CatVod 爬虫基类（官方 v1.4.3 宿主 classes.dex 内置，反编译可复核）：
+# 用户 jar 的 classes.dex 只引用 com.github.catvod.crawler.Spider / SpiderDebug
+# 而不定义它们（AowuShinidie extends Spider，113 个 *Amns extends AowuShinidie），
+# 由宿主 PathClassLoader 在父链末端提供。宿主自身无任何静态引用，release R8
+# full 会按「无引用」整类裁掉 → createSpider 时 ClassNotFoundException。
+-keep class com.github.catvod.crawler.** { *; }
+
+# JAR 爬虫引擎的运行时依赖：用户 jar（含加固 CAT/wexguard 包）内部依赖
+# okhttp/okio/gson/zxing 但自身不带，由宿主依赖提供（gson 2.10.1、
+# okhttp 4.12.0 + 传递依赖 okio、zxing core 3.5.3），类集对齐官方 v1.4.3：
+# 宿主 dex（gson 217、okhttp3 317、okio 107）；引擎插件 dex 另带 291 个
+# com.google.zxing.* 类，与 core-3.5.3.jar 的 291 类逐类完全一致（差集 0）。
+# 壳的 cache/awdatabase.db DexClassLoader 父链只到宿主 PathClassLoader，
+# 看不到引擎插件 dex 里的同名类（扫码登录生成二维码时命中
+# NoClassDefFoundError: Lcom/google/zxing/EncodeHintType;）⇒ 必须宿主自带。
+# release R8 会按「代码无静态引用」整类裁掉，运行期 DexClassLoader 反射到即
+# NoClassDefFoundError，故整包保留。
+-keep class okhttp3.** { *; }
+-keep class okio.** { *; }
+-keep class com.google.gson.** { *; }
+-keep class com.google.zxing.** { *; }
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn com.google.gson.**
+-dontwarn com.google.zxing.**
+
 # FongMi media3 fork 的 ffmpeg 软解（plugin_ffmpeg）：DefaultRenderersFactory 经
 # Class.forName 反射挂载 FfmpegVideo/AudioRenderer，代码无静态引用——R8 缺 keep
 # 会整类删除 → release 静默回落 MediaCodec（仅 release 暴露，debug 不混淆）。
@@ -40,3 +72,13 @@
 # configurations.all exclude 断掉）：R8 解析 datasource 类图时对其 smbj 引用
 # 缺类，-dontwarn 豁免——运行期不走 smb:// scheme 永不触达，DsPlayer 无 SMB 源。
 -dontwarn com.hierynomus.**
+
+# VPM 扩展模块（影视＋ SDK 3-12）：外部 .vpm 的 dex 按原名链接宿主 SDK
+# 契约（com.fongmi.vodplus.module.**）、legado 交互契约与宿主 vpm 包的
+# 页面 Activity/桥类，R8 改名或裁剪都会让模块入口 cast/链接失败
+# （与 kernel_bridge/jar_spider 同款跨包契约问题）。按 SDK consumer-rules
+# 保留公开符号，宿主 vpm 整包保留。
+-keep class com.fongmi.vodplus.module.** { public *; protected *; }
+-keep class com.fongmi.legado.LegadoInteraction** { *; }
+-keep class com.fongmi.legado.LegadoImageRequest { *; }
+-keep class com.dsplayer.ds_player.vpm.** { *; }

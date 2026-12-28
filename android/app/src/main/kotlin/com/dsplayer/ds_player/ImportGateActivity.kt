@@ -11,9 +11,11 @@ import android.widget.CheckBox
 import android.widget.CompoundButton
 import android.widget.TextView
 import android.widget.Toast
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.zip.ZipInputStream
 
 /**
  * 外部导入的中转门（docs/ui/IMPORT-AUTO-ROUTE-DESIGN.md，宿主机制见
@@ -54,6 +56,15 @@ class ImportGateActivity : Activity() {
             "ds", "dr2", "dr3", "js", "hipy", "catvod", "php", "json", "jx", "txt", "html")
         private const val PREF = "import_gate"
         private const val PREF_AUTO = "auto_detect"
+
+        /** 非源类 zip 路由（2026-12）：插件包 / 备份包不落 spider 目录，
+         *  识别后交 Dart 分流（OpenedZipHandler：插件安装到 plugins/、
+         *  备份进恢复预览、整合包与无效包给明确提示） */
+        const val ROUTE_PLUGIN = "plugin"
+        const val ROUTE_BACKUP = "backup"
+        /** VPM 扩展模块包（.vpm）：不落源目录，流拷贝缓存后交 Dart 经
+         *  vpm_plugin 桥 inspect→信任确认→install（原生不解析包内容） */
+        const val ROUTE_VPM = "vpm"
         // 智能安装（2026-10-14）：Dart 侧 Agent 配置标记（原生无引擎读不了
         // Hive，由 Dart 配置变化时经 channel 写入，控制智能安装按钮显隐）
         const val PREF_AI = "ai_configured"
@@ -251,6 +262,17 @@ class ImportGateActivity : Activity() {
                 @Suppress("DEPRECATION")
                 intent.getParcelableExtra(Intent.EXTRA_STREAM)
             }
+        // VPM 模块包：体积可达 512MiB，绝不走下方 readBytes 全量进内存，
+        // 也不需要存储权限（content URI 授权足够）；流拷贝到缓存后交 Dart
+        // 桥做 inspect/信任确认/install，验签与落盘都在 vpm 宿主内完成。
+        if (uri != null) {
+            val earlyName = PyPluginBridge.queryDisplayName(this, uri)
+                ?: uri.lastPathSegment ?: ""
+            if (earlyName.lowercase().endsWith(".vpm")) {
+                handleVpm(uri, earlyName)
+                return
+            }
+        }
         if (uri == null) {
             toast("无效的导入请求")
             Log.d(TAG, "incoming intent without data/stream, ignored")
@@ -408,11 +430,20 @@ class ImportGateActivity : Activity() {
             val langs = LinkedHashSet<String>()
             items.forEach { item ->
                 try {
-                    val route = if (useAuto) item.route
+                    // VPM 包强制应用内安装路由，手选目录也不能把它落源目录
+                    val route = if (useAuto || item.route.lang == ROUTE_VPM) item.route
                     else Route(
                         manual!!, DIRS[manual] ?: item.route.dir, item.route.displayName)
                     val bytes = item.bytes
                     val cleanName = item.name.split('/').last().split('\\').last()
+                    if (route.lang == ROUTE_VPM) {
+                        val dst = writeVpmCache(cleanName, bytes)
+                        com.dsplayer.ds_player.vpm.VpmHostBridge
+                            .dispatchOpenedVpm(cleanName, dst.absolutePath)
+                        ok++
+                        langs += route.lang
+                        return@forEach
+                    }
                     if (route.lang == "hipy" && bytes.contains(0)) {
                         throw IllegalArgumentException("非文本 py 源")
                     }
@@ -507,6 +538,17 @@ class ImportGateActivity : Activity() {
     private fun autoRoute(name: String, bytes: ByteArray): Route {
         val n = name.lowercase()
         return when {
+            // VPM 模块包：应用内安装，不归集源目录（单文件路径已在
+            // processIntent 流式转交，此处覆盖多选分享等已读字节路径）
+            n.endsWith(".vpm") -> Route(ROUTE_VPM, "", "VPM 模块")
+            // zip（2026-12）：先按包内容判身份——插件包（plugin.json /
+            // classes*.dex / lib/<abi>）与备份包（根 manifest.json）都不该
+            // 归集到 spider/txt（历史行为：一律「未能识别」→ txt）
+            n.endsWith(".zip") -> when (inspectZip(bytes)) {
+                ROUTE_PLUGIN -> Route(ROUTE_PLUGIN, "", "插件包")
+                ROUTE_BACKUP -> Route(ROUTE_BACKUP, "", "备份包")
+                else -> Route("txt", DIRS["txt"]!!, "未能识别")
+            }
             // Web 源：*.web.json 清单（双后缀，必须先于 .json 判定防误吞）
             // 与 .html/.htm 单文件——由 syncWebLocalSources 扫描入库
             n.endsWith(".web.json") -> Route("html", DIRS["html"]!!, "web 清单源")
@@ -544,14 +586,59 @@ class ImportGateActivity : Activity() {
         }
     }
 
+    /** zip 身份嗅探（只读中央目录入口名，不解压）：返回 [ROUTE_PLUGIN] /
+     *  [ROUTE_BACKUP] / null。判据与 Dart 侧 PluginCenter.inspectImport 同源
+     *  思路，但这里必须先判**插件包**再判备份包（插件包内也可能带各类 json）：
+     *  - 插件包：根或一层目录下有 plugin.json；或根有 classes*.dex（dex 载体
+     *    插件，如 JAR 爬虫引擎）；或 plugin.json + lib/<abi>/ 形态
+     *  - 备份包：根有 manifest.json（DsPlayer 备份档固定结构）
+     *  条目数上限 400，坏包/超限直接返回 null（交 Dart 给「无效包」提示）。 */
+    private fun inspectZip(bytes: ByteArray): String? {
+        var pluginJson = false
+        var backup = false
+        var dex = false
+        var count = 0
+        try {
+            ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
+                while (true) {
+                    val e = zis.nextEntry ?: break
+                    if (++count > 400) break
+                    val path = e.name.replace('\\', '/')
+                    val depth = path.count { it == '/' }
+                    val base = path.substringAfterLast('/')
+                    if (depth <= 1 && base == "plugin.json") pluginJson = true
+                    if (depth == 0 && base == "manifest.json") backup = true
+                    if (depth <= 1 && Regex("^classes\\d*\\.dex$").matches(base)) dex = true
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "inspectZip failed: $e")
+            return null
+        }
+        return when {
+            pluginJson || dex -> ROUTE_PLUGIN
+            backup -> ROUTE_BACKUP
+            else -> null
+        }
+    }
+
     /** 呈现文件导入的路由区：勾选时识别结果，去勾时 9 目录单选（默认选中跟随识别） */
     private fun showFileRoute(route: Route) {
         pendingFileRoute = route
-        detectName.text = if (route.lang == "txt") "未能识别" else "识别为：${route.displayName}"
-        detectName.setTextColor(if (route.lang == "txt") 0xFFB3261E.toInt() else 0xDE000000.toInt())
-        // 手选默认跟随识别结果
-        manualLang = route.lang
-        radios.forEach { (k, rb) -> rb.isChecked = k == route.lang }
+        // 插件包/备份包是「应用内安装」而非落源目录：不标红、不参与目录单选
+        val special = route.lang == ROUTE_PLUGIN || route.lang == ROUTE_BACKUP || route.lang == ROUTE_VPM
+        detectName.text = when {
+            route.lang == ROUTE_PLUGIN -> "识别为：${route.displayName}（应用内安装）"
+            route.lang == ROUTE_BACKUP -> "识别为：${route.displayName}（恢复预览）"
+            route.lang == ROUTE_VPM -> "识别为：VPM 扩展模块（应用内安装）"
+            route.lang == "txt" -> "未能识别"
+            else -> "识别为：${route.displayName}"
+        }
+        detectName.setTextColor(
+            if (route.lang == "txt") 0xFFB3261E.toInt() else 0xDE000000.toInt())
+        // 手选默认跟随识别结果（插件/备份不进目录单选，留空交自动态）
+        manualLang = if (special) null else route.lang
+        radios.forEach { (k, rb) -> rb.isChecked = !special && k == route.lang }
         renderRouteArea()
     }
 
@@ -564,18 +651,32 @@ class ImportGateActivity : Activity() {
     }
 
     private fun renderDirline() {
+        val r = activeRoute()
+        if (r.lang == ROUTE_PLUGIN) {
+            dirline.text = "安装方式\n应用内直接安装（不落源目录，装完在「插件」页可见）"
+            return
+        }
+        if (r.lang == ROUTE_BACKUP) {
+            dirline.text = "恢复方式\n打开恢复预览（不覆盖现有数据，可勾选要恢复的项）"
+            return
+        }
+        if (r.lang == ROUTE_VPM) {
+            dirline.text = "安装方式\n应用内验签安装（先展示发布者指纹，确认信任后落盘）"
+            return
+        }
         // 多文件去勾未手选：无单一默认目录，强制显式选择（startMultiInstall 有同款校验）
         if (multiItems != null && !autoCheck.isChecked && manualLang == null) {
             dirline.text = "存储位置\n（请选择保存目录）"
             return
         }
-        val r = activeRoute()
         dirline.text = "存储位置\n${r.dir}/"
     }
 
     /** 当前生效路由：勾选 → 识别结果；去勾 → 手选 */
     private fun activeRoute(): Route {
         val fallback = pendingFileRoute ?: Route("txt", DIRS["txt"]!!, "未能识别")
+        // VPM 包是二进制模块，手选目录落盘只会误判归集，强制应用内安装路由
+        if (fallback.lang == ROUTE_VPM) return fallback
         if (autoCheck.isChecked) return fallback
         val lang = manualLang ?: fallback.lang
         return Route(lang, DIRS[lang] ?: fallback.dir, fallback.displayName)
@@ -588,6 +689,16 @@ class ImportGateActivity : Activity() {
         val bytes = pendingBytes ?: return
         val name = pendingName ?: return
         val route = activeRoute()
+        // 插件包 / 备份包：应用内分流（写缓存 zip → Dart OpenedZipHandler），
+        // 不落 spider 目录
+        if (route.lang == ROUTE_PLUGIN || route.lang == ROUTE_BACKUP) {
+            installZipToApp(name, bytes, route)
+            return
+        }
+        if (route.lang == ROUTE_VPM) {
+            installVpmToApp(name, bytes)
+            return
+        }
         installing = true
         setInstallEnabled(false)
         val gen = generation
@@ -609,6 +720,115 @@ class ImportGateActivity : Activity() {
                 dismissToSource()
             }
         }.start()
+    }
+
+    /** 插件包 / 备份包：写缓存 zip 后交 Dart 分流（OpenedZipHandler）——插件安装与
+     *  备份恢复都在 Dart 侧，原生只负责落地与跳转，不解析包内容（识别细节
+     *  单一来源在 Dart，避免两侧判据漂移） */
+    private fun installZipToApp(name: String, bytes: ByteArray, route: Route) {
+        installing = true
+        setInstallEnabled(false)
+        val gen = generation
+        Thread {
+            val dst = File(cacheDir, "restore_${System.currentTimeMillis()}.zip")
+            val ok = runCatching {
+                cacheDir.listFiles()?.filter { it.name.startsWith("restore_") }
+                    ?.forEach { runCatching { it.delete() } }
+                dst.writeBytes(bytes)
+            }.isSuccess
+            runOnUiThread {
+                installing = false
+                if (gen != generation || isFinishing || isDestroyed) return@runOnUiThread
+                if (!ok) {
+                    setInstallEnabled(true)
+                    toast("读取失败：无法写入缓存")
+                    return@runOnUiThread
+                }
+                PyPluginBridge.dispatchOpenedZip(name, dst.absolutePath)
+                toast(
+                    if (route.lang == ROUTE_PLUGIN) "已交应用识别安装：$name"
+                    else "打开恢复预览：$name")
+                dismissToSource()
+            }
+        }.start()
+    }
+
+    /** 单文件 .vpm（VIEW/SEND）：512MiB 上限流拷贝到缓存，交 Dart 桥
+     *  inspect→信任确认→install；原生只搬运，不解析、不落模块目录 */
+    private fun handleVpm(uri: Uri, name: String) {
+        installing = true
+        setInstallEnabled(false)
+        titleView.text = "检测到 VPM 扩展模块"
+        messageView.text = "「$name」\n\n读取中…"
+        val gen = generation
+        Thread {
+            var dst: File? = null
+            var error = ""
+            try {
+                val dir = File(cacheDir, "vpm_import").apply { mkdirs() }
+                dir.listFiles()?.forEach { runCatching { it.delete() } }
+                val safe = name.split('/').last().split('\\').last()
+                val out = File(dir, "${System.currentTimeMillis()}_$safe")
+                val limit = 512L * 1024 * 1024
+                var total = 0L
+                contentResolver.openInputStream(uri)?.use { input ->
+                    out.outputStream().use { output ->
+                        val buffer = ByteArray(65536)
+                        while (true) {
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            total += n
+                            if (total > limit) throw IllegalStateException("模块包超过 512MiB 上限")
+                            output.write(buffer, 0, n)
+                        }
+                    }
+                } ?: throw IllegalStateException("无法读取文件")
+                dst = out
+            } catch (e: Exception) {
+                error = e.message ?: e.javaClass.simpleName
+            }
+            runOnUiThread {
+                if (gen != generation || isFinishing || isDestroyed) return@runOnUiThread
+                val file = dst
+                if (file == null) {
+                    toast("VPM 模块读取失败：$error")
+                } else {
+                    com.dsplayer.ds_player.vpm.VpmHostBridge
+                        .dispatchOpenedVpm(name, file.absolutePath)
+                    toast("已交应用识别安装：$name")
+                }
+                dismissToSource()
+            }
+        }.start()
+    }
+
+    /** 已读字节的 .vpm（多选/分享兜底路径）：写缓存后同 handleVpm 转交 */
+    private fun installVpmToApp(name: String, bytes: ByteArray) {
+        installing = true
+        val gen = generation
+        Thread {
+            val dst = runCatching { writeVpmCache(name, bytes) }.getOrNull()
+            runOnUiThread {
+                installing = false
+                if (gen != generation || isFinishing || isDestroyed) return@runOnUiThread
+                if (dst == null) {
+                    toast("读取失败：无法写入缓存")
+                    return@runOnUiThread
+                }
+                com.dsplayer.ds_player.vpm.VpmHostBridge
+                    .dispatchOpenedVpm(name, dst.absolutePath)
+                toast("已交应用识别安装：$name")
+                dismissToSource()
+            }
+        }.start()
+    }
+
+    private fun writeVpmCache(name: String, bytes: ByteArray): File {
+        val dir = File(cacheDir, "vpm_import").apply { mkdirs() }
+        val safe = name.split('/').last().split('\\').last()
+        val dst = File(dir, "${System.currentTimeMillis()}_$safe")
+        dst.writeBytes(bytes)
+        return dst
     }
 
     // ============ 智能安装（AI 风险扫描，2026-10-14） ============

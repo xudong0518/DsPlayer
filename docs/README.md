@@ -110,6 +110,7 @@
 |---|---|---|
 | [docs/plugin/BATCH-20260917-DESIGN.md](plugin/BATCH-20260917-DESIGN.md) | 2026-09-17 需求批次（tmp/todo/todo1.md 11 项）：IDM+/首页错位/搜索布局/py 回归回收 1.0.5/内置服务 drpys+T4-PHP/运行时路径统一/PHP_PATH 统一 | 已实施 |
 | [docs/plugin/BINARY-PLUGIN-DESIGN.md](plugin/BINARY-PLUGIN-DESIGN.md) | 二进制插件机制设计（通道②落地） | 已实施 |
+| [docs/plugin/VPM-HOST-DESIGN.md](plugin/VPM-HOST-DESIGN.md) | VPM 宿主接入第一期（验签安装/生命周期/页面/模块 tab） | 部分实施 |
 | [docs/plugin/DR2-DR3-ARCHITECTURE-FAQ.md](plugin/DR2-DR3-ARCHITECTURE-FAQ.md) | DR2/DR3 架构与链路 FAQ（dr2 侧有效，dr3 部分已被换核取代） | 已实施 |
 | [docs/plugin/DR2-OPT-DESIGN.md](plugin/DR2-OPT-DESIGN.md) | DR2（drpy2/QJS）适配优化方案 | 已实施 |
 | [docs/plugin/DR3-QJS-ULTRA-MIGRATION.md](plugin/DR3-QJS-ULTRA-MIGRATION.md) | drpy3 换核迁移：fjs → qjs_ultra（现行权威；含 2026-10-01 引擎 worker isolate 化与 qjs ≥ 1.0.5 前提；取代已退役的 DRPY3-PLUGIN-DESIGN） | 已实施 |

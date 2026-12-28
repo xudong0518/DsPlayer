@@ -25,9 +25,20 @@ import java.io.File
 object PluginShutdown {
 
     fun shutdownAll(act: Activity) {
-        // 1. bind 会话类（py）：解绑 + stopService（started 状态必须显式清，
-        //    WakeActivity 绕行是裸 startService 拉起的）
+        // 1. 会话/桥接类：py 解绑 + stopService（started 状态必须显式清，
+        //    WakeActivity 绕行是裸 startService 拉起的）；jar 引擎为主进程
+        //    DexClassLoader 直连，release 只丢弃桥引用，随宿主进程消灭
         PyPluginBridge.shutdown(act)
+        try {
+            com.dsplayer.ds_player.jar_spider.JarSpiderHost.release()
+        } catch (_: Exception) {
+        }
+        // VPM 模块：失效任务作用域 + onDisable/close 串行清算（限时 1.5s，
+        // 模块 close 阻塞不拖住退出）；页面 Activity 随任务栈消灭
+        try {
+            com.dsplayer.ds_player.vpm.VpmHost.get()?.shutdown()
+        } catch (_: Exception) {
+        }
 
         // 2. 服务子进程全量清杀：pid 目录扫描 + cmdline 含本宿主包名校验
         try {

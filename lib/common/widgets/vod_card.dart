@@ -211,6 +211,14 @@ class _PressableCard extends StatefulWidget {
 class _PressableCardState extends State<_PressableCard> {
   bool _pressed = false;
 
+  // 指针事件可能在卡片已被列表回收/页面切换 dispose 后才送达
+  // （onPointerUp/Cancel 尤甚）：此时 setState 会因 _element 为空抛
+  // Null check operator used on a null value（真机日志 2026-12-28）。
+  void _setPressed(bool value) {
+    if (!mounted || _pressed == value) return;
+    setState(() => _pressed = value);
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -227,9 +235,9 @@ class _PressableCardState extends State<_PressableCard> {
       borderRadius: Ds.r3,
       focusNode: widget.focusNode,
       child: Listener(
-        onPointerDown: (_) => setState(() => _pressed = true),
-        onPointerUp: (_) => setState(() => _pressed = false),
-        onPointerCancel: (_) => setState(() => _pressed = false),
+        onPointerDown: (_) => _setPressed(true),
+        onPointerUp: (_) => _setPressed(false),
+        onPointerCancel: (_) => _setPressed(false),
         child: AnimatedScale(
           scale: _pressed ? 0.98 : 1.0,
           duration: const Duration(milliseconds: 120),
