@@ -129,6 +129,20 @@ abstract final class AppBackground {
     );
   }
 
+  /// 居中弹窗玻璃化：启用时四角圆角裁切 + 毛玻璃（底色由 sheetColor 提供）。
+  /// 与 [glassSheet] 同源，区别只在于裁切四角而非仅顶部两角（2026-12-25
+  /// 网盘「选择登录方式」居中弹窗）。
+  static Widget glassDialog(BuildContext context, Widget child) {
+    if (!enabled) return child;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(Ds.r4),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+        child: child,
+      ),
+    );
+  }
+
   /// 页面内容四周留白：背景启用时给内容与屏幕边缘之间留出空隙，
   /// 让背景图作为「画框」透出来，内容不再贴边（电视/搜索等满幅页用）
   static EdgeInsets pageInset(BuildContext context) {

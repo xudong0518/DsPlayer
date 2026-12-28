@@ -271,7 +271,12 @@ class KernelBottomBar extends StatelessWidget {
           context,
           title: '播放内核',
           entries: [
-            for (final id in const [KernelId.exo, KernelId.mpv, KernelId.ijk])
+            for (final id in const [
+              KernelId.exo,
+              KernelId.mpv,
+              KernelId.ijk,
+              KernelId.fsplayer
+            ])
               (value: id, label: id.label),
           ],
           current: Pref.playerKernel,
@@ -282,14 +287,21 @@ class KernelBottomBar extends StatelessWidget {
           requestFocus: false,
           color: _menuColor,
           itemBuilder: (context) => [
-            for (final id in const [KernelId.exo, KernelId.mpv, KernelId.ijk])
+            for (final id in const [
+              KernelId.exo,
+              KernelId.mpv,
+              KernelId.ijk,
+              KernelId.fsplayer
+            ])
               PopupMenuItem<KernelId>(
                 height: 35,
                 padding: const EdgeInsets.only(left: 30),
                 value: id,
-                // 桌面平台矩阵（PC 拆包 §4.2）：exo 通道（Windows=MDK）缺省
-                // + MPV 可选；IJK 桥仅 Android，桌面置灰
-                enabled: !(PlatformUtils.isDesktop && id == KernelId.ijk),
+                // 平台矩阵（PC 拆包 §4.2 + FS 内核 Android 专属）：exo 通道
+                //（Windows=MDK）缺省 + MPV 可选；IJK 桥与 FS 内核插件都只
+                // 有 Android 载体，桌面置灰
+                enabled: !(PlatformUtils.isDesktop &&
+                    (id == KernelId.ijk || id == KernelId.fsplayer)),
                 onTap: () => onKernelPick?.call(id),
                 child: Text(
                   id.label,

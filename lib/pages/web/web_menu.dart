@@ -1,5 +1,6 @@
 import 'package:ds_player/models/t4/t4.dart';
 import 'package:ds_player/common/widgets/app_sheet.dart';
+import 'package:ds_player/pages/common/focus/ds_focus_box.dart';
 import 'package:ds_player/services/site/site_service.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
@@ -218,6 +219,142 @@ class WebPaneFab extends StatelessWidget {
         child: const Padding(
           padding: EdgeInsets.all(8),
           child: Icon(Icons.more_vert, size: 20, color: Colors.white70),
+        ),
+      ),
+    );
+  }
+}
+
+/// 就地全屏浮钮（2026-12 无缝全屏修复）：全屏态整屏是 WebView，HTML 挡不住
+/// Flutter 覆盖层错误——浮钮是唯一物理出口，因此：
+/// - **右下角**默认位（不挡页面顶部返回/关闭按钮）；
+/// - **可拖动**（放置类/联机游戏常用顶部 UI，用户可挪开）；
+/// - 双段胶囊（2026-12-24 对照图改版）：左侧「…」开 [showWebMenu] 列表，
+///   右侧「◉」直接退出全屏（一步到位，不必进列表）。
+/// TV 遥控无拖动：两个动作各自包 DsFocusBox 参与焦点遍历，OK 分别激活。
+class WebFullscreenFab extends StatefulWidget {
+  const WebFullscreenFab({
+    super.key,
+    required this.onMenu,
+    required this.onExit,
+  });
+
+  /// 左侧「…」：打开全屏菜单列表（刷新/源信息/退出源等）
+  final VoidCallback onMenu;
+
+  /// 右侧「◉」：直接退出全屏
+  final VoidCallback onExit;
+
+  @override
+  State<WebFullscreenFab> createState() => _WebFullscreenFabState();
+}
+
+/// 浮钮配色（对照图 2：浅色胶囊 + 深色图标，深/浅主题下在任意网页上都醒目）
+const Color _fsFabBg = Color(0xFFF6F2FA);
+const Color _fsFabInk = Color(0xFF2B1B33);
+const Color _fsFabDivider = Color(0x332B1B33);
+
+class _WebFullscreenFabState extends State<WebFullscreenFab> {
+  /// 距父容器右/下边距（拖动累积值；build 时按父约束夹紧，旋转后不越界）
+  double _dx = 14;
+  double _dy = 14;
+
+  /// 当前父约束下的最大边距（拖动回调里夹紧用；build 内同步刷新）
+  double _maxDx = 14;
+  double _maxDy = 14;
+
+  static const _w = 96.0;
+  static const _h = 44.0;
+  static const _min = 8.0;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, cons) {
+        _maxDx = (cons.maxWidth - _w - _min).clamp(_min, double.infinity);
+        _maxDy = (cons.maxHeight - _h - _min).clamp(_min, double.infinity);
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Positioned(
+              right: _dx.clamp(_min, _maxDx),
+              bottom: _dy.clamp(_min, _maxDy),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onPanUpdate: (d) {
+                  setState(() {
+                    _dx = (_dx - d.delta.dx).clamp(_min, _maxDx);
+                    _dy = (_dy - d.delta.dy).clamp(_min, _maxDy);
+                  });
+                },
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: _fsFabBg,
+                    borderRadius: BorderRadius.circular(_h / 2),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.24),
+                        blurRadius: 12,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(_h / 2),
+                    child: SizedBox(
+                      width: _w,
+                      height: _h,
+                      child: Row(
+                        children: [
+                          _action(
+                            icon: Icons.more_horiz,
+                            tooltip: '全屏菜单',
+                            onTap: widget.onMenu,
+                          ),
+                          Container(
+                            width: 1,
+                            height: 22,
+                            color: _fsFabDivider,
+                          ),
+                          _action(
+                            icon: Icons.radio_button_checked,
+                            tooltip: '退出全屏',
+                            onTap: widget.onExit,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  /// 单段动作热区（47.5 宽 × 44 高，等分除中线外宽度）：触摸点按走
+  /// onTap，TV 遥控 OK 走 DsFocusBox.onActivate
+  Widget _action({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onTap,
+  }) {
+    return Expanded(
+      child: Tooltip(
+        message: tooltip,
+        child: DsFocusBox(
+          onActivate: onTap,
+          borderRadius: _h / 2,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onTap,
+            child: SizedBox(
+              height: _h,
+              child: Icon(icon, size: 22, color: _fsFabInk),
+            ),
+          ),
         ),
       ),
     );

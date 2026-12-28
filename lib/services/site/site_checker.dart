@@ -334,8 +334,12 @@ bool scopeMatches(T4Site s, SiteCheckScope scope) {
 }
 
 /// 分桶判定（D6）：py/qjs/drpy3（含 dr2local——sourceType 即 qjs-online）
-/// 走引擎桶恒串行，其余（t4/cms）走 HTTP 桶
-bool isEngineBucket(T4Site s) => s.isPy || s.isQjs || s.isDrpy3;
+/// 与 jar 源走引擎桶恒串行，其余（t4/cms）走 HTTP 桶。
+/// jar 源必须归引擎桶：TVBox csp_ 源首步 home 会 `createSpider`（插件桥
+/// `loaders/spiders` 为主进程共享单例），若落进 HTTP 桶的并发滑动窗口，
+/// 批量检测将对同一 jar 并发初始化，与 v1.4.3 的串行初始化链路不符。
+bool isEngineBucket(T4Site s) =>
+    s.isPy || s.isQjs || s.isDrpy3 || s.isJar;
 
 /// 引擎可用性前置（D3）：不可用返回用户可读原因（→ not_supported 秒回
 /// 不烧超时），可用返回 null。qjs 系（qjs/dr3/dr2）同闸
@@ -811,6 +815,7 @@ class SiteChecker {
     final pySites = [for (final s in engineSites) if (s.isPy) s];
     final qjsSites = [for (final s in engineSites) if (s.isQjs) s];
     final dr3Sites = [for (final s in engineSites) if (s.isDrpy3) s];
+    final jarSites = [for (final s in engineSites) if (s.isJar) s];
 
     /// 引擎桶执行：[parallel]=1 顺序单流；>1 滑动窗口并发（py/qjs 桶）
     /// ——与 HTTP 桶 worker 同款 cursor 模型
@@ -858,6 +863,8 @@ class SiteChecker {
         // 打死引擎进程时 IPC 自愈重绑（其余在跑源标失败重试，可接受）
         engineLoop(qjsSites, parallel: Pref.qjsEngineConcurrency),
         engineLoop(dr3Sites),
+        // jar 桶恒串行：csp_ 源的 createSpider 走主进程插件桥共享单例
+        engineLoop(jarSites),
       ]);
     } finally {
       if (seq == _seq) {

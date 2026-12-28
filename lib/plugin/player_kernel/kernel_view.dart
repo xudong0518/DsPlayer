@@ -15,7 +15,8 @@ import 'package:ds_player/plugin/player_kernel/player_kernel.dart';
 /// 补「播放内核」条目时收敛）。未知实现按平台缺省回落，不抛——面板文案
 /// 容错优先
 KernelId kernelIdOf(PlayerKernel kernel) {
-  if (kernel is IjkKernel) return KernelId.ijk;
+  // 桥接内核（IJK / FS 同实现）以实例标注的身份为准，避免 FS 显示成 IJK
+  if (kernel is IjkKernel) return kernel.pluginKernelId;
   if (kernel is MpvKernel) return KernelId.mpv;
   return KernelId.exo;
 }
@@ -36,7 +37,7 @@ Widget buildKernelView(PlayerKernel kernel, KernelViewConfig config) {
       (kernel is ExoKernel
           ? 'Exo'
           : kernel is IjkKernel
-              ? 'IJK'
+              ? (kernel.pluginKernelId == KernelId.fsplayer ? 'FS' : 'IJK')
               : 'MPV');
   if (kernel is ExoKernel) {
     return ExoVideoView(

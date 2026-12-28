@@ -347,6 +347,9 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
       if (_mpvReferer != null) {
         player.setProperty('referrer', _mpvReferer!);
       }
+      // mpv 0.42 起 tls-verify 默认开启校验，自签/过期证书的源站会直接
+      // 起播失败；显式关闭以保持 0.41 以前的播放行为（插件 1.0.7 适配）。
+      player.setProperty('tls-verify', 'no');
 
       await player.open(
         Media(video, start: seekTo, extras: extras.isEmpty ? null : extras),

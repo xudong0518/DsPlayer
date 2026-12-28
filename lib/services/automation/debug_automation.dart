@@ -23,6 +23,8 @@ import 'package:ds_player/pages/detail/binge_mode.dart' show BingeMode;
 import 'package:ds_player/pages/detail/detail_controller.dart';
 import 'package:ds_player/pages/plugins/widgets/py_deps_sheet.dart';
 import 'package:ds_player/services/agent/agent_runtime.dart';
+import 'package:ds_player/services/browser/browser_chrome.dart'
+    show BrowserChrome;
 import 'package:ds_player/services/infra/asset_pack.dart';
 import 'package:ds_player/services/automation/automation_core.dart';
 import 'package:ds_player/services/binary_plugin/binary_plugin_manager.dart';
@@ -33,7 +35,6 @@ import 'package:ds_player/services/binary_plugin/py_runtime.dart';
 import 'package:ds_player/services/plugin_center.dart';
 import 'package:ds_player/plugin/player_kernel/widgets/kernel_top_bar.dart';
 import 'package:ds_player/utils/json_utils.dart';
-import 'package:ds_player/pages/child_lock/child_lock_controller.dart';
 import 'package:ds_player/services/gateway/local_gateway.dart';
 import 'package:ds_player/services/log/audit_log.dart';
 import 'package:ds_player/services/plugin_market/market_manager.dart';
@@ -352,7 +353,10 @@ abstract final class DebugAutomation {
       // Web 全屏开关（Web 源设计 §6.1 三通道之一）：无参 = toggle；当前路由
       // 在 /web-fs = 请求退出，否则请求进入。经前台桥转发（注册表末位 =
       // 全屏页在栈时为全屏页 exit→pop，否则小窗 pane enter→全屏路由）
-      final fs = Get.currentRoute == Routes.webFs;
+      // 全屏态判定：旧 /web-fs 路由页 + 现就地全屏（BrowserChrome.immersive）
+      // 两种都算——就地全屏是 2026-12 无缝修复后的唯一路径
+      final fs =
+          Get.currentRoute == Routes.webFs || BrowserChrome.immersive.value;
       final wantExit = (arg ?? '').isEmpty ? fs : arg == 'off';
       DsBridge.requestFullscreen(!wantExit);
       _toast(wantExit ? 'Web 退出全屏' : 'Web 进入全屏');
@@ -1005,7 +1009,6 @@ abstract final class DebugAutomation {
           'music': Routes.music,
           'downloads': Routes.downloads,
           'folder': Routes.folder,
-          'child-lock': Routes.childLock,
           'push': Routes.push,
         };
         final route = table[arg0];
@@ -1139,13 +1142,6 @@ abstract final class DebugAutomation {
         _toast('qjsipc=${Pref.qjsIpcEnabled ? 'on' : 'off'}'
             '（arg on/off 切换）');
       }
-    },
-    'childlock': (arg) async {
-      // 童锁开关（自动化免手动拼图）：arg on/off，空=关闭。
-      // 仅影响 Pref，不绕过启动验证本身
-      final v = (arg ?? 'off').trim() != 'off';
-      Pref.childLockEnabled = v;
-      _toast('童锁 ${v ? '已开启' : '已关闭'}');
     },
     'qjs': (arg) async {
       // :qjs 引擎进程隔离验证（docs/plugin/QJS-PROCESS-ISOLATION-DESIGN.md §六）。
@@ -2067,16 +2063,6 @@ abstract final class DebugAutomation {
       unawaited(s.importSelected().then((n) =>
           debugPrint('[DSDEBUG] local_radar_import: +$n')));
     },
-    'lock': (arg) async {
-      // 童锁旁路（自动化验收用，与 DS_SELFTEST 旁路同语义）：arg=off 关锁
-      // 即进 shell；arg=on 恢复开锁
-      final lockOff = arg == 'off';
-      GStorage.setting.put(SettingBoxKey.childLockEnabled, !lockOff);
-      _toast(lockOff ? '童锁已旁路（重启后生效于冷启动）' : '童锁已恢复');
-      if (lockOff && Get.currentRoute == Routes.childLock) {
-        Get.offNamed(Routes.shell);
-      }
-    },
     'back': (arg) async {
       Get.back();
     },
@@ -2431,7 +2417,7 @@ abstract final class DebugAutomation {
       _toast('资产自检已输出到 logcat');
     },
     'dump': (arg) async {
-      // 整段 try：dump 依赖多个常驻 controller（童锁 initialRoute 等场景
+      // 整段 try：dump 依赖多个常驻 controller（冷启动等场景
       // 可能有个别未注册），任一抛异常会让整条 dump 静默无输出
       // （2026-09-25 tv34 实锤：dump 广播无任何回显而 tap 正常）
       try {
@@ -2524,12 +2510,6 @@ abstract final class DebugAutomation {
         // 按键后 dump 一次即可读出焦点挂在哪类控件下
         final pfCtxAlive = FocusManager.instance.primaryFocus?.context;
         debugPrint('[DSDEBUG] focusAlive: ctxMounted=${pfCtxAlive?.mounted}');
-        // 童锁状态（导航图按键排障：亮段/目标实时可见）
-        if (Get.isRegistered<ChildLockController>()) {
-          final cl = Get.find<ChildLockController>();
-          debugPrint('[DSDEBUG] childlock: target=${cl.target} '
-              'lit=${cl.lit.toList()..sort()}');
-        }
         try {
           final pfCtx = FocusManager.instance.primaryFocus?.context;
           if (pfCtx != null) {

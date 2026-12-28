@@ -1,5 +1,8 @@
+import 'dart:io' show Platform;
+
 import 'package:ds_player/services/infra/path_picker.dart';
 import 'package:ds_player/services/py_plugin/py_plugin_manager.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 
 /// sdcard 存储权限（app 级基础能力）：检查与引导授权。
 ///
@@ -36,5 +39,44 @@ abstract final class StoragePermission {
     if (phys == null) return '未完成文件夹授权'; // 取消或解析失败（后者封装已 toast）
     if (await has()) return null;
     return '文件夹授权后仍无法写入，请选择 dsplayer 文件夹重试';
+  }
+
+  /// 一次性守卫：null = 本进程尚未尝试过（每次冷启动各一次，热重载不重置）
+  static Future<void>? _startupPrompt;
+
+  /// 冷启动兜底引导「所有文件访问」（用户诉求：打开软件就弹）。
+  ///
+  /// 场景：sdcard/dsplayer 本地源目录（含 spider/html 内置源释放）在未授权
+  /// 时静默失败，而此前只有 py 插件链路与源页面会主动引导——没装 py 插件的
+  /// 用户冷启动永远拿不到授权机会。
+  ///
+  /// 语义（与 [ensureCompatible] 的差异，故独立成型）：
+  /// - 仅 Android 生效：iOS/Windows 无「所有文件访问」概念，直接跳过；
+  /// - 每个进程只尝试一次（复用同一个 Future）：用户从系统页返回后不会
+  ///   被反复弹；
+  /// - [has] 为 true（含 SAF 已授权）时零动作；
+  /// - 幽灵态（开关已开但实写被拒）不跳系统页——那边开关本来就是开的，
+  ///   跳过去无意义；冷启动也不拉 SAF 目录选择器（交互重且此时用户没有
+  ///   上下文），留给页面级 [ensureCompatible] 处理；
+  /// - 全程 try/catch：失败只 debugPrint `[storage_permission] …`，不抛、
+  ///   不阻塞启动（调用方 unawaited）。
+  static Future<void> promptOnStartup() =>
+      _startupPrompt ??= _promptOnStartup();
+
+  static Future<void> _promptOnStartup() async {
+    try {
+      if (!Platform.isAndroid) return;
+      if (await has()) return;
+      if (await PyPluginManager.needsFolderAccess()) {
+        debugPrint('[storage_permission] 开关已开但实写被拒（幽灵态），启动不跳系统页');
+        return;
+      }
+      // 11+ 直接拉系统「所有文件访问」页（含三级跳转兜底）；返回值非 null
+      // 多为「页已拉起、尚未授权」，实为预期路径，按日志如实记录
+      final err = await ensure();
+      debugPrint('[storage_permission] 冷启动引导：未授权，已尝试拉起系统页（$err）');
+    } catch (e) {
+      debugPrint('[storage_permission] 冷启动引导失败: $e');
+    }
   }
 }

@@ -7,6 +7,7 @@
 /// 白名单外的键一律拒绝并回可写清单，防 AI 误改凭据/一次性标记/迁移位。
 library;
 
+import 'package:ds_player/models/common/fast_play_backend.dart';
 import 'package:ds_player/models/common/play_repeat_mode.dart';
 import 'package:ds_player/models/common/theme/theme_color_type.dart'
     show colorThemeTypes;
@@ -42,7 +43,7 @@ final Map<String, (String, Object? Function())> settingsSchema = {
   'bgBlurSigma': ('背景模糊', () => Pref.bgBlurSigma),
   'loadingAnimMode': ('加载动画模式', () => Pref.loadingAnimMode),
   // 播放器
-  'playerKernel': ('播放内核 exo/mpv/ijk', () => Pref.playerKernel.name),
+  'playerKernel': ('播放内核 exo/mpv/ijk/fsplayer', () => Pref.playerKernel.name),
   'exoDecoderMode': ('Exo 解码方式 auto/hw/sw', () => Pref.exoDecoderMode),
   'autoSwitchKernel': ('播放失败自动切内核', () => Pref.autoSwitchKernel),
   'hwRender': ('硬件直渲', () => Pref.hwRender),
@@ -63,6 +64,10 @@ final Map<String, (String, Object? Function())> settingsSchema = {
   'autoPiP': ('自动画中画', () => Pref.autoPiP),
   'bingeEnabled': ('刷剧模式入口开关', () => Pref.bingeEnabled),
   'fastPlay': ('极速播放', () => Pref.fastPlay),
+  'fastPlayBackend': (
+    '极速播放后端 builtin/external',
+    () => Pref.fastPlayBackend.storageValue
+  ),
   'm3u8FixAd': ('m3u8 智能去广告', () => Pref.m3u8FixAd),
   'proxyPlayEnabled': ('代理播放', () => Pref.proxyPlayEnabled),
   'localSourceLimit': ('本地源限速档', () => Pref.localSourceLimit),
@@ -104,7 +109,6 @@ final Map<String, (String, Object? Function())> settingsSchema = {
   'musicShuffle': ('音乐随机', () => Pref.musicShuffle),
   'musicWidgetForm': ('音乐挂件形态', () => Pref.musicWidgetForm),
   // 系统/其它
-  'childLockEnabled': ('童锁', () => Pref.childLockEnabled),
   'mcpControlEnabled': ('MCP 控制类工具开关', () => Pref.mcpControlEnabled),
   'showShelfTab': ('书架常驻 tab', () => Pref.showShelfTab),
   'showSearchTab': ('搜索 tab', () => Pref.showSearchTab),
@@ -171,6 +175,14 @@ final Map<String, void Function(String)> _settingsWriters = {
   'hwRender': (v) => GStorage.setting.put(SettingBoxKey.hwRender, _bool(v)),
   'bingeEnabled': (v) => Pref.bingeEnabled = _bool(v),
   'fastPlay': (v) => GStorage.setting.put(SettingBoxKey.fastPlay, _bool(v)),
+  'fastPlayBackend': (v) {
+    final s = v.toString().trim().toLowerCase();
+    if (s != 'builtin' && s != 'external') {
+      throw StateError('fastPlayBackend 只接受 builtin/external');
+    }
+    Pref.fastPlayBackend =
+        s == 'external' ? FastPlayBackend.external : FastPlayBackend.builtin;
+  },
   'm3u8FixAd': (v) => GStorage.setting.put(SettingBoxKey.m3u8FixAd, _bool(v)),
   'proxyPlayEnabled': (v) =>
       GStorage.setting.put(SettingBoxKey.proxyPlayEnabled, _bool(v)),
@@ -195,7 +207,6 @@ final Map<String, void Function(String)> _settingsWriters = {
   'diskCacheMaxMb': (v) => _intInRange(v, 0, 4096, (i) =>
       GStorage.setting.put(SettingBoxKey.diskCacheMaxMb, i)),
   'siteCheckKeyword': (v) => Pref.siteCheckKeyword = v,
-  'childLockEnabled': (v) => Pref.childLockEnabled = _bool(v),
   'mcpControlEnabled': (v) => Pref.mcpControlEnabled = _bool(v),
   'autoPlayEnable': (v) => GStorage.setting.put(SettingBoxKey.autoPlayEnable, _bool(v)),
   'autoNextEpisode': (v) =>

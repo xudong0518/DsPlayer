@@ -183,6 +183,8 @@ class HistoryService extends GetxService {
     GStorage.history.put(key, {
       'site': tuple.toMap(),
       'vodId': vod.vodId,
+      // 入口条目 id（merge 模式与回显 id 可能不一致）；历史重进作为 vodId
+      'entryVodId': historyKey ?? vod.vodId,
       'vodName': vod.vodName,
       'vodPic': vod.vodPic,
       'vodRemarks': vod.vodRemarks,

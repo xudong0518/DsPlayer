@@ -26,6 +26,7 @@ class KernelFullscreenPage extends StatelessWidget {
     this.kernelHolder,
     required this.onExit,
     required this.title,
+    this.osdTitleBuilder,
     this.scene = PlayerScene.vod,
     this.onPrevEpisode,
     this.onNextEpisode,
@@ -66,6 +67,7 @@ class KernelFullscreenPage extends StatelessWidget {
   final VoidCallback onExit;
 
   final String title;
+  final String? Function()? osdTitleBuilder;
   final PlayerScene scene;
   final VoidCallback? onPrevEpisode;
   final VoidCallback? onNextEpisode;
@@ -128,6 +130,7 @@ class KernelFullscreenPage extends StatelessWidget {
         kernel,
         KernelViewConfig(
           title: title,
+          osdTitleBuilder: osdTitleBuilder,
         scene: scene,
         onExitFullscreen: _exitFullScreen,
         onPrevEpisode: onPrevEpisode,

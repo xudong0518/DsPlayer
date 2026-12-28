@@ -240,6 +240,17 @@ class ServiceLaunchPlan {
     final env = <String, String>{
       for (final e in c.env.entries) e.key: expandPlaceholders(e.value, r),
     };
+    final port = c.resolvePort();
+    // 存量市场服务包兼容（2026-12-24，2026-12-26 加固）：旧安装端解析
+    // server.json 时未消费 env，服务配置缺 PORT（如 pan-driver 缺省监听
+    // 0=随机端口，与固定探活端口 5870 失配恒 unhealthy）；更隐蔽的是存量
+    // 配置里有 PORT 但值为空串 / '0' / 非数字，containsKey 判定会误以为
+    // 已配置而跳过补齐，node 侧 parseInt(... )||0 仍落到随机端口。
+    // 探活端口即服务约定端口，PORT 缺失或脏值时补注入；显式合法值
+    //（含用户手动改的端口）不覆盖。
+    if (port != null && validEnvPort(env['PORT']) == null) {
+      env['PORT'] = '$port';
+    }
     return ServiceLaunchPlan(
       exec: exec,
       // params 先按空白切 token 再逐 token 前缀替换——占位符可在任意参数位
@@ -251,9 +262,21 @@ class ServiceLaunchPlan {
       pidFile: c.pidFile.trim().isEmpty
           ? null
           : expandPlaceholders(c.pidFile.trim(), r),
-      port: c.resolvePort(),
+      port: port,
     );
   }
+}
+
+/// 环境变量 `PORT` 的有效端口判定（1..65535）；空串 / '0' / 非数字 / 越界
+/// 一律返回 null。node 服务包普遍写 `parseInt(process.env.PORT ?? "0", 10)
+/// || 0` —— 只要 env 里的 PORT 是这几种脏值，就会 `listen(0)` 拿随机端口，
+/// 与固定探活端口失配（2026-12-26 实机：pan-driver 跑 9978，WebView 访问
+/// 5870 报 net::ERR_CONNECTION_REFUSED）。判定必须看**值**，不能只看
+/// `containsKey('PORT')`：存量配置里一个空串 PORT 会让所有迁移/安装合并
+/// 逻辑误以为已配置而跳过补齐。
+int? validEnvPort(String? raw) {
+  final p = int.tryParse((raw ?? '').trim());
+  return (p != null && p > 0 && p < 65536) ? p : null;
 }
 
 /// 端口参数名解析：portField 后的整数 token（BinaryPluginInfo.resolvePort

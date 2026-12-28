@@ -7,11 +7,13 @@ import 'package:ds_player/models/t4/t4.dart';
 import 'package:ds_player/services/binary_plugin/binary_plugin_manager.dart';
 import 'package:ds_player/services/binary_plugin/service_manager.dart';
 import 'package:ds_player/services/drpy3/drpy3_spider_client.dart';
+import 'package:ds_player/services/jar_plugin/jar_spider_client.dart';
 import 'package:ds_player/services/py_plugin/py_source_store.dart';
 import 'package:ds_player/services/py_plugin/py_spider_client.dart';
 import 'package:ds_player/services/infra/port_reaper.dart';
 import 'package:ds_player/services/gateway/agent_gateway.dart';
 import 'package:ds_player/services/gateway/fixad_m3u8.dart';
+import 'package:ds_player/services/gateway/file_station.dart' show FileStation;
 import 'package:ds_player/services/gateway/gateway_home.dart';
 import 'package:ds_player/services/gateway/t4_export.dart';
 import 'package:flutter/widgets.dart' show FocusManager;
@@ -114,6 +116,10 @@ class LocalGateway {
     // 全部落 appSupport/dsplayer 同构树（Android 恒 sdcard 零变化）。
     // 必须先于 sweep 与 listen——请求处理只能发生在根就位之后
     await _initDesktopRoots();
+    // 文件站/WebDAV 根（v1.3.8 能力）：Android = sdcard/dsplayer/，
+    // 桌面 = fileProxyRoot（已收窄到 dsplayer/）。开关仍是内存态
+    FileStation.root =
+        Platform.isAndroid ? '${fileProxyRoot}dsplayer/' : fileProxyRoot;
     // py 大载荷槽残留清扫（PERF A1）：崩溃遗留的槽文件无主，重建目录
     unawaited(PyProxySlot.sweep());
     // 上限唯一表达在 maxPort（曾笔误 9798 与循环硬编码 21 各说各话——
@@ -290,6 +296,12 @@ class LocalGateway {
         } else {
           _text(req, 400, 'bad t4 path');
         }
+      } else if (FileStation.davMatches(path)) {
+        // WebDAV 挂载（v1.3.8）：同端口 /dav，开关内存态默认关
+        await FileStation.handleDav(req);
+      } else if (FileStation.matches(path)) {
+        // 网关文件站（v1.3.8）：/files 管理页 + /files/api/*（MCP 访问码）
+        await FileStation.handle(req);
       } else if (path == '/api' || path.startsWith('/api/')) {
         await _handleProxy(req);
       } else if (path == '/file' || path.startsWith('/file/')) {
@@ -481,6 +493,18 @@ class LocalGateway {
       final q = req.uri.queryParameters['siteKey'] ?? '';
       if (q.isNotEmpty) siteKey = q;
     }
+    // jar 源代理 URL 由用户 jar 内 Proxy.getUrl() 硬拼 127.0.0.1:9978/proxy?do=
+    // （TVBox 约定，不带 siteKey）——按「唯一 jar 源 / 当前源是 jar」兜底路由。
+    // 多 jar 源且都不是当前源时不猜（快速失败，避免把 A 的请求转给 B 的 jar）。
+    if (siteKey.isEmpty) {
+      final jarSites = SiteController.to.sites.where((s) => s.isJar).toList();
+      if (jarSites.length == 1) {
+        siteKey = jarSites.first.key;
+      } else {
+        final cur = SiteController.to.current.value;
+        if (cur != null && cur.isJar) siteKey = cur.key;
+      }
+    }
     if (siteKey.isEmpty) {
       return _text(req, 400, 'missing siteKey');
     }
@@ -494,6 +518,15 @@ class LocalGateway {
     } else if (site.isPy) {
       final result = await _callPyProxy(req, site);
       await _writeProxyResult(req, result);
+    } else if (site.isJar) {
+      // jar 源代理：用户 jar 内 `Proxy.proxy(params)` 五元组
+      try {
+        final result = await JarSpiderClient(site).proxyLocal(_proxyParams(req));
+        await _writeProxyResult(req, result);
+      } catch (e) {
+        debugPrint('[gateway] jar proxy failed: $e');
+        _text(req, 502, 'jar proxy failed: $e');
+      }
     } else if (site.isDrpy3) {
       // drpy3 源代理：引擎内源 proxy 钩子（五元组，如央视频 wasm 解密链路）
       final segUrl = req.uri.queryParameters['url'] ?? '';

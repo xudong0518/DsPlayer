@@ -4,6 +4,7 @@ import 'package:ds_player/models/t4/t4.dart';
 import 'package:ds_player/utils/json_utils.dart';
 import 'package:ds_player/utils/recursive_list.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:path_provider/path_provider.dart';
 
 /// Web 源存储（docs/web/WEB-SOURCE-DESIGN.md §3.2，范式=Drpy3SourceStore）。
@@ -47,6 +48,37 @@ class WebSourceStore {
       }
     } catch (e) {
       debugPrint('[web_local] ensure dir failed: $e');
+    }
+  }
+
+  /// 内置 Web 源清单：本地文件名 → 资产路径（随包分发的「安装即用」源）
+  static const builtinSources = <String, String>{
+    'kw.html': 'assets/html/kw.html',
+  };
+
+  /// 释放内置 Web 源（幂等）：确保本地源目录存在后，仅补缺失的内置文件。
+  /// 目标文件已存在一律**不覆盖**（用户可能已自行编辑）；写入失败只记
+  /// 日志不抛出，不能阻塞启动。调用点必须在扫描之前，保证首次安装本次
+  /// 启动即可看到该源。
+  static Future<void> seedBuiltinSources() async {
+    try {
+      await ensureLocalDir();
+      final dir = await localDir();
+      for (final entry in builtinSources.entries) {
+        final target = File('${dir.path}/${entry.key}');
+        if (target.existsSync()) continue; // 已存在（含用户改过的）→ 不动
+        try {
+          await target.parent.create(recursive: true);
+          final data = await rootBundle.load(entry.value);
+          await target.writeAsBytes(data.buffer.asUint8List(), flush: true);
+          debugPrint('[web_local] builtin seeded: ${target.path}');
+        } catch (e) {
+          // 资产缺失/写盘失败（sdcard 未挂载等）静默跳过，下次启动再补
+          debugPrint('[web_local] builtin seed failed ${entry.key}: $e');
+        }
+      }
+    } catch (e) {
+      debugPrint('[web_local] seed builtin failed: $e');
     }
   }
 

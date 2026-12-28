@@ -1,5 +1,7 @@
 import 'package:ds_player/pages/common/focus/tv_slider.dart';
 import 'package:ds_player/build_config.dart';
+import 'package:ds_player/models/common/fast_play_backend.dart';
+import 'package:ds_player/common/widgets/dialog_actions.dart';
 import 'package:ds_player/models/common/super_resolution_type.dart';
 import 'package:ds_player/common/widgets/app_sheet.dart';
 import 'package:ds_player/pages/common/focus/ds_focusable.dart';
@@ -7,7 +9,9 @@ import 'package:ds_player/pages/music/music_library_page.dart';
 import 'package:ds_player/pages/settings/parse_manage_page.dart';
 import 'package:ds_player/pages/settings/sniff_rules_page.dart';
 import 'package:ds_player/plugin/player_kernel/kernel_id.dart';
+import 'package:ds_player/common/density.dart';
 import 'package:ds_player/services/player/kernel_bridge.dart';
+import 'package:ds_player/services/player/fs_kernel.dart';
 import 'package:ds_player/services/player/kernel_plugin.dart';
 import 'package:ds_player/services/site/local_source_limits.dart';
 import 'package:ds_player/services/log/audit_log.dart';
@@ -41,6 +45,7 @@ class _PlayerTabState extends State<PlayerTab> {
   bool? _pluginInstalled; // null = 查询中
   bool _pluginFromFiles = false; // 插件中心 files 目录安装形态
   bool? _ijkInstalled; // IJK 插件探测（null = 查询中）
+  bool? _fsInstalled; // FS 内核插件探测（null = 查询中）
   // 输入框 controller 收归 State 生命周期（附注隐患：原 build 期每次新建
   // TextEditingController 不 dispose——泄漏 + setState 后光标丢失）
   final _uaCtrl = TextEditingController(text: Pref.customUserAgent);
@@ -76,12 +81,14 @@ class _PlayerTabState extends State<PlayerTab> {
     final avail = await KernelPluginManager.mpvAvailability();
     final info = await KernelPluginManager.mpvPluginInfo();
     final ijk = await KernelBridgeManager.ijkAvailability();
+    final fs = await FsKernelManager.availability();
     if (!mounted) return;
     setState(() {
       _pluginInstalled = avail.usable;
       _pluginFromFiles = avail.fromFiles;
       _pluginVersion = info?.effectivePluginVersion;
       _ijkInstalled = ijk.usable;
+      _fsInstalled = fs.usable;
     });
   }
 
@@ -99,12 +106,17 @@ class _PlayerTabState extends State<PlayerTab> {
                   style: const TextStyle(fontSize: 11)),
               trailing: SegmentedButton<KernelId>(
                 showSelectedIcon: false,
-                style: const ButtonStyle(
+                // 四内核并列（Exo / MPV / IJK / FS）：窄屏用紧凑密度压宽，
+                // 标签取短名（FSPlayer 全名在切换面板与副标题里给）
+                style: Ds.compactButton(
+                  padding: const WidgetStatePropertyAll(
+                      EdgeInsets.symmetric(horizontal: Ds.sp3)),
                 ),
                 segments: const [
                   ButtonSegment(value: KernelId.exo, label: Text('Exo')),
                   ButtonSegment(value: KernelId.mpv, label: Text('MPV')),
                   ButtonSegment(value: KernelId.ijk, label: Text('IJK')),
+                  ButtonSegment(value: KernelId.fsplayer, label: Text('FS')),
                 ],
                 selected: {Pref.playerKernel},
                 onSelectionChanged: _onKernelChanged,
@@ -126,6 +138,15 @@ class _PlayerTabState extends State<PlayerTab> {
                   icon: const Icon(Icons.download_outlined, size: 16),
                   label: const Text('安装 IJK 内核插件'),
                   onPressed: () => _showPluginInstallDialog(ijk: true),
+                ),
+              ),
+            if (_fsInstalled == false)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.download_outlined, size: 16),
+                  label: const Text('安装 FS 内核插件'),
+                  onPressed: () => _showPluginInstallDialog(fs: true),
                 ),
               ),
             if (_pluginInstalled == true &&
@@ -290,6 +311,123 @@ class _PlayerTabState extends State<PlayerTab> {
             '关闭为 3 秒）',
             Pref.enableLongShowControl,
             (v) => GStorage.setting.put('enableLongShowControl', v),
+          ),
+          // 屏显 OSD 四角常驻（2026-12-24）：控制栏隐藏时四角显示标题/
+          // 分辨率/播放时间/网速，三档分钟数后自动收起；播放器内设置面板
+          // 同款双入口（同一 Pref）
+          _switchTile(
+            '屏显信息四角常驻（控制栏隐藏时四角显示标题 / 分辨率 / '
+            '播放时间 / 网速）',
+            Pref.osdCornerEnabled,
+            (v) {
+              Pref.osdCornerEnabled = v;
+              SmartDialog.showToast(
+                v ? '已开启：控制栏隐藏时四角常驻信息' : '已关闭：隐藏四角信息',
+              );
+            },
+          ),
+          if (Pref.osdCornerEnabled)
+            ListTile(
+              dense: true,
+              title: const Text('屏显常驻时长', style: TextStyle(fontSize: 13)),
+              subtitle: const Text(
+                '进播起算，超过档位自动收起（点画面唤起控制栏可继续操作）',
+                style: TextStyle(fontSize: 11),
+              ),
+              trailing: SegmentedButton<int>(
+                showSelectedIcon: false,
+                style: Ds.compactButton(
+                  padding: const WidgetStatePropertyAll(
+                      EdgeInsets.symmetric(horizontal: Ds.sp3)),
+                ),
+                segments: const [
+                  ButtonSegment(value: 1, label: Text('1 分钟')),
+                  ButtonSegment(value: 3, label: Text('3 分钟')),
+                  ButtonSegment(value: 5, label: Text('5 分钟')),
+                ],
+                selected: {Pref.osdCornerMinutes},
+                onSelectionChanged: (s) {
+                  Pref.osdCornerMinutes = s.first;
+                  SmartDialog.showToast('屏显常驻 ${s.first} 分钟');
+                  setState(() {});
+                },
+              ),
+            ),
+          // 极速播放后端（2026-12-24）：内置应用代理默认；外部 Go 沿用
+          // mediaProxy 服务方式。切换后从下次播放起生效。
+          ListTile(
+            dense: true,
+            title: const Text('极速播放后端', style: TextStyle(fontSize: 13)),
+            subtitle: Text(
+              Pref.fastPlayBackend == FastPlayBackend.builtin
+                  ? '内置：应用内置代理（直链分段 + HLS 点播），无需插件'
+                  : '外部 Go：需安装并启动 mediaProxy 服务',
+              style: const TextStyle(fontSize: 11),
+            ),
+            trailing: SegmentedButton<FastPlayBackend>(
+              showSelectedIcon: false,
+              style: Ds.compactButton(
+                padding: const WidgetStatePropertyAll(
+                    EdgeInsets.symmetric(horizontal: Ds.sp3)),
+              ),
+              segments: const [
+                ButtonSegment(
+                    value: FastPlayBackend.builtin, label: Text('内置')),
+                ButtonSegment(
+                    value: FastPlayBackend.external, label: Text('外部 Go')),
+              ],
+              selected: {Pref.fastPlayBackend},
+              onSelectionChanged: (s) {
+                final next = s.first;
+                if (next == Pref.fastPlayBackend) return;
+                Pref.fastPlayBackend = next;
+                Audit.log('pref.set',
+                    target: '极速播放后端', after: {'v': next.storageValue});
+                setState(() {});
+                showDialog<void>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: const Text('极速播放后端'),
+                    content: const Text(
+                      '请在播放页开启极速播放。外部 Go 需要安装并启动 mediaProxy 服务；切换后端从下次播放起生效。',
+                    ),
+                    actions: [
+                      dialogActionRow([
+                        TextButton(
+                          autofocus: true,
+                          onPressed: () => Navigator.of(ctx).pop(),
+                          child: const Text('知道了'),
+                        ),
+                      ]),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+          // 极速播放全局默认并发/分块（对齐 1.4.1）：滑条 + 加减；
+          // 播放面板本次调整的初始值取这里，面板内改动不回写全局
+          _intSliderTile(
+            '播放并发',
+            Pref.fastPlayThread,
+            1,
+            16,
+            '线程',
+            (v) {
+              Pref.fastPlayThread = v;
+              Audit.log('pref.set', target: '播放并发', after: {'v': '$v'});
+            },
+          ),
+          _intSliderTile(
+            '极速分块大小',
+            Pref.fastPlayChunkMb,
+            1,
+            64,
+            'MB',
+            (v) {
+              Pref.fastPlayChunkMb = v;
+              Audit.log('pref.set', target: '极速分块大小', after: {'v': '$v'});
+            },
           ),
           _switchTile(
             '滑动调节亮度 / 音量（播放器左 1/3 竖滑亮度、右 1/3 竖滑音量，'
@@ -645,6 +783,15 @@ class _PlayerTabState extends State<PlayerTab> {
         return;
       }
     }
+    if (modes.first == KernelId.fsplayer) {
+      // FS 内核插件门控（缺失/架构不符/通道未就绪一律拒绝切换并给原因）
+      final err = await FsKernelManager.loadCheck();
+      if (err != null) {
+        SmartDialog.showToast(err);
+        await _probePlugin();
+        return;
+      }
+    }
     Pref.playerKernel = modes.first;
     Audit.log('pref.set',
         target: '播放内核', after: {'kernel': modes.first.name});
@@ -652,11 +799,13 @@ class _PlayerTabState extends State<PlayerTab> {
     setState(() {});
   }
 
-  Future<void> _showPluginInstallDialog({bool ijk = false}) async {
-    final name = ijk ? 'IJK' : 'MPV';
-    final fileHint = ijk
-        ? 'DsPlayer-IJK-kernel-plugin-*.apk'
-        : 'DsPlayer-MPV-kernel-plugin-*.apk';
+  Future<void> _showPluginInstallDialog({bool ijk = false, bool fs = false}) async {
+    final name = fs ? 'FSPlayer' : (ijk ? 'IJK' : 'MPV');
+    final fileHint = fs
+        ? 'DsPlayer-FS-kernel-plugin-(arm64|arm32)-*.apk（两条目按设备架构选一条）'
+        : ijk
+            ? 'DsPlayer-IJK-kernel-plugin-*.apk'
+            : 'DsPlayer-MPV-kernel-plugin-*.apk';
     await showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
@@ -1098,6 +1247,71 @@ class _PlayerTabState extends State<PlayerTab> {
           onChanged(x);
           setState(() {});
         },
+      ),
+    );
+  }
+
+  /// 整数滑条 + 加减（极速播放并发/分块）：拖动仅预览，松手/点按落盘
+  Widget _intSliderTile(
+    String title,
+    int value,
+    int min,
+    int max,
+    String unit,
+    ValueChanged<int> onChanged,
+  ) {
+    final editing = _sliderEditing[title];
+    final v = (editing?.round() ?? value).clamp(min, max);
+    return ListTile(
+      dense: true,
+      title: Row(
+        children: [
+          Text(title, style: const TextStyle(fontSize: 13)),
+          const Spacer(),
+          Text(
+            '$v $unit',
+            style: TextStyle(fontSize: 11, color: _cs(context).outline),
+          ),
+        ],
+      ),
+      subtitle: Row(
+        children: [
+          IconButton(
+            icon: const Icon(Icons.remove, size: 18),
+            visualDensity: VisualDensity.compact,
+            onPressed: v > min
+                ? () {
+                    onChanged(v - 1);
+                    setState(() {});
+                  }
+                : null,
+          ),
+          Expanded(
+            child: TvSlider(
+              value: v.toDouble(),
+              min: min.toDouble(),
+              max: max.toDouble(),
+              divisions: max - min,
+              label: '$v $unit',
+              onChanged: (x) => setState(() => _sliderEditing[title] = x),
+              onChangeEnd: (x) {
+                _sliderEditing.remove(title);
+                onChanged(x.round().clamp(min, max));
+                setState(() {});
+              },
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.add, size: 18),
+            visualDensity: VisualDensity.compact,
+            onPressed: v < max
+                ? () {
+                    onChanged(v + 1);
+                    setState(() {});
+                  }
+                : null,
+          ),
+        ],
       ),
     );
   }

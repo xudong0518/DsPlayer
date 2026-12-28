@@ -495,6 +495,48 @@ class _AppearanceTabState extends State<AppearanceTab> {
             },
           ),
         ),
+        // 界面字号（对照版 v1.3.10「字体 0.8–1.4 滑杆」）：只缩放文字，
+        // 与「界面密度」的 uiScale（布局整体收缩）互相独立
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 4),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Padding(
+                padding: EdgeInsets.only(top: 2),
+                child: Icon(Icons.format_size_rounded, size: 20),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '界面字号 ${(Pref.defaultTextScale * 100).toStringAsFixed(0)}%',
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '0.8–1.4 倍，只放大/缩小文字，不改变布局密度',
+                      style: TextStyle(fontSize: 11, color: AppColors.text3),
+                    ),
+                    TvSlider(
+                      value: Pref.defaultTextScale.clamp(0.8, 1.4),
+                      min: 0.8,
+                      max: 1.4,
+                      divisions: 12,
+                      onChanged: (v) {
+                        GStorage.setting.put('defaultTextScale', v);
+                        ThemeUtils.bumpRevision();
+                        setState(() {});
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
         // 筛选显示方式（docs/ui/VOD-FILTER-MODE2-DESIGN.md §七）：方案 1
         // 弹层（默认，现状）↔ 方案 2 常驻筛选行（每组一行）。仅竖屏/窄窗
         // 生效——宽屏/TV/横屏恒为左侧常驻栏（副标题说明，不做平台隐藏）
@@ -582,10 +624,9 @@ class _AppearanceTabState extends State<AppearanceTab> {
           value: Pref.showHomeTab,
           onChanged: _setHomeTab,
         ),
-        // 底部导航常驻点播（2026-10-20 用户拍板，默认关）：点播/电视从
-        // 「恒显固定项」降为可关项，新装默认底栏 = 首页/AI/实验室/我的。
-        // ⚠️ 关的是底栏可见性——页面恒挂载，程序化入口（自动化/web 桥/
-        // 详情返回等）仍可达，不会断 VodController
+        // 底部导航常驻点播（2026-12-17 起默认开：底部导航常驻项全部默认开，
+        // 用户仍可在此自行关闭）。⚠️ 关的是底栏可见性——页面恒挂载，程序化
+        // 入口（自动化/web 桥/详情返回等）仍可达，不会断 VodController
         //
         // 授权门（2026-10-20 用户拍板）：影视类功能未授权时**这些开关
         // 连按钮都不显示**（不是灰显、不是点了提示）——没授权就等于没有
@@ -601,7 +642,7 @@ class _AppearanceTabState extends State<AppearanceTab> {
             value: Pref.showVodTab,
             onChanged: _setVodTab,
           ),
-          // 底部导航常驻电视（默认关，同上）
+          // 底部导航常驻电视（默认开，同上）
           SwitchListTile(
             dense: true,
             title: const Text('底部导航常驻电视', style: TextStyle(fontSize: 13)),
@@ -612,7 +653,7 @@ class _AppearanceTabState extends State<AppearanceTab> {
             value: Pref.showLiveTab,
             onChanged: _setLiveTab,
           ),
-          // 底部导航常驻搜索（默认关：搜索入口在点播区右上角）；
+          // 底部导航常驻搜索（默认开，2026-12-17 起常驻项全部默认开）；
           // ShellController.showSearchTab 是 Rx，改动即时刷新底部导航。
           // 搜索查的是影视源，归影视门（无源时搜索页无意义）
           SwitchListTile(
@@ -625,8 +666,8 @@ class _AppearanceTabState extends State<AppearanceTab> {
             value: Pref.showSearchTab,
             onChanged: _setSearchTab,
           ),
-          // 底部导航常驻书架（2026-09-24 用户需求）：竖屏底栏与横屏 Rail
-          // 的书架入口均随开关显隐
+          // 底部导航常驻书架（2026-09-24 用户需求；2026-12-17 起默认开）：
+          // 竖屏底栏与横屏 Rail 的书架入口均随开关显隐
           SwitchListTile(
             dense: true,
             title: const Text('底部导航常驻书架', style: TextStyle(fontSize: 13)),

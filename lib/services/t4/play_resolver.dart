@@ -7,6 +7,7 @@ import 'package:ds_player/models/t4/t4.dart';
 import 'package:ds_player/services/gateway/fixad_m3u8.dart' show FixAdService;
 import 'package:ds_player/services/log/log_bus.dart';
 import 'package:ds_player/services/log/log_level.dart';
+import 'package:ds_player/services/pan/pan_play_first.dart';
 import 'package:ds_player/services/qjs_plugin/qjs_plugin_manager.dart'
     show LocalGatewayPort;
 import 'package:ds_player/services/site/site_service.dart';
@@ -14,6 +15,7 @@ import 'package:ds_player/services/web/web_resolvers.dart'
     show resolveWebSentinel;
 import 'package:ds_player/services/t4/t4_client.dart';
 import 'package:ds_player/services/t4/cms_client.dart' show isCmsDirectMedia;
+import 'package:ds_player/services/t4/danmaku_spec.dart';
 import 'package:ds_player/services/t4/parser_service.dart';
 import 'package:ds_player/utils/storage_pref.dart';
 import 'package:ds_player/utils/local_path.dart' show isLocalOrLoopbackUrl;
@@ -46,15 +48,29 @@ class PlayResolver {
   /// push_agent 查找（默认 SiteController；测试可注入）
   final T4Site? Function()? pushAgentFinder;
 
-  PlayResolver(this.client, {this.pushAgentFinder});
+  /// 播放链路「内置网盘优先」（默认启用；测试可注入 fake / 关闭）
+  final PanPlayFirst panPlayFirst;
+
+  PlayResolver(
+    this.client, {
+    this.pushAgentFinder,
+    PanPlayFirst? panPlayFirst,
+  }) : panPlayFirst = panPlayFirst ?? PanPlayFirst.instance;
 
   Future<T4PlayResult> resolve({
     required String playUrl,
     String flag = '',
+    int panEpisodeIndex = 0,
+    String panEpisodeName = '',
   }) async {
     final sw = Stopwatch()..start();
     try {
-      final result = await _resolveInner(playUrl: playUrl, flag: flag);
+      final result = await _resolveInner(
+        playUrl: playUrl,
+        flag: flag,
+        panEpisodeIndex: panEpisodeIndex,
+        panEpisodeName: panEpisodeName,
+      );
       // 自定义阅读协议识别收口在出口（含 push 递归、画质分支之后），
       // detail_controller 只按 PlayType 分派，不做前缀判断
       final retagged = _retagCustomScheme(result);
@@ -100,9 +116,36 @@ class PlayResolver {
   Future<T4PlayResult> _resolveInner({
     required String playUrl,
     String flag = '',
+    int panEpisodeIndex = 0,
+    String panEpisodeName = '',
   }) async {
+    // 内置网盘优先（用户 2026-12-27）：源给的地址本身是可接管分享时，
+    // 该家已登录 + 接管开关开启才由本机 pan-driver 出直链；未登录/开关
+    // 关闭/识别不到/解析失败一律放行原链路（源配置中心 / push_agent），
+    // 与「内置盘没有登录再走源配置中心」一一对应，普通源零回归。
+    // 位置先于 push:// 状态机：push://<分享链接> 的 content 在此剥壳识别。
+    final panHit = await _resolvePanFirst(
+      playUrl,
+      episodeIndex: panEpisodeIndex,
+      episodeName: panEpisodeName,
+    );
+    if (panHit != null) {
+      return applyPlayRewrites(
+        T4PlayResult(
+          type: PlayType.direct,
+          url: panHit.url,
+          headers: panHit.headers,
+        ),
+        client.site.api,
+      );
+    }
+
     // push:// 前置拦截（先于 play_resolver 状态机，docs/t4/PUSH-PROTOCOL.md）
-    final pushed = await resolvePush(playUrl);
+    final pushed = await resolvePush(
+      playUrl,
+      panEpisodeIndex: panEpisodeIndex,
+      panEpisodeName: panEpisodeName,
+    );
     if (pushed != null) return applyPlayRewrites(pushed, client.site.api);
 
     // webresolve:// 哨兵前置拦截（Web 源设计 §14.5，与 push:// 同层）：回查
@@ -141,8 +184,29 @@ class PlayResolver {
     final jx = _intOf(json['jx']);
     final parse = _intOf(json['parse']);
     final url = _stringOf(json['url']) ?? _stringOf(json['play_url']) ?? '';
+    // 源 ac=play 返回的 url 也是网盘分享 → 同样优先内置网盘（源配置中心
+    // 返回的是链接而非直链的场景；未登录/失败自然回落到下面的状态机）
+    final panFromPlay = await _resolvePanFirst(
+      url,
+      episodeIndex: panEpisodeIndex,
+      episodeName: panEpisodeName,
+    );
+    if (panFromPlay != null) {
+      return applyPlayRewrites(
+        T4PlayResult(
+          type: PlayType.direct,
+          url: panFromPlay.url,
+          headers: panFromPlay.headers,
+        ),
+        client.site.api,
+      );
+    }
     final headers = _parseHeaders(json['headers'] ?? json['header']);
-    final danmaku = _stringOf(json['danmaku']) ?? '';
+    // 弹幕描述符（2026-12）：普通地址 / 直播订阅 / 内联 / 显式无弹幕统一归一到
+    // DanmakuSpec；danmakuUrl 仍保留普通地址形态（存量消费点零改动）
+    final danmakuSpec = DanmakuSpec.parse(json['danmaku']);
+    final danmaku =
+        danmakuSpec != null ? danmakuSpec.plainUrl : (_stringOf(json['danmaku']) ?? '');
     final js = _stringOf(json['js']);
     final parseExtra = _parseStringMap(json['parse_extra']);
     // 源侧字幕下发（SUBTITLE-DESIGN.md §八 P2）：[{name,url,lang,format}]
@@ -162,7 +226,7 @@ class PlayResolver {
             type: PlayType.direct,
             url: direct,
             headers: headers,
-            danmakuUrl: danmaku,
+            danmakuUrl: danmaku, danmakuSpec: danmakuSpec,
           subs: subs,
           ),
           client.site.api,
@@ -172,7 +236,7 @@ class PlayResolver {
         type: PlayType.parse,
         parseUrl: url,
         headers: headers,
-        danmakuUrl: danmaku,
+        danmakuUrl: danmaku, danmakuSpec: danmakuSpec,
           subs: subs,
         parseExtra: parseExtra,
       );
@@ -207,7 +271,7 @@ class PlayResolver {
             qualities: stripped,
             url: stripped.first.url,
             headers: headers,
-            danmakuUrl: danmaku,
+            danmakuUrl: danmaku, danmakuSpec: danmakuSpec,
           subs: subs,
             lrc: lrc,
             pic: pic,
@@ -223,7 +287,7 @@ class PlayResolver {
           type: PlayType.direct,
           url: bareUrl,
           headers: headers,
-          danmakuUrl: danmaku,
+          danmakuUrl: danmaku, danmakuSpec: danmakuSpec,
           subs: subs,
           lrc: lrc,
           pic: pic,
@@ -252,7 +316,7 @@ class PlayResolver {
               type: PlayType.direct,
               url: direct,
               headers: headers,
-              danmakuUrl: danmaku,
+              danmakuUrl: danmaku, danmakuSpec: danmakuSpec,
           subs: subs,
             ),
             client.site.api,
@@ -262,7 +326,7 @@ class PlayResolver {
           type: PlayType.parse,
           parseUrl: url,
           headers: headers,
-          danmakuUrl: danmaku,
+          danmakuUrl: danmaku, danmakuSpec: danmakuSpec,
           subs: subs,
           parseExtra: parseExtra,
         );
@@ -271,7 +335,7 @@ class PlayResolver {
         type: PlayType.sniff,
         url: url,
         headers: headers,
-        danmakuUrl: danmaku,
+        danmakuUrl: danmaku, danmakuSpec: danmakuSpec,
           subs: subs,
         sniffScript: js,
         parseExtra: parseExtra,
@@ -284,7 +348,7 @@ class PlayResolver {
         type: PlayType.direct,
         url: url.isEmpty ? playUrl : url,
         headers: headers,
-        danmakuUrl: danmaku,
+        danmakuUrl: danmaku, danmakuSpec: danmakuSpec,
           subs: subs,
       ),
       client.site.api,
@@ -404,11 +468,49 @@ class PlayResolver {
     return ComicChapterImages(title: '', images: images);
   }
 
+  /// 内置网盘优先解析（播放链路侧统一入口）：命中打链路日志，未命中
+  /// 静默放行，不打扰用户、不改源（配置中心）链路。
+  Future<PanPlayHit?> _resolvePanFirst(
+    String candidate, {
+    required int episodeIndex,
+    required String episodeName,
+  }) async {
+    final hit = await panPlayFirst.resolve(
+      candidate,
+      episodeIndex: episodeIndex,
+      episodeName: episodeName,
+    );
+    if (hit != null) {
+      LogBus.instance.log(LogLevel.info, 'play',
+          '内置网盘优先 · ${hit.providerName} · 共 ${hit.episodeCount} 集 · '
+              '${LogBus.redact(hit.url)}');
+    }
+    return hit;
+  }
+
   /// push:// 协议解析：找 push_agent → ac=detail&ids=`<content>` →
   /// 取第一线路第一集 → 走常规状态机。只递归一层（二层 push:// 直接报错）。
   /// 非 push:// 返回 null。
-  Future<T4PlayResult?> resolvePush(String playUrl) async {
+  Future<T4PlayResult?> resolvePush(
+    String playUrl, {
+    int panEpisodeIndex = 0,
+    String panEpisodeName = '',
+  }) async {
     if (!playUrl.startsWith('push://')) return null;
+    // 嗅探失败后的 push_agent 兜底会直接调本方法（不经 _resolveInner）：
+    // content 是可接管分享时同样先问内置网盘，未登录再走源配置中心。
+    final pan = await _resolvePanFirst(
+      playUrl,
+      episodeIndex: panEpisodeIndex,
+      episodeName: panEpisodeName,
+    );
+    if (pan != null) {
+      return T4PlayResult(
+        type: PlayType.direct,
+        url: pan.url,
+        headers: pan.headers,
+      );
+    }
     final content = playUrl.substring('push://'.length);
     final agent = pushAgentFinder != null
         ? pushAgentFinder!()
@@ -432,7 +534,11 @@ class PlayResolver {
       // 防环：只递归一层
       throw const PushAgentMissingException('推送地址嵌套过深（push:// 二层），暂不支持');
     }
-    return resolve(playUrl: firstUrl);
+    return resolve(
+      playUrl: firstUrl,
+      panEpisodeIndex: panEpisodeIndex,
+      panEpisodeName: panEpisodeName,
+    );
   }
 
   /// 代理播放收口（docs/t4/PROXY-PLAY.md）：仅对 direct + http(s) 直链生效；
@@ -475,6 +581,7 @@ class PlayResolver {
       ],
       headers: const {},
       danmakuUrl: result.danmakuUrl,
+      danmakuSpec: result.danmakuSpec,
       lrc: result.lrc,
       pic: result.pic,
       musicHint: result.musicHint,
@@ -532,6 +639,7 @@ class PlayResolver {
       ],
       headers: result.headers,
       danmakuUrl: result.danmakuUrl,
+      danmakuSpec: result.danmakuSpec,
       sniffScript: result.sniffScript,
       parseExtra: result.parseExtra,
       parseUrl: result.parseUrl,

@@ -1,10 +1,8 @@
 import 'dart:convert' show utf8;
 
 import 'package:collection/collection.dart';
-import 'package:ds_player/pages/child_lock/child_lock_verify_dialog.dart';
 import 'package:ds_player/common/widgets/confirm.dart';
 import 'package:ds_player/pages/common/focus/ds_focusable.dart';
-import 'package:ds_player/app/catalog.dart';
 import 'package:ds_player/services/history_service.dart';
 import 'package:ds_player/services/media/image_cache.dart';
 import 'package:ds_player/services/log/audit_log.dart';
@@ -31,11 +29,8 @@ class _DataTabState extends State<DataTab> {
   @override
   void initState() {
     super.initState();
-    // 童锁开关的语义 id（自动化真机验收：坐标盲点铁律，2026-09-20）
+    // 备份与恢复入口的语义 id（自动化真机验收：坐标盲点铁律，2026-09-20）
     UiActions.bindScope('settings.data', {
-      'settings.data.childlock': () => _toggleChildLock(!Pref.childLockEnabled),
-      'settings.data.childlock.verify': () =>
-          showChildLockVerifyDialog(context),
       // 备份与恢复入口卡（BACKUP-RESTORE-DESIGN §六屏 A）
       'settings.data.backup': () => Get.toNamed(Routes.backupCenter),
     });
@@ -55,8 +50,6 @@ class _DataTabState extends State<DataTab> {
       padding: const EdgeInsets.all(12),
       children: [
         _backupEntryCard(),
-        const SizedBox(height: 12),
-        _securityCard(),
         const SizedBox(height: 12),
         _imageCard(),
         const SizedBox(height: 12),
@@ -101,7 +94,7 @@ class _DataTabState extends State<DataTab> {
               // 未授权用户看不到这个开关，统计恒开（有效值见
               // `TrafficStat.enabled`）——把开关收进授权门，避免「未授权用户
               // 一进来就先把统计关掉」。
-              if (ProCatalog.mediaVisible)
+             /* if (ProCatalog.mediaVisible)
                 SwitchListTile(
                   dense: true,
                   secondary: const Icon(Icons.insights_outlined, size: 18),
@@ -118,7 +111,7 @@ class _DataTabState extends State<DataTab> {
                     setState(() {});
                     SmartDialog.showToast(v ? '已开启匿名统计' : '已关闭匿名统计');
                   },
-                ),
+                ),*/
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.delete_outline, size: 18),
@@ -202,44 +195,6 @@ class _DataTabState extends State<DataTab> {
     if (that == today) return '今天 $hm';
     if (that == today.subtract(const Duration(days: 1))) return '昨天 $hm';
     return '${t.month}-${t.day} $hm';
-  }
-
-  /// 安全卡片：童锁开关（默认开，docs/ui/CHILD-LOCK-DESIGN.md §5）。
-  /// 关闭必须先过七段验证——防孩子进软件后自己把锁关了（关键闭环）
-  Widget _securityCard() {
-    return Card(
-      child: SwitchListTile(
-        dense: true,
-        secondary: const Icon(Icons.lock_outline, size: 18),
-        title: const Text('童锁', style: TextStyle(fontSize: 13)),
-        subtitle: Text(
-          '启动时需点亮七段 LED 拼出随机数字才能进入软件；关闭童锁同样需先通过验证。',
-          style: TextStyle(fontSize: 11, color: AppColors.text3),
-        ),
-        value: Pref.childLockEnabled,
-        onChanged: _toggleChildLock,
-      ),
-    );
-  }
-
-  Future<void> _toggleChildLock(bool v) async {
-    if (v) {
-      // 开启：直接生效（本次会话已在软件内，不回溯拦截）
-      Pref.childLockEnabled = true;
-      setState(() {});
-      SmartDialog.showToast('已开启，下次启动生效');
-      return;
-    }
-    final ok = await showChildLockVerifyDialog(context);
-    if (!mounted) return;
-    if (!ok) {
-      // 取消或未通过：开关回弹（不动存储）
-      setState(() {});
-      return;
-    }
-    Pref.childLockEnabled = false;
-    setState(() {});
-    SmartDialog.showToast('已关闭童锁');
   }
 
   /// 图片设置合一卡：下载并发数（P0-3 唯一事实源——Dart 下载队列与

@@ -18,6 +18,9 @@ import 'package:get/get.dart' show Rx;
 class KernelViewConfig {
   const KernelViewConfig({
     required this.title,
+    /// 动态屏显标题（如「片名 · 第 N 集」，随换集/合并播放条目刷新）：
+    /// KernelOsdCorner 在 Obx 同步段调用，内部 Rx 自动注册依赖；null 用 title
+    this.osdTitleBuilder,
     this.kernelLabel,
     /// 播放场景（D10）：detail 缺省 vod、live 页传 live
     this.scene = PlayerScene.vod,
@@ -84,6 +87,7 @@ class KernelViewConfig {
 
   /// 播放页标题（共享控制层顶栏）
   final String title;
+  final String? Function()? osdTitleBuilder;
   final String? kernelLabel;
   final PlayerScene scene;
   final VoidCallback? onPrevEpisode;

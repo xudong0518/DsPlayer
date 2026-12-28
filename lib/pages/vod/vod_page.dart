@@ -77,7 +77,7 @@ class _VodPageState extends State<VodPage> {
     UiActions.bindScope(_scopeId, {
       '$_scopeId.push': () => showPushSheet(context),
       '$_scopeId.actions': () => showGlobalActions(context),
-      '$_scopeId.retry': controller.reload,
+      '$_scopeId.retry': controller.retry,
       '$_scopeId.pick_site': _pickSite,
       '$_scopeId.fav': _openFavorite,
       '$_scopeId.history': _openHistory,
@@ -119,7 +119,7 @@ class _VodPageState extends State<VodPage> {
               children: [
                 _sourceHeader(context),
                 _categoryTabs(context),
-                Expanded(child: ErrorRetry(error, onRetry: controller.reload)),
+                Expanded(child: ErrorRetry(error, onRetry: controller.retry)),
               ],
             );
           }
@@ -305,7 +305,7 @@ class _VodPageState extends State<VodPage> {
       // 特化 tab 点卡片携带 tabId：详情换源收敛过滤域（null = 全局现状）
       tabId: widget.scope?.id,
       onAction: (signal) {
-        if (signal.refresh) controller.reload();
+        if (signal.refresh) controller.retry();
         final ss = signal.selfSearch;
         if (ss != null) {
           Get.toNamed(
@@ -338,7 +338,7 @@ class _VodPageState extends State<VodPage> {
                   child: InkWell(
                     onTap: _pickSite,
                     // 长按 = 刷新当前列表（原刷新按钮入口移除后收敛至此）
-                    onLongPress: controller.reload,
+                    onLongPress: controller.retry,
                     borderRadius: BorderRadius.circular(4),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(vertical: 2),

@@ -276,6 +276,46 @@ class QjsPluginDescriptor extends PluginDescriptor {
   @override bool get supportsSolidify => true;
 }
 
+/// JAR 爬虫引擎（市场条目 `jar`，2026-12 接入）：dex 载体 zip 应用内直装
+/// （不跳系统安装器），落 `plugins/jar/`（任意段 classes*.dex + libs +
+/// plugin.json）。宿主 JarSpiderHost 用 DexClassLoader 加载插件桥，再由插件
+/// 反射执行用户 jar（`com.github.catvod.spider.<csp 类名>`）的六方法。
+class JarPluginDescriptor extends PluginDescriptor {
+  const JarPluginDescriptor();
+
+  static const pkg = 'com.dsplayer.plugin.jar';
+  static const dir = 'jar';
+
+  static const id = PluginIdentity(
+    package: pkg,
+    filesDir: dir,
+    displayName: 'JAR 爬虫引擎',
+    marketId: 'jar',
+    // 市场包 lib/ 携带四架构 so（quickjs wrapper），安装链按宿主 ABI 提取
+    supportedAbis: {'arm64-v8a', 'armeabi-v7a', 'x86_64'},
+  );
+
+  @override PluginIdentity get identity => id;
+
+  @override Future<PluginStatus> probe() async {
+    final files = Platform.isAndroid && await PluginCenter.detectJarInstall();
+    return PluginStatus(
+      filesInstalled: files,
+      filesMeta: await PluginCenter.filesMeta(plugin: dir),
+      abiSupported: DeviceAbis.supported(supportedAbis),
+    );
+  }
+
+  // dex 导入即落盘，无 APK/缓存探测，无失效缓存
+  @override void invalidate() {}
+
+  // 纯 dex 载体无 APK 通道（不跳系统安装器），无固化语义
+  @override bool get supportsSolidify => false;
+
+  // 整合包 APK 内嵌的是单插件 APK，不含 jar dex 包
+  @override bool get installableByBundle => false;
+}
+
 class IjkPluginDescriptor extends PluginDescriptor {
   const IjkPluginDescriptor();
 
@@ -296,7 +336,9 @@ class IjkPluginDescriptor extends PluginDescriptor {
   @override PluginIdentity get identity => id;
 
   @override Future<PluginStatus> probe() async {
-    final apk = await KernelBridgeManager.pluginInfo();
+    // 按本插件自己的包名探测（桥通道一次只驻留一个桥，勿用
+    // KernelBridgeManager.pluginInfo——FS 成为当前桥时会探测到别人的元数据）
+    final apk = await KernelPluginManager.queryPluginInfoOf(pkg, lib: so);
     return PluginStatus(
       apkInstalled: apk != null,
       apkMeta: apk,
@@ -311,6 +353,49 @@ class IjkPluginDescriptor extends PluginDescriptor {
 
   @override Future<String?> requestUninstallApk() =>
       KernelPluginManager.requestUninstallApk(package: IjkPluginDescriptor.pkg);
+}
+
+/// FS 内核（FSPlayer，IJK 派生桥接式插件，2026-12 接入）：
+/// 包名/so/桥类为官方仓库 `fs` / `fs-arm32` 条目的实际身份
+///（com.dsplayer.plugin.fs · libfsplayer.so · com.dsplayer.plugin.fs.FsKernelBridge）。
+/// 与 IJK 同为桥接式（dex 载体）——必须 APK 安装，无 files 固化通道。
+class FsPluginDescriptor extends PluginDescriptor {
+  const FsPluginDescriptor();
+
+  static const pkg = 'com.dsplayer.plugin.fs';
+  static const so = 'libfsplayer.so';
+
+  /// 插件桥类全名（PathClassLoader 加载入口；与 IJK 同实现 IKernelBridge）
+  static const bridgeClass = 'com.dsplayer.plugin.fs.FsKernelBridge';
+
+  static const id = PluginIdentity(
+    package: pkg,
+    soName: so,
+    displayName: 'FS 内核',
+    marketId: 'fs',
+  );
+
+  @override PluginIdentity get identity => id;
+
+  @override Future<PluginStatus> probe() async {
+    final apk = await KernelPluginManager.queryPluginInfoOf(pkg, lib: so);
+    return PluginStatus(
+      apkInstalled: apk != null,
+      apkMeta: apk,
+      abiSupported: DeviceAbis.supported(supportedAbis),
+      apkUntrusted: apk == null &&
+          (await KernelPluginManager.pluginTrustState(pkg))?.verdict ==
+              'foreign',
+    );
+  }
+
+  @override void invalidate() => KernelPluginManager.invalidateInfo();
+
+  @override Future<String?> requestUninstallApk() =>
+      KernelPluginManager.requestUninstallApk(package: pkg);
+
+  // 桥接包由 APK 直装分发，整合包不含此项（与 IJK 同）
+  @override bool get installableByBundle => false;
 }
 
 class FfmpegPluginDescriptor extends PluginDescriptor {
@@ -477,12 +562,14 @@ abstract final class PluginDescriptors {
   static const mpv = MpvPluginDescriptor();
   static const py = PythonPluginDescriptor();
   static const qjs = QjsPluginDescriptor();
+  static const jar = JarPluginDescriptor();
   static const ijk = IjkPluginDescriptor();
+  static const fs = FsPluginDescriptor();
   static const ffmpeg = FfmpegPluginDescriptor();
   static const binary = BinaryPluginDescriptor();
   static const agent = AgentUiPluginDescriptor();
 
   /// 卡片展示顺序即此顺序（binary 卡位于 ffmpeg 与 agent 之间，对齐原型）
   static const List<PluginDescriptor> all =
-      [mpv, py, qjs, ijk, ffmpeg, binary, agent];
+      [mpv, py, qjs, jar, ijk, fs, ffmpeg, binary, agent];
 }

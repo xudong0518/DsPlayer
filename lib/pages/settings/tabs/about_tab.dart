@@ -224,7 +224,6 @@ class _AboutTabState extends State<AboutTab> {
         const SizedBox(height: 12),
         _privacyCard(),
         const SizedBox(height: 12),
-        _tgChannelCard(),
         const SizedBox(height: 12),
         _diagnosticCard(),
         const SizedBox(height: 12),
@@ -467,22 +466,6 @@ class _AboutTabState extends State<AboutTab> {
       ),
     );
   }
-
-  /// 官方 TG 频道卡（2026-10-16）：插件仓库下方，软件官方交流/更新频道
-  Widget _tgChannelCard() {
-    final cs = Theme.of(context).colorScheme;
-    return Card(
-      child: ListTile(
-        dense: true,
-        leading: Icon(Icons.telegram, size: 20, color: cs.primary),
-        title: const Text('官方 TG 频道', style: TextStyle(fontSize: 13)),
-        subtitle: const Text('t.me/+lvjAXL4Qh0VjOTI1 · 软件更新与交流',
-            style: TextStyle(fontSize: 11)),
-        onTap: _openTgChannel,
-      ),
-    );
-  }
-
   Widget _factoryResetCard() {
     final cs = Theme.of(context).colorScheme;
     return Card(

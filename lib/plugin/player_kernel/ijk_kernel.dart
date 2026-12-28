@@ -2,6 +2,7 @@ import 'dart:async' show StreamSubscription, unawaited;
 import 'dart:ui' as ui show Image;
 
 import 'package:ds_player/models/video/play/url.dart' show Volume;
+import 'package:ds_player/plugin/player_kernel/kernel_id.dart';
 import 'package:ds_player/plugin/player_kernel/player_kernel.dart';
 import 'package:ds_player/services/media/shot_service.dart';
 import 'package:ds_player/plugin/mpv_kernel/models/data_source.dart';
@@ -11,6 +12,7 @@ import 'package:ds_player/services/diag/play_diag.dart';
 import 'package:ds_player/services/player/kernel_bridge.dart';
 import 'package:ds_player/services/log/log_bus.dart';
 import 'package:ds_player/services/log/log_level.dart';
+import 'package:ds_player/services/player/fs_kernel.dart' show FsKernelManager;
 import 'package:ds_player/utils/storage_pref.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:flutter/foundation.dart'
@@ -41,6 +43,11 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
 
   static IjkKernel? _instance;
   int _playerCount = 0;
+
+  /// 当前承载的桥接内核身份（2026-12：IJK / FS 共用同一桥内核实现，
+  /// 由 KernelFactory 在创建时赋值）——kernelIdOf 与控制栏标签据此区分，
+  /// 避免 FS 会话被显示成 IJK
+  KernelId pluginKernelId = KernelId.ijk;
 
   static IjkKernel getInstance() {
     _instance ??= IjkKernel();
@@ -325,7 +332,7 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
     firstFrameAt = null;
     PlayDiag.sessionStart(
       dataSource.videoSource,
-      kernel: 'ijk',
+      kernel: pluginKernelId.name,
       isLive: isLive,
       headers: httpHeaders,
     );
@@ -335,9 +342,13 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
       return;
     }
 
-    // 加载桥（幂等）——失败即终态 error（工厂层已兜「创建即回退」，
-    // 这里只收口会话）
-    final loadErr = await KernelBridgeManager.ensureBridgeLoaded();
+    // 加载桥（幂等）——**按当前内核身份**加载：FS 会话此前硬编码调
+    // `ensureBridgeLoaded()`（目标恒为 IJK），起播瞬间把原生桥从 FS 换成
+    // IJK（旧 FS 桥被 release）——FS 内核名存实亡：IJK 未装则直接报错回退，
+    // 装了则播放/seek 全落到 IJK 桥上，"FS 快进无反应"即此（2026-12 实锤）。
+    final loadErr = pluginKernelId == KernelId.fsplayer
+        ? await FsKernelManager.ensureLoaded()
+        : await KernelBridgeManager.ensureBridgeLoaded();
     if (loadErr != null) {
       LogBus.instance.log(LogLevel.error, 'ijk', '桥加载失败: $loadErr');
       dataStatus.value = DataStatus.error;

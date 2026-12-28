@@ -160,6 +160,50 @@ class MusicQueue {
     if (shuffle) _reshuffle();
   }
 
+  /// 合并播放渐进补页：把新到达的轨道追加到队尾，只把新下标接到随机序
+  /// 尾部——不重播当前曲、不改当前 index、不打乱已排好的随机顺序。
+  /// 返回新曲起始下标（空输入返回当前长度）。
+  int appendTracks(List<MusicTrack> newTracks) {
+    if (newTracks.isEmpty) return tracks.length;
+    final start = tracks.length;
+    tracks.addAll(newTracks);
+    if (shuffle) {
+      if (_order.isEmpty || start == 0) {
+        _reshuffle();
+      } else {
+        _order.addAll([for (var i = start; i < tracks.length; i++) i]);
+      }
+    }
+    return start;
+  }
+
+  /// 入队（[next] = 插到当前曲之后作「下一首」，否则追加队尾）。
+  /// 返回插入下标；队列为空返回 -1——调用方改走整表建队，不产生
+  /// 「加了但没播」的空壳队列（v1.3.9 队列精修）
+  int insertTrack(MusicTrack track, {bool next = false}) {
+    if (tracks.isEmpty) return -1;
+    final at = next ? index + 1 : tracks.length;
+    tracks.insert(at, track);
+    // 随机序缓存按下标存：结构变了必须重洗（当前曲恒首位，不打断播放）
+    if (shuffle) _reshuffle();
+    return at;
+  }
+
+  /// 移除队项（删队列项不删文件）。返回被删的是否当前曲，以及移除后
+  /// 应继续播放的下标（null = 队列已空，调用方收队）
+  ({bool wasCurrent, int? nextIndex}) removeTrackAt(int i) {
+    if (i < 0 || i >= tracks.length) {
+      return (wasCurrent: false, nextIndex: index);
+    }
+    final wasCurrent = i == index;
+    tracks.removeAt(i);
+    if (tracks.isEmpty) return (wasCurrent: wasCurrent, nextIndex: null);
+    if (i < index) index--;
+    if (index >= tracks.length) index = tracks.length - 1;
+    if (shuffle) _reshuffle();
+    return (wasCurrent: wasCurrent, nextIndex: index);
+  }
+
   /// 从 [from] 起连续找下一个活跃轨道（含 [from] 自身优先，最多绕一圈）。
   /// 返回下标；全 dead 返回 null。推进消费用：resolved 解析出非音频产物时
   /// 当前轨置灰后调用本方法自动跳过

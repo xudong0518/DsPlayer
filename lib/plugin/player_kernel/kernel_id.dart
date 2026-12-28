@@ -14,7 +14,13 @@ import 'package:ds_player/utils/platform_utils.dart';
 enum KernelId {
   mpv,
   exo,
-  ijk;
+  ijk,
+
+  /// 第四内核 FSPlayer（Android，2026-12 接入）：能力对齐 Exo 之外的自研
+  /// 通道——硬件解码/倍速/内嵌字幕轨/无缝换集，arm64 插件包另带 bv2C 软解。
+  /// 播放通道由「FS 内核插件」（插件市场 APK，arm64/arm32 两条目）提供，
+  /// 未装即回退 Exo（见 FsKernelManager.availability）
+  fsplayer;
 
   /// 平台-内核矩阵单一事实源（AUDIT §F2/M9：原 storage_pref/kernel_factory/
   /// kernel_switcher 三处各自表达）。桌面缺省原为 MPV；2026-10-10 PC 拆包
@@ -39,5 +45,6 @@ enum KernelId {
         mpv => 'MPV',
         exo => PlatformUtils.isWindows ? 'MDK' : 'ExoPlayer',
         ijk => 'IJK',
+        fsplayer => 'FSPlayer',
       };
 }

@@ -15,6 +15,7 @@ import 'package:ds_player/services/drpy3/drpy3_spider_client.dart';
 import 'package:ds_player/services/qjs_plugin/dr2_source_store.dart';
 import 'package:ds_player/services/qjs_plugin/qjs_source_store.dart';
 import 'package:ds_player/services/web/web_source_store.dart';
+import 'package:ds_player/services/pan/pan_drive.dart';
 import 'package:ds_player/services/t4/parse_manager.dart' show ParseManager;
 import 'package:ds_player/utils/site_backup.dart';
 import 'package:ds_player/utils/site_trash.dart';
@@ -511,6 +512,9 @@ class SiteController extends GetxController {
       // 目录在部分 FUSE（雷电 Android 9 实锤）对 app 呈现 other 无 r 位
       // → listSync errno 13 的扫描失败
       await WebSourceStore.ensureLocalDir();
+      // 内置 Web 源释放（幂等，只在目标文件缺失时写）——必须在扫描之前，
+      // 保证首次安装本次启动就能看到内置源
+      await WebSourceStore.seedBuiltinSources();
       final scanRoot = await WebSourceStore.localDir().catchError(
         (_) => Directory('dsplayer_local_unavailable'),
       );
@@ -597,6 +601,9 @@ class SiteController extends GetxController {
       if (!granted) return;
       // 授权通过即建目录：用户马上可以把 py 文件放进 sdcard
       PySourceStore.ensureLocalDir();
+      // 内置 py 源释放（幂等，只在目标文件缺失时写）——必须在扫描之前，
+      // 保证首次安装当次启动就能看到内置源（web 同款，见 syncWebLocalSources）
+      await PySourceStore.seedBuiltinSources();
       // 扫描 + 读取 + sha256 + 文件头解析全在后台 isolate：73 个源约 3MB，
       // 主 isolate 逐文件 readAsBytesSync+sha256 是打开管理页卡顿的主源
       final t0 = sw.elapsedMilliseconds;
@@ -679,9 +686,14 @@ class SiteController extends GetxController {
   List<T4Site> _loadProfileSites(String id) {
     final raw = GStorage.site.get(_profileSitesKey(id));
     if (raw is List) {
-      return raw
-          .map((e) => T4Site.fromDbMap(Map<String, dynamic>.from(e as Map)))
-          .toList();
+      return raw.map((e) {
+        final s = T4Site.fromDbMap(Map<String, dynamic>.from(e as Map));
+        // 旧版本把 jar 源的 `csp_类名` 当相对路径拼成了 `https://host/csp_*`，
+        // 落盘后再读会被 `_rebuildSites` 的 jar 校验全部滤掉（aowu 88 源消失
+        // 实锤）；读取时统一自愈还原哨兵，旧数据无需重新拉取即可恢复。
+        if (s.sourceType == 'jar') s.api = normalizeJarApi(s.api);
+        return s;
+      }).toList();
     }
     return [];
   }
@@ -766,6 +778,10 @@ class SiteController extends GetxController {
   /// 全量重建 profiles/sites（恢复覆盖 site box 后 UI 同步）
   void reloadFromBox() => _loadFromDb();
 
+  /// 网盘账号增删改后的虚拟源刷新（_rebuildSites 从 PanDriveStore 派生
+  /// `pan_<id>` 源，并同步 current / homeSiteKey / 持久化快照）
+  void refreshPanSites() => _rebuildSites();
+
   void _loadFromDb() {
     // profiles
     final rawProfiles = GStorage.site.get('profiles');
@@ -849,7 +865,8 @@ class SiteController extends GetxController {
         _loadProfileSites(active.id).where(
           (s) =>
               (s.sourceType != 'py-online' || s.api.contains('.py')) &&
-              (s.sourceType != 'qjs-online' || s.api.contains('.js')),
+              (s.sourceType != 'qjs-online' || s.api.contains('.js')) &&
+              (s.sourceType != 'jar' || s.api.trim().startsWith('csp_')),
         ),
       );
     }
@@ -861,6 +878,18 @@ class SiteController extends GetxController {
       if (isManualOrLocalSite(s) && !merged.any((m) => m.key == s.key)) {
         merged.add(s);
       }
+    }
+    // 网盘账号虚拟源（WebDAV / Alist / Emby，v1.3.10 三协议）：
+    // 不靠快照播种（isManualOrLocalSite 不含 pan_，删账号后不会复活），
+    // 每次重建直接从网盘账号表派生；账号增删改后调 refreshPanSites()
+    try {
+      PanDriveStore.instance.ensureLoaded();
+      for (final a in PanDriveStore.instance.drives) {
+        final s = panSiteOf(a);
+        if (!merged.any((m) => m.key == s.key)) merged.add(s);
+      }
+    } catch (e) {
+      debugPrint('[site] pan sites build failed: $e');
     }
     sites.value = merged;
     // current 校正：跳过禁用源（回落集 = activeSites，§3.2）
@@ -1306,6 +1335,24 @@ class SiteController extends GetxController {
     return api;
   }
 
+  /// jar 爬虫源 api 归一化（`csp_类名` 是反射哨兵，**不是 URL**）：
+  /// 新数据原样保留；旧版本被当相对路径误拼成 `https://host/csp_*` 的
+  /// 持久化数据还原出最后一段 `csp_*` 哨兵；其它形态原样返回（交由
+  /// `_rebuildSites` 的 jar 校验过滤）。
+  static String normalizeJarApi(String raw) {
+    final v = raw.trim();
+    if (v.isEmpty || v.startsWith('csp_')) return v;
+    final uri = Uri.tryParse(v);
+    if (uri != null) {
+      for (final seg in uri.pathSegments.reversed) {
+        if (seg.isEmpty) continue;
+        if (seg.startsWith('csp_')) return seg;
+        break;
+      }
+    }
+    return v;
+  }
+
   /// T3 爬虫档 sourceType 解析（手动添加 t3 档，2026-10-11）：api 含 `.py`
   /// → py-online；含 `.js` → qjs-online（本地 js 统一 qjs-online，与
   /// _parseConfigInto 的在线/本地判定口径一致——本地差异由 api 形态表达）。
@@ -1321,6 +1368,12 @@ class SiteController extends GetxController {
   /// jsonEncode → 再 parse 的全量往返（大配置 1-2MB ≈10-50ms 主 isolate）
   static List<T4Site>? _parseConfigMap(Map json, String configUrl) {
     if (json['sites'] is! List) return null;
+    // jar 爬虫引擎包（TVBox 约定：接口配置**顶层** `spider` 下发，全配置
+    // 共用一个 jar；站点侧只写 api=csp_类名）。相对路径按配置地址归一。
+    final spiderRaw = json['spider']?.toString().trim() ?? '';
+    final jarUrl = spiderRaw.isEmpty
+        ? ''
+        : normalizeRelativeUrl(spiderRaw, [configUrl]);
     final list = <T4Site>[];
     for (final raw in json['sites'] as List) {
       if (raw is! Map) continue;
@@ -1346,6 +1399,11 @@ class SiteController extends GetxController {
       // type=3 再判 html 形态（web:// 前缀或 .html/.htm 后缀）
       final isWeb = typeStr == '3' && !isPy && !isJs && isWebApi(api);
       final isCms = typeStr == '0' || typeStr == '1';
+      // jar 爬虫源（TVBox csp 源）：type=3 且 api 为 `csp_类名` 哨兵，jar 包
+      // 由配置顶层 spider 下发（缺 spider 仍收——运行时报明确缺失错误，
+      // 导入期静默丢源更难排查）
+      final isJar =
+          typeStr == '3' && !isPy && !isJs && !isWeb && api.trim().startsWith('csp_');
       var isDr3 = false;
       if (isJs) {
         final na = normalizeRelativeUrl(api, [configUrl]);
@@ -1354,12 +1412,18 @@ class SiteController extends GetxController {
           isDr3 = sniffDrpy3File(na);
         }
       }
-      if (!isPy && !isJs && !isCms && !isWeb && typeStr != '4') continue;
+      if (!isPy && !isJs && !isCms && !isWeb && !isJar && typeStr != '4') continue;
       final site = T4Site.fromJson(map);
       if (site.key.isEmpty || site.api.isEmpty) continue;
       // 相对 api/icon 以配置 URL 为基座归一（isPy/isJs 的判定已在上面对
-      // 原始串做完，这里归一不影响分流）
-      site.api = normalizeRelativeUrl(site.api, [configUrl]);
+      // 原始串做完，这里归一不影响分流）。jar 源例外：`csp_类名` 是反射
+      // 哨兵，按 URL resolve 会拼成 `https://host/csp_*`，被 `_rebuildSites`
+      // 的 jar 校验当成无效源整批丢弃（aowu 88 源全灭根因）。
+      if (isJar) {
+        site.api = normalizeJarApi(site.api);
+      } else {
+        site.api = normalizeRelativeUrl(site.api, [configUrl]);
+      }
       if (site.icon.isNotEmpty) {
         site.icon = normalizeRelativeUrl(site.icon, [configUrl]);
       }
@@ -1394,6 +1458,13 @@ class SiteController extends GetxController {
         // Web 源（html 分支）：api 即 HTML 页面地址原样保留（在线直载 /
         // file:// 经网关加载 / web:// 剥前缀），WebView 渲染 + ds 桥
         site.sourceType = 'web';
+        if (site.category.isEmpty) site.category = '影视';
+      } else if (isJar) {
+        // jar 爬虫源：api 保持 `csp_类名` 哨兵（插件桥反射用），jar 包地址
+        // 存 spider 字段（在线下载缓存 / file:// 本地包，运行时解析）
+        site
+          ..sourceType = 'jar'
+          ..spider = jarUrl;
         if (site.category.isEmpty) site.category = '影视';
       }
       list.add(site);

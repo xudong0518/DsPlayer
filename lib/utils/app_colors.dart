@@ -45,7 +45,7 @@ abstract final class AppColors {
   /// 不引 ThemeUtils 防依赖环（theme_utils → style → …）。
   /// 存储未就绪（widget 单测环境/极端启动序）回落日场：令牌层不因 Pref
   /// 缺席而抛——tvLike（TV/桌面）焦点视觉让单测 VM 也走 DsFocusable 视觉
-  /// 分支，令牌求值必须可容错（2026-10-08 实锤 child_lock 全组炸）
+  /// 分支，令牌求值必须可容错（2026-10-08 实锤全屏遮挡页单测全组炸）
   static bool get isDark {
     try {
       final mode = Pref.themeMode;

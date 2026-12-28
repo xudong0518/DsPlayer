@@ -49,6 +49,16 @@ abstract final class KernelBridgeManager {
   static bool _loaded = false;
   static bool _listening = false;
 
+  /// 当前已加载的桥目标（2026-12 多桥接插件：IJK / FS 共用本通道，
+  /// 一次只能驻留一个桥——切换内核时按目标重新 load，原生侧按包名重建）
+  static String _activePkg = IjkPluginDescriptor.pkg;
+  static String _activeLib = IjkPluginDescriptor.so;
+  static String _activeBridgeClass = IjkPluginDescriptor.bridgeClass;
+
+  static String get activePkg => _activePkg;
+  static String get activeLib => _activeLib;
+  static String get activeBridgeClass => _activeBridgeClass;
+
   /// 插件事件流（broadcast；IjkKernel 订阅）
   static Stream<KernelBridgeEvent> get events => _events.stream;
 
@@ -57,14 +67,11 @@ abstract final class KernelBridgeManager {
   static void invalidateInfo() => _info = null;
 
   /// 插件元数据（libDir/versionName/pluginVersion/componentVersion），
-  /// 未装/非 Android 返回 null。复用 kernel_plugin 通用探测通道。
+  /// 未装/非 Android 返回 null。探测目标 = 当前已加载/待加载的插件
   static Future<Map<String, dynamic>?> pluginInfo() async {
     if (_info != null) return _info;
     if (!Platform.isAndroid) return null;
-    _info = await KernelPluginManager.queryPluginInfoOf(
-      IjkPluginDescriptor.pkg,
-      lib: IjkPluginDescriptor.so,
-    );
+    _info = await KernelPluginManager.queryPluginInfoOf(_activePkg, lib: _activeLib);
     return _info;
   }
 
@@ -85,7 +92,11 @@ abstract final class KernelBridgeManager {
     if (!Pref.pluginIjkEnabled) {
       return (usable: false, reason: '已在设置中停用 IJK 插件');
     }
-    if (await pluginInfo() != null) {
+    if (await KernelPluginManager.queryPluginInfoOf(
+          IjkPluginDescriptor.pkg,
+          lib: IjkPluginDescriptor.so,
+        ) !=
+        null) {
       return (usable: true, reason: null);
     }
     return (usable: false, reason: '未安装 IJK 插件，可在「插件」页安装');
@@ -93,28 +104,50 @@ abstract final class KernelBridgeManager {
 
   /// 加载插件桥（幂等；桥 = 进程内单例，内核会话间复用）。
   /// 成功返回 null；失败返回用户可读原因（调用方直接 toast/回退）。
+  /// IJK 缺省目标；FS 等其它桥接插件走 [ensureBridgeLoadedFor]。
   static Future<String?> ensureBridgeLoaded() async {
-    if (_loaded) return null;
-    if (!Platform.isAndroid) return 'IJK 内核仅 Android 支持';
     if (!Pref.pluginIjkEnabled) return 'IJK 插件已停用，请在插件页开启';
+    return ensureBridgeLoadedFor(
+      pkg: IjkPluginDescriptor.pkg,
+      lib: IjkPluginDescriptor.so,
+      className: IjkPluginDescriptor.bridgeClass,
+    );
+  }
+
+  /// 按指定桥接插件加载（2026-12：IJK / FS 共用本通道，一次驻留一个桥）。
+  /// 目标与当前已加载不同时重新 load（原生侧按包名重建桥实例）。
+  /// 成功返回 null；失败返回用户可读原因。
+  static Future<String?> ensureBridgeLoadedFor({
+    required String pkg,
+    required String lib,
+    required String className,
+  }) async {
+    if (_loaded && _activePkg == pkg) return null;
+    if (!Platform.isAndroid) return '该内核仅 Android 支持';
     try {
       await _channel.invokeMethod<Object>('load', {
-        'package': IjkPluginDescriptor.pkg,
-        'lib': IjkPluginDescriptor.so,
-        'className': IjkPluginDescriptor.bridgeClass,
+        'package': pkg,
+        'lib': lib,
+        'className': className,
       });
       _loaded = true;
+      _activePkg = pkg;
+      _activeLib = lib;
+      _activeBridgeClass = className;
+      _info = null; // 目标变了：元数据缓存作废
       _listenOnce();
       return null;
     } on PlatformException catch (e) {
-      final reason = e.code == 'NOT_INSTALLED'
-          ? '未安装 IJK 插件，可在「插件」页安装'
-          : 'IJK 插件加载失败：${e.message ?? e.code}';
-      debugPrint('[bridge] load failed: $e');
+      final reason = switch (e.code) {
+        'NOT_INSTALLED' => '未安装对应内核插件，可在「插件」页安装',
+        'UNTRUSTED_PLUGIN' => '插件签名未受信任，请在「插件」页信任并启用',
+        _ => '内核插件加载失败：${e.message ?? e.code}',
+      };
+      debugPrint('[bridge] load($pkg) failed: $e');
       return reason;
     } catch (e) {
-      debugPrint('[bridge] load failed: $e');
-      return 'IJK 插件加载失败：$e';
+      debugPrint('[bridge] load($pkg) failed: $e');
+      return '内核插件加载失败：$e';
     }
   }
 

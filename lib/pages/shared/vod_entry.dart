@@ -43,6 +43,20 @@ class FolderArgs {
   }) : tag = tag ?? '${DateTime.now().microsecondsSinceEpoch}_${_seq++}';
 }
 
+/// 配置中心类源的「无标记动作条目」点击层兜底（2026-12-25 用户实锤）：
+/// 部分源既不下发 vod_tag=action，也不把配置内联进 vod_id，而是给一个
+/// **纯动作名**（如 `bili_login`）+ 功能卡名（「哔哩配置」「重置瓜子」
+/// 「123社区」）。这类条目发 ac=detail 必失败（源不认动作名），应在点击层
+/// 直接转动作管线（openActionEntry → ac=action 拉配置 → 弹菜单）。
+///
+/// 判定口径与动作层 [classifyActionKind] 共用一份（按卡片类型 / 元数据 /
+/// 名称特征，不按 action 名字白名单）：无 tag / 无播放串 / 非媒体 id /
+/// 名称命中功能卡特征，普通影视源与 folder/msearch 完全不受影响。
+bool looksLikeConfigAction(T4Vod vod) {
+  if (vod.isAction || vod.isFolder || vod.msearchKeyword != null) return false;
+  return classifyActionKind(vod) == ActionKind.configUi;
+}
+
 /// 条目点击统一分发：action 条目走动作流程并回传结束信号；folder 条目
 /// push 目录页（下一层）；msearch 条目拿搜索词跳全局搜索；普通条目进详情。
 ///
@@ -69,7 +83,28 @@ Future<void> openVod(
   required void Function(ActionExitSignal signal) onAction,
 }) async {
   if (vod.isAction) {
-    final signal = await handleVodTap(context, site, vod);
+    // 列表卡片=配置中心卡片来源：动作正常执行返回空不视为异常，不弹
+    // 「请先打开主界面」类提示（按入口来源判定，不按 action 名字白名单）
+    // 卡片 id / 标题 / action / 动作类型由 openActionEntry 统一留档，
+    // 此处不重复打日志（同一点击只应有一条卡片上下文记录）
+    final signal = await handleVodTap(
+      context,
+      site,
+      vod,
+      origin: ActionOrigin.configCenterCard,
+    );
+    onAction(signal);
+    return;
+  }
+  // 无标记的配置中心功能卡：直接走 openActionEntry（handleVodTap 有
+  // isAction 门禁，不能复用），与 vod_tag=action 条目完全同路
+  if (looksLikeConfigAction(vod)) {
+    final signal = await openActionEntry(
+      context,
+      site,
+      vod,
+      origin: ActionOrigin.configCenterCard,
+    );
     onAction(signal);
     return;
   }

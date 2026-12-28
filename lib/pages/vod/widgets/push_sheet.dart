@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/services.dart'
     show Clipboard, TextInputAction, TextInputType;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -6,10 +8,14 @@ import 'package:get/get.dart';
 import 'package:ds_player/models/t4/t4.dart';
 import 'package:ds_player/pages/detail/detail_controller.dart' show DetailArgs;
 import 'package:ds_player/router/app_pages.dart';
+import 'package:ds_player/services/pan/pan_driver_client.dart';
+import 'package:ds_player/services/pan/pan_resolver.dart';
+import 'package:ds_player/services/pan/pan_share.dart';
 import 'package:ds_player/services/site/site_service.dart';
 import 'package:ds_player/utils/app_colors.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ds_player/common/widgets/clearable_text_field.dart';
+import 'package:ds_player/common/widgets/dialog_actions.dart';
 
 /// 点播页「推送」入口（docs/ui/VOD-PUSH-ENTRY-DESIGN.md）：
 /// 输入直链/网盘分享/待嗅探链接，确认后以 push_agent 源跳详情页自动播放
@@ -60,7 +66,7 @@ Future<void> showPushSheet(BuildContext context) async {
               autofocus: true,
               keyboardType: TextInputType.url,
               textInputAction: TextInputAction.go,
-              onSubmitted: (_) => _confirm(dialogContext, controller),
+              onSubmitted: (_) => unawaited(_confirm(dialogContext, controller)),
               maxLines: 3,
               minLines: 2,
               style: const TextStyle(fontSize: 13),
@@ -92,7 +98,7 @@ Future<void> showPushSheet(BuildContext context) async {
             child: const Text('取消'),
           ),
           FilledButton.icon(
-            onPressed: () => _confirm(dialogContext, controller),
+            onPressed: () => unawaited(_confirm(dialogContext, controller)),
             icon: const Icon(Icons.send_outlined, size: 18),
             label: const Text('确认推送'),
           ),
@@ -136,10 +142,10 @@ bool pushContentViaAgent(String raw) {
   return true;
 }
 
-void _confirm(
+Future<void> _confirm(
   BuildContext sheetContext,
   TextEditingController controller,
-) {
+) async {
   // 多行输入（长链接换行显示）取第一行非空，DrPlayer 同语义
   final lines = controller.text
       .split('\n')
@@ -151,6 +157,128 @@ void _confirm(
     return;
   }
   final content = lines.first;
+  // 弹窗 pop 后仍需一个挂载的上下文来做「补提取码」弹窗
+  final hostContext =
+      Get.key.currentContext ?? Navigator.of(sheetContext).context;
   Navigator.of(sheetContext).pop();
+  // 内置网盘接管（对照版 v1.3.10）：识别到分享链接时先问内置网盘；
+  // 未登录/适配待接入的家一律原样交给 push_agent（既有链路零变化）
+  final share = PanResolver.instance.detect(content);
+  if (share != null) {
+    if (!share.provider.adapterReady) {
+      SmartDialog.showToast(
+          '已识别${share.provider.name}分享，暂不支持内置分享解析，已原样交给接口');
+      pushContentViaAgent(content);
+      return;
+    }
+    if (PanResolver.instance.shouldTakeover(share)) {
+      var link = share;
+      PanResolveResult? resolved;
+      String? failure;
+      try {
+        resolved = await PanResolver.instance.resolveShare(link);
+      } on PanDriverException catch (e) {
+        failure = e.message;
+        if (!link.hasPwd &&
+            _looksLikePanPasswordError(e.message) &&
+            hostContext.mounted) {
+          final pwd =
+              await _promptPanPassword(hostContext, share.provider.name);
+          if (pwd != null && pwd.trim().isNotEmpty) {
+            link = PanShareLink(
+              provider: share.provider,
+              url: share.url,
+              pwd: pwd.trim(),
+            );
+            try {
+              resolved = await PanResolver.instance.resolveShare(link);
+              failure = null;
+            } on PanDriverException catch (e2) {
+              failure = e2.message;
+            } catch (_) {
+              failure = '解析失败，请稍后重试';
+            }
+          }
+        }
+      } catch (_) {
+        failure = '解析失败，请稍后重试';
+      }
+      final first = resolved?.episodes.isNotEmpty == true
+          ? resolved!.episodes.first
+          : null;
+      if (first != null) {
+        SmartDialog.showToast(
+            '已接管${share.provider.name}分享：共 ${resolved!.episodes.length} 集');
+        pushContentViaAgent(first.url);
+        return;
+      }
+      final msg = failure ?? '未解析出可播放的视频';
+      SmartDialog.showToast(
+          '内置网盘解析失败：$msg，已原样交给接口');
+    }
+  }
   pushContentViaAgent(content);
+}
+
+bool _looksLikePanPasswordError(String message) {
+  final lower = message.toLowerCase();
+  return message.contains('提取码') ||
+      message.contains('访问码') ||
+      message.contains('密码') ||
+      message.contains('口令') ||
+      lower.contains('passcode') ||
+      lower.contains('password');
+}
+
+Future<String?> _promptPanPassword(
+  BuildContext context,
+  String providerName,
+) async {
+  final controller = TextEditingController();
+  final result = await showDialog<String>(
+    context: context,
+    builder: (dialogContext) {
+      final cs = Theme.of(dialogContext).colorScheme;
+      return AlertDialog(
+        title: Text('$providerName 分享需要提取码'),
+        content: ClearableTextField(
+          controller: controller,
+          autofocus: true,
+          keyboardType: TextInputType.text,
+          textInputAction: TextInputAction.done,
+          onSubmitted: (v) => Navigator.of(dialogContext).pop(v.trim()),
+          style: const TextStyle(fontSize: 14),
+          decoration: InputDecoration(
+            isDense: true,
+            hintText: '请输入提取码',
+            hintStyle: TextStyle(
+                fontSize: 13, color: cs.outline.withValues(alpha: 0.9)),
+            filled: true,
+            fillColor: cs.surfaceContainerHigh,
+            contentPadding:
+                const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide.none,
+            ),
+          ),
+        ),
+        actions: [
+          dialogActionRow([
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () =>
+                  Navigator.of(dialogContext).pop(controller.text),
+              child: const Text('重试解析'),
+            ),
+          ]),
+        ],
+      );
+    },
+  );
+  // 与 showPushSheet 同：不主动 dispose，交给 GC（退场动画期控件仍持引用）
+  return result?.trim();
 }

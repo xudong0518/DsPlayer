@@ -12,6 +12,7 @@ import 'package:ds_player/plugin/player_kernel/player_scene.dart';
 import 'package:ds_player/plugin/player_kernel/widgets/kernel_bottom_bar.dart';
 import 'package:ds_player/plugin/player_kernel/widgets/kernel_icons.dart';
 import 'package:ds_player/plugin/player_kernel/widgets/kernel_info_overlay.dart';
+import 'package:ds_player/plugin/player_kernel/widgets/kernel_osd_corner.dart';
 import 'package:ds_player/plugin/player_kernel/widgets/kernel_progress_bar.dart';
 import 'package:ds_player/plugin/player_kernel/widgets/kernel_top_bar.dart';
 import 'package:ds_player/services/subtitle/external_sub_controller.dart';
@@ -40,6 +41,7 @@ class KernelControlLayer extends StatefulWidget {
     super.key,
     required this.kernel,
     required this.title,
+    this.osdTitleBuilder,
     required this.onToggleFullScreen,
     required this.uiScope,
     this.scene = PlayerScene.vod,
@@ -68,6 +70,9 @@ class KernelControlLayer extends StatefulWidget {
 
   final PlayerKernel kernel;
   final String title;
+
+  /// 动态屏显标题（「片名 · 第 N 集」），null 回退静态 title
+  final String? Function()? osdTitleBuilder;
 
   /// 全屏切换（全屏页 = 退出，内嵌 = 进全屏；内核视图各自实现路由）
   final VoidCallback onToggleFullScreen;
@@ -482,10 +487,15 @@ class _KernelControlLayerState extends State<KernelControlLayer> {
         }
       },
       if (widget.onKernelPick != null)
-        // 自动化无参语义：循环切到下一个内核（exo→mpv→ijk，与
+        // 自动化无参语义：循环切到下一个内核（exo→mpv→ijk→fsplayer，与
         // sheet.video_fit 循环切换范式同构）
         'player.kernel_switch': () {
-          const order = [KernelId.exo, KernelId.mpv, KernelId.ijk];
+          const order = [
+            KernelId.exo,
+            KernelId.mpv,
+            KernelId.ijk,
+            KernelId.fsplayer
+          ];
           final cur = Pref.playerKernel;
           widget.onKernelPick!(
               order[(order.indexOf(cur) + 1) % order.length]);
@@ -513,6 +523,17 @@ class _KernelControlLayerState extends State<KernelControlLayer> {
       child: LayoutBuilder(
       builder: (context, constraints) => Stack(
         children: [
+          // 屏显 OSD 四角常驻（2026-12-24）：控制栏隐藏时四角显示标题/
+          // 分辨率/播放时间/网速，超过设置档位分钟数自动收起；放在控制层
+          // 之下（先入栈），控制栏可见时由自身判定让位
+          Positioned.fill(
+            child: KernelOsdCorner(
+              kernel: widget.kernel,
+              title: widget.title,
+              titleBuilder: widget.osdTitleBuilder,
+              scene: widget.scene,
+            ),
+          ),
           // 控制层主体：随 showControls 淡入淡出；锁定时整体失效。
           // isFullScreen 读基类 Rx（桌面全屏走 triggerFullScreen 时即时刷新）
           Positioned.fill(

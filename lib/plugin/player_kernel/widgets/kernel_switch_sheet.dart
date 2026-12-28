@@ -1,6 +1,7 @@
 import 'package:ds_player/common/widgets/app_sheet.dart';
 import 'package:ds_player/plugin/player_kernel/kernel_id.dart';
 import 'package:ds_player/services/player/kernel_bridge.dart';
+import 'package:ds_player/services/player/fs_kernel.dart';
 import 'package:ds_player/services/player/kernel_plugin.dart';
 import 'package:ds_player/services/automation/ui_actions.dart';
 import 'package:ds_player/utils/app_background.dart';
@@ -28,6 +29,7 @@ Future<void> showKernelSwitchSheet(
 }) async {
   final mpvUsable = await KernelPluginManager.mpvAvailability();
   final ijkUsable = await KernelBridgeManager.ijkAvailability();
+  final fsUsable = await FsKernelManager.availability();
   if (!context.mounted) return;
 
   /// 先关本面板再交给调用方（面板 context 恒有效）
@@ -41,7 +43,12 @@ Future<void> showKernelSwitchSheet(
   // owner 与条目自身生命周期绑定，面板关闭即解绑
   void bindEntries(ValueChanged<KernelId> pick) {
     UiActions.bindScope('kernel_sheet', {
-      for (final id in const [KernelId.exo, KernelId.mpv, KernelId.ijk])
+      for (final id in const [
+        KernelId.exo,
+        KernelId.mpv,
+        KernelId.ijk,
+        KernelId.fsplayer
+      ])
         'sheet.kernel.${id.name}': () => pick(id),
     });
   }
@@ -96,6 +103,10 @@ Future<void> showKernelSwitchSheet(
                         usable: ijkUsable.usable,
                         reason: ijkUsable.reason,
                       ),
+                      fs: (
+                        usable: fsUsable.usable,
+                        reason: fsUsable.reason,
+                      ),
                     ),
                   ),
                 ),
@@ -125,6 +136,7 @@ Future<void> showKernelSwitchSheet(
           onPick: pick,
           mpv: (usable: mpvUsable.usable, reason: mpvUsable.reason),
           ijk: (usable: ijkUsable.usable, reason: ijkUsable.reason),
+          fs: (usable: fsUsable.usable, reason: fsUsable.reason),
         ),
       );
     },
@@ -138,6 +150,7 @@ class _KernelSwitchPanel extends StatelessWidget {
     required this.onPick,
     required this.mpv,
     required this.ijk,
+    required this.fs,
   });
 
   final KernelId current;
@@ -149,6 +162,10 @@ class _KernelSwitchPanel extends StatelessWidget {
 
   /// IJK 可用性探测结果（KernelBridgeManager.ijkAvailability 单点）
   final ({bool usable, String? reason}) ijk;
+
+  /// FS 内核（FSPlayer）可用性探测结果（FsKernelManager.availability 单点：
+  /// 插件缺失 → 置灰并提示「未安装 FS 内核插件」）
+  final ({bool usable, String? reason}) fs;
 
   @override
   Widget build(BuildContext context) {
@@ -195,6 +212,17 @@ class _KernelSwitchPanel extends StatelessWidget {
             current: current,
             usable: ijk.usable,
             unavailableReason: ijk.reason,
+            onPick: onPick,
+          ),
+          _entry(
+            context,
+            id: KernelId.fsplayer,
+            autofocus: current == KernelId.fsplayer,
+            name: 'FSPlayer',
+            desc: '硬解 · 倍速 · 内嵌字幕轨 · 无缝换集',
+            current: current,
+            usable: fs.usable,
+            unavailableReason: fs.reason,
             onPick: onPick,
           ),
           const SizedBox(height: 8),

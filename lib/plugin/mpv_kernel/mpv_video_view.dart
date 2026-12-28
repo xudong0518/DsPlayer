@@ -40,6 +40,7 @@ class MpvVideoView extends StatefulWidget {
     required KernelViewConfig config,
     String? kernelLabel,
   }) : title = config.title,
+       osdTitleBuilder = config.osdTitleBuilder,
        kernelLabel = kernelLabel ?? config.kernelLabel,
        fullScreen = config.onExitFullscreen != null,
        scene = config.scene,
@@ -73,6 +74,7 @@ class MpvVideoView extends StatefulWidget {
 
   final MpvKernel kernel;
   final String title;
+  final String? Function()? osdTitleBuilder;
 
   /// 全屏模式（KernelFullscreenPage 实例为 true）
   final bool fullScreen;
@@ -215,6 +217,7 @@ class _MpvVideoViewState extends State<MpvVideoView>
           kernelHolder: widget.kernelHolder,
           onExit: navigator.pop,
           title: widget.title,
+          osdTitleBuilder: widget.osdTitleBuilder,
           scene: widget.scene,
           onPrevEpisode: widget.onPrevEpisode,
           onNextEpisode: widget.onNextEpisode,
@@ -421,6 +424,7 @@ class _MpvVideoViewState extends State<MpvVideoView>
                 kernel: ctr,
                 uiScope: widget.fullScreen ? 'mpv_fs' : 'mpv',
                 title: widget.title,
+                osdTitleBuilder: widget.osdTitleBuilder,
                 onToggleFullScreen: widget.fullScreen
                     ? (widget.onExitFullscreen ??
                           () => Navigator.of(context).pop())

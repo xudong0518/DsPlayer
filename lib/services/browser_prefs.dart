@@ -115,6 +115,11 @@ abstract final class BrowserPrefs {
     ];
   }
 
+  // ── 自动嗅探（开启后工具栏亮雷达键；嗅到候选亮数字红点）──
+  static bool get autoSniff => Pref.browserAutoSniff;
+
+  static Future<void> setAutoSniff(bool v) => Pref.setBrowserAutoSniff(v);
+
   // ── UA ──
   static bool get globalDesktop => Pref.browserDesktopMode;
 

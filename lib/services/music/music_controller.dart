@@ -208,6 +208,7 @@ class MusicController extends GetxService {
     required String lineName,
     required String url,
     required Map<String, String> headers,
+    bool mergeMode = false,
   }) {
     final resolved = T4PlayResult(type: PlayType.direct, url: url, headers: headers);
     return openFromDetail(
@@ -217,7 +218,46 @@ class MusicController extends GetxService {
       startIndex: startIndex,
       lineName: lineName,
       resolvedStart: resolved,
+      mergeMode: mergeMode,
     );
+  }
+
+  /// 合并播放渐进补页：新条目到达只追加待播曲目（按 id 去重），不重播
+  /// 当前这首、不改当前 index、不打乱已排好的随机顺序。
+  /// [fromIndex]~[toIndex] 为新条目在合并线路中的绝对索引区间。
+  void appendMergedEpisodes({
+    required T4Site site,
+    required T4Vod vod,
+    required List<T4Episode> episodes,
+    required int fromIndex,
+    required int toIndex,
+    required String lineName,
+  }) {
+    if (queue.isEmpty || _q.tracks.isEmpty) return;
+    final from = fromIndex < 0 ? 0 : fromIndex;
+    final to = toIndex > episodes.length ? episodes.length : toIndex;
+    if (from >= to) return;
+    final vodKey = '${site.key}:${vod.vodId}';
+    final firstKey = _q.tracks.first.vodKey;
+    if (firstKey != null && firstKey != vodKey) return;
+    final existing = <String>{for (final t in _q.tracks) t.id};
+    final added = <MusicTrack>[];
+    for (var i = from; i < to; i++) {
+      final ep = episodes[i];
+      final id = musicTrackId(ep.url);
+      if (!existing.add(id)) continue;
+      added.add(_trackFromEpisode(
+        site: site,
+        vod: vod,
+        ep: ep,
+        lineName: lineName,
+        episodeIndex: i,
+        mergeMode: true,
+      ));
+    }
+    if (added.isEmpty) return;
+    _q.appendTracks(added);
+    queue.assignAll(_q.tracks);
   }
 
   /// 选集 → 轨道：原始 url 已是音频直链（http + 后缀命中）直接可用免解析；
@@ -605,6 +645,42 @@ class MusicController extends GetxService {
 
   /// 播放列表点选跳播
   Future<void> playTrackAt(int i) => _playAt(i);
+
+  // ============ 队列编辑（v1.3.9 队列精修） ============
+  //
+  // 收藏/本地列表长按曲目：加入队列（追加队尾）或设为下一首（插到当前曲
+  // 之后）。队列空时直接开播该曲——不出现"加了但没播"的空壳队列。
+
+  /// 加入队列（追加到队尾）
+  void queueAppend(MusicTrack track) {
+    if (_q.insertTrack(track) < 0) {
+      unawaited(openFromTracks([track]));
+      return;
+    }
+    queue.assignAll(_q.tracks);
+  }
+
+  /// 设为下一首（插到当前曲之后；顺序/列表循环下一次切歌即命中）
+  void queuePlayNext(MusicTrack track) {
+    if (_q.insertTrack(track, next: true) < 0) {
+      unawaited(openFromTracks([track]));
+      return;
+    }
+    queue.assignAll(_q.tracks);
+  }
+
+  /// 队列面板移除单项：删的是队列项不是文件；删中当前曲则顺位续播，
+  /// 删空即收队（[stopAndClear] 同步复位挂件/通知）
+  Future<void> queueRemoveAt(int i) async {
+    if (i < 0 || i >= _q.tracks.length) return;
+    final r = _q.removeTrackAt(i);
+    if (r.nextIndex == null) {
+      await stopAndClear();
+      return;
+    }
+    queue.assignAll(_q.tracks);
+    if (r.wasCurrent) await _playAt(r.nextIndex!);
+  }
 
   Future<void> seek(Duration pos) async {
     positionMs.value = pos.inMilliseconds;

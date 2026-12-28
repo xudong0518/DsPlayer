@@ -868,7 +868,7 @@ class DsBridge {
         // 网盘类型/thunder/jianpian：明错 + toast 一次（防页面轮询刷屏）
         if (!_panToastShown) {
           _panToastShown = true;
-          _toast('暂不支持该网盘链接（DsPlayer 未内置网盘驱动）');
+          _toast('暂不支持该网盘链接（请先在插件中心市场安装网盘驱动）');
         }
         return {'ok': false, 'error': 'unsupported pan type'};
     }

@@ -7,6 +7,7 @@ import 'package:collection/collection.dart' show ListEquality;
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:ds_player/http/app_http_client.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/services.dart' show rootBundle;
 
 import 'package:ds_player/models/t4/t4.dart';
 import 'package:ds_player/services/gateway/local_gateway.dart'
@@ -83,6 +84,85 @@ abstract final class PySourceStore {
   /// 用户授权完就能直接往里放文件，不必等第一次导入
   static Directory ensureLocalDir() =>
       Directory(localDirPath)..createSync(recursive: true);
+
+  /// 内置 py 源清单：本地文件名 → 资产路径（随包分发的「安装即用」源）。
+  /// 释放目标是 [localDirPath]（Android = sdcard 公共区，桌面 = appSupport
+  /// 同构根），单文件落进去即被 [scanLocalSources] 认成一条本地源。
+  static const Map<String, String> builtinSources = <String, String>{
+    // 2026-12-21 起不再随包集成 py 源（用户拍板：改按需下载/自行导入）
+  };
+
+  /// 已下架的内置源文件名（仅作为历史档案保留，**不做任何启动清理**）。
+  ///
+  /// 2026-12-22 用户拍板：打开软件**不得自动清除用户源**——曾经的下架语义
+  /// （启动即删设备上同名的旧内置源）会把用户自己保留/改过的同名文件一起
+  /// 删掉，属于数据丢失。此处只留清单供排查时对照，[seedBuiltinSources]
+  /// 不再引用。
+  static const List<String> removedBuiltinFiles = <String>[
+    '37电影网.py',
+    '51短剧.py',
+    '6080新视觉.py',
+    '66大片网.py',
+    'abts.py',
+    'fofo影院.py',
+    'libvio.py',
+    '七味.py',
+    '千千音乐.py',
+    '喜福短剧.py',
+    '搜狐.py',
+    '搜剧ai.py',
+    '无极电影.py',
+    '酷我音乐.py',
+    '飞牛影视.py',
+    '袋鼠影视.py',
+    '蚕驰短剧.py',
+    '蝶卡影视.py',
+    '麦田影院.py',
+    '红果短剧.py',
+  ];
+
+  /// 释放内置 py 源：确保本地源目录存在后，逐个比对本机文件与包内资产。
+  /// **内容一致则跳过；不一致（含旧版）直接覆盖**——2026-12-18 用户要求
+  /// 「释放时自动覆盖旧版」，随包升级内置源无需手动删除。
+  /// 写入失败只记日志不抛出，不阻塞启动；调用点必须在扫描之前，
+  /// 保证首次安装当次启动即可看到这些源。
+  ///
+  /// **只增不删**（2026-12-22）：不再删除设备上任何既有文件——当前清单为空，
+  /// 本方法实际只做「确保目录存在」，保留函数是为了首批内置源回归时复用。
+  static Future<void> seedBuiltinSources() async {
+    try {
+      final dir = ensureLocalDir();
+      for (final entry in builtinSources.entries) {
+        final target = File('${dir.path}/${entry.key}');
+        try {
+          final data = await rootBundle.load(entry.value);
+          final bytes =
+              data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+          if (target.existsSync()) {
+            // 同内容跳过：避免每次启动都写 sdcard（FUSE 写放大、耗电）
+            final old = await target.readAsBytes();
+            if (old.length == bytes.length) {
+              var same = true;
+              for (var i = 0; i < bytes.length; i++) {
+                if (old[i] != bytes[i]) {
+                  same = false;
+                  break;
+                }
+              }
+              if (same) continue;
+            }
+          }
+          await target.writeAsBytes(bytes, flush: true);
+          debugPrint('[py_local] builtin seeded: ${target.path}');
+        } catch (e) {
+          // 资产缺失/写盘失败（sdcard 未挂载等）静默跳过，下次启动再补
+          debugPrint('[py_local] builtin seed failed ${entry.key}: $e');
+        }
+      }
+    } catch (e) {
+      debugPrint('[py_local] seed builtin failed: $e');
+    }
+  }
 
   /// 最近一次扫描的 key → 真实路径（含子目录）。
   /// 管理页/风险扫描等高频调用方命中后直接返回，避免每次调用都递归列目录

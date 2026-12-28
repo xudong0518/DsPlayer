@@ -23,6 +23,9 @@ import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:path_provider/path_provider.dart';
 
+/// pan-driver stdout 监听日志解析结果（协议 + 端口）
+typedef PanDriverListenInfo = ({String scheme, int port});
+
 /// 用户自定义进程服务运行时（docs/plugin/SERVICES-DESIGN.md §3.3）：
 /// 单例静态管理器，复用 binary 插件的进程底座口径（Process.start 不经
 /// shell / PID / 探活 / 日志环形缓冲），配置来源从包内 plugin.json 换成
@@ -35,6 +38,42 @@ import 'package:path_provider/path_provider.dart';
 ///   加载时清杀（「跟 app 共存」边界）。
 abstract final class ServiceManager {
   static const _repoKey = 'servicesRepo';
+
+  /// 市场网盘驱动服务 id（与 pan_driver_client.dart 的 panDriverServiceId
+  /// 同值；此处不 import 客户端以免双向依赖，改动需两处同步）
+  static const _panDriverServiceId = 'svc-mkt-pan-driver';
+
+  /// pan-driver 动态端口捕获失败时的兜底端口（与客户端默认端口一致）
+  static const int _panDriverFallbackPort = 5870;
+
+  /// pan-driver stdout 监听端口捕获等待上限；超时回退 5870（单测可缩短）
+  @visibleForTesting
+  static Duration panDriverPortCaptureTimeout = const Duration(seconds: 5);
+
+  /// 端口来源：stdout 监听日志捕获 / 超时失败兜底 5870（诊断与登录前校验用）
+  static const String portSourceStdout = 'stdout';
+  static const String portSourceFallback = 'fallback';
+
+  /// pan-driver 标准监听日志：`listening on http://127.0.0.1:<port>`
+  /// （容忍 https / localhost 形态，大小写不敏感）；协议与端口一并捕获，
+  /// 供登录跳转前校验 http/https 协议匹配（不错配）。
+  static final RegExp _panDriverListenRe = RegExp(
+    r'listening on (https?)://(?:127\.0\.0\.1|localhost):(\d+)',
+    caseSensitive: false,
+  );
+
+  /// 从 pan-driver stdout 行解析监听协议与端口；未命中/非法端口返回 null。
+  static PanDriverListenInfo? parsePanDriverListen(String line) {
+    final m = _panDriverListenRe.firstMatch(line);
+    if (m == null) return null;
+    final port = validEnvPort(m.group(2));
+    if (port == null) return null;
+    return (scheme: m.group(1)!.toLowerCase(), port: port);
+  }
+
+  /// 从 pan-driver stdout 行提取真实监听端口；未命中/非法端口返回 null。
+  static int? parsePanDriverPort(String line) =>
+      parsePanDriverListen(line)?.port;
 
   /// 服务仓库（显示顺序 = 列表顺序）；改动后 [save] 落盘
   static final List<ServiceConfig> _repo = [];
@@ -75,8 +114,55 @@ abstract final class ServiceManager {
       debugPrint('[services] repo load failed: $e');
     }
     _migrateDrpysPythonPath();
+    _migratePanDriverEnv();
     await _migrateWinRuntimePlaceholders();
     await adoptOrphans();
+  }
+
+  /// 存量市场网盘驱动 env 补齐（2026-12-24）：旧安装端解析 server.json 时
+  /// 未消费 env 段，已落盘的 svc-mkt-pan-driver 缺 PORT（pan-driver 缺省
+  /// listen 0 = 随机端口，对 5870 固定探活恒 unhealthy）与 PAN_DRIVER_DATA
+  /// （令牌/清理目录误落服务代码目录）。按包声明补默认值，用户已设值不覆盖
+  static void _migratePanDriverEnv() {
+    var changed = false;
+    for (var i = 0; i < _repo.length; i++) {
+      final c = _repo[i];
+      if (c.id != 'svc-mkt-pan-driver') continue;
+      final defaults = <String, String>{
+        'PAN_DRIVER_DATA': '__filesDir__/pan-driver',
+        'PORT': '${c.healthPort ?? 5870}',
+      };
+      final add = <String, String>{
+        for (final e in defaults.entries)
+          // PORT 按值判定：空串 / '0' / 非数字都要纠正，否则 node 仍
+          // listen(0) 拿随机端口；其余键仍按「不覆盖用户已设值」补齐
+          if (e.key == 'PORT'
+              ? validEnvPort(c.env['PORT']) == null
+              : !c.env.containsKey(e.key))
+            e.key: e.value,
+      };
+      if (add.isEmpty) continue;
+      _repo[i] = ServiceConfig(
+        id: c.id,
+        name: c.name,
+        executable: c.executable,
+        params: c.params,
+        workDir: c.workDir,
+        env: {...c.env, ...add},
+        pidFile: c.pidFile,
+        autoStart: c.autoStart,
+        keepAlive: c.keepAlive,
+        healthType: c.healthType,
+        healthPath: c.healthPath,
+        healthPort: c.healthPort,
+        portField: c.portField,
+        desc: c.desc,
+      );
+      changed = true;
+      debugPrint(
+          '[services] migrated ${c.id} env: ${add.keys.toList()}');
+    }
+    if (changed) save();
   }
 
   /// 还原备份后重载仓库（BACKUP-AUDIT-2026-10-15 链 A 根修）：一次性守卫
@@ -288,6 +374,13 @@ abstract final class ServiceManager {
 
   static int? portOf(String id) => _handles[id]?.port;
 
+  /// pan-driver 端口来源（`stdout` / `fallback`）；未启动或尚未捕获返回 null
+  static String? portSourceOf(String id) => _handles[id]?.portSource;
+
+  /// pan-driver stdout 捕获到的监听协议（`http` / `https`）；
+  /// 兜底分支或尚未捕获为 null
+  static String? capturedSchemeOf(String id) => _handles[id]?.capturedScheme;
+
   static String? lastErrorOf(String id) => _handles[id]?.lastError;
 
   static int get runningCount => _handles.values
@@ -346,36 +439,59 @@ abstract final class ServiceManager {
     if (plan.workDir.isNotEmpty && !Directory(plan.workDir).existsSync()) {
       throw '工作目录不存在：${plan.workDir}';
     }
-    final port = plan.port;
-    if (port != null && await BinaryPluginManager.portBusy(port)) {
+    final isPanDriver = c.id == _panDriverServiceId;
+    int? runtimePort = plan.port;
+    // 仅 svc-mkt-pan-driver：Node pan-driver 以 PORT=0 启动由内核自动选
+    // 空闲端口，输出标准日志 `listening on http://127.0.0.1:<port>`。
+    // 拉起后持续消费 stdout 捕获真实端口，并同步回写该服务 env PORT 与
+    // TCP 探活目标（超时/捕获失败回退 5870）。其它服务一律保持原路径。
+    if (isPanDriver) {
+      plan.env['PORT'] = '0';
+      _log(h, '[start] 动态端口模式：env PORT=0，等待 stdout 监听日志');
+    }
+    // 子进程环境：系统 env 显式铺底 + 服务 env 覆盖（plan.env 优先），
+    // 防父环境残留 PORT 干扰；includeParentEnvironment 仍保留系统注入
+    final childEnv = <String, String>{...Platform.environment, ...plan.env};
+    _log(
+        h,
+        isPanDriver
+            ? '[start] env PORT=${plan.env['PORT']} port=dynamic'
+            : '[start] env PORT=${plan.env['PORT'] ?? '-'} port=${runtimePort ?? '-'}');
+    // 动态端口服务不预检固定端口（实际端口由 stdout 捕获决定）
+    if (!isPanDriver &&
+        runtimePort != null &&
+        await BinaryPluginManager.portBusy(runtimePort)) {
       // <1024 为特权端口：非 root 的 Android 进程 bind 必 EACCES，
       // portBusy 无法区分「真占用」与「特权拒绝」，这里按端口值细分提示
-      if (port < 1024) {
-        throw '端口 $port 低于 1024，Android 非特权进程无法绑定，请改用 1024 以上的端口';
+      if (runtimePort < 1024) {
+        throw '端口 $runtimePort 低于 1024，Android 非特权进程无法绑定，请改用 1024 以上的端口';
       }
       // 自愈：上次 stop 超时未确认死亡的残留进程先补杀再复验（2026-09-19）
       await _killStaleBeforeStart(h);
-      if (await BinaryPluginManager.portBusy(port)) {
+      if (await BinaryPluginManager.portBusy(runtimePort)) {
         // 二次自愈（2026-10-13 沙盒实锤）：外部孤儿占端口——proot 服务
         // 的 tracee 在宿主被杀后孤儿化继续 LISTEN（无 pid 文件对应，
         // _killStaleBeforeStart 兜不到）。reaper 单端口清杀（属主校验
         // 同 uid）后复验，清掉即继续起
         final r = await PortReaper.reap([
-          (kind: 'service', name: c.name, port: port),
+          (kind: 'service', name: c.name, port: runtimePort),
         ]);
         debugPrint('[services] start 自愈 reap: $r');
-        if (await BinaryPluginManager.portBusy(port)) {
-          throw '端口 $port 已被占用，请修改探活端口或释放端口后重试';
+        if (await BinaryPluginManager.portBusy(runtimePort)) {
+          throw '端口 $runtimePort 已被占用，请修改探活端口或释放端口后重试';
         }
       }
     }
     await BinaryPluginManager.ensureExecutable(plan.exec);
 
     final workDir = plan.workDir.isEmpty ? null : plan.workDir;
+    var effectiveC = c;
     h
       ..status = BinaryPluginStatus.starting
       ..lastError = null
-      ..port = port
+      ..port = isPanDriver ? null : runtimePort
+      ..portSource = null
+      ..capturedScheme = null
       ..pidFile = plan.pidFile
       ..manualStop = false;
     Process proc;
@@ -386,7 +502,7 @@ abstract final class ServiceManager {
         plan.exec,
         plan.args,
         workingDirectory: workDir,
-        environment: plan.env,
+        environment: childEnv,
         // merge 到系统 env 之上（不清空 PATH，动态库加载器等系统工具可用，§3.3）
         includeParentEnvironment: true,
       );
@@ -405,16 +521,26 @@ abstract final class ServiceManager {
       ..proc = proc
       ..pid = proc.pid;
     _log(h, '[proc] pid=${proc.pid}');
-    await _writePidFile(h, proc.pid);
 
+    // stdout/stderr 立即挂监听：pan-driver 的端口日志必须被可靠消费，
+    // 不能因后续 await（PID 落盘等）延迟读取导致管道阻塞或丢行。
+    final panPort = Completer<PanDriverListenInfo>();
+    var panCaptureActive = isPanDriver;
     proc.stdout
         .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
-        .listen((line) => _log(h, line));
+        .listen((line) {
+      _log(h, line);
+      if (!panCaptureActive || panPort.isCompleted) return;
+      final parsed = parsePanDriverListen(line);
+      if (parsed != null) panPort.complete(parsed);
+    });
     proc.stderr
         .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
         .listen((line) => _log(h, line));
+
+    await _writePidFile(h, proc.pid);
 
     unawaited(proc.exitCode.then((code) {
       h
@@ -431,21 +557,51 @@ abstract final class ServiceManager {
       _syncForegroundService();
     }));
 
+    if (isPanDriver) {
+      PanDriverListenInfo? captured;
+      try {
+        captured = await Future.any<PanDriverListenInfo?>([
+          panPort.future,
+          proc.exitCode.then<PanDriverListenInfo?>((_) => null),
+        ]).timeout(panDriverPortCaptureTimeout);
+      } on TimeoutException {
+        captured = null;
+      } catch (_) {
+        captured = null;
+      }
+      panCaptureActive = false;
+      if (h.manualStop) return;
+      final resolved = captured?.port ?? _panDriverFallbackPort;
+      runtimePort = resolved;
+      h
+        ..port = resolved
+        ..portSource =
+            captured != null ? portSourceStdout : portSourceFallback
+        ..capturedScheme = captured?.scheme;
+      final synced = _syncPanDriverPort(c.id, resolved);
+      if (synced != null) effectiveC = synced;
+      _log(
+          h,
+          captured != null
+              ? '[port] stdout 捕获真实端口 $resolved（协议 ${captured.scheme}，已同步 env PORT 与 TCP 探活目标）'
+              : '[port] 未捕获到监听端口（超时/启动失败），回退 $_panDriverFallbackPort');
+    }
+
     // 探活：http/tcp 最多 6 轮（0.5s + 5×3s ≈ 15.5s）；未配置 → 1s 存活
     // 即 running。探活超时不杀进程（unhealthy 语义，§3.3）
-    if (c.hasHealthCheck) {
+    if (effectiveC.hasHealthCheck) {
       var healthy = false;
       for (var i = 0; i < 6; i++) {
         await Future<void>.delayed(
             Duration(milliseconds: i == 0 ? 500 : 3000));
         if (h.manualStop || h.pid == null) break;
         healthy = await BinaryPluginManager.probeHealth(
-          type: c.healthType!,
-          path: c.healthPath,
-          port: port ?? 0,
+          type: effectiveC.healthType!,
+          path: effectiveC.healthPath,
+          port: runtimePort ?? 0,
         );
         _log(h,
-            '[health] ${c.healthType} 127.0.0.1:${port ?? '-'}${c.healthPath} → ${healthy ? 'OK' : 'no'}');
+            '[health] ${effectiveC.healthType} 127.0.0.1:${runtimePort ?? '-'}${effectiveC.healthPath} → ${healthy ? 'OK' : 'no'}');
         if (healthy) break;
       }
       if (h.pid == null) return; // 探活期间已退出（exit 回调已定状态）
@@ -457,9 +613,47 @@ abstract final class ServiceManager {
       if (h.pid == null) return;
       h.status = BinaryPluginStatus.running;
     }
-    _log(h, '[state] ${h.status.name}${port != null ? ' · port $port' : ''}');
+    _log(
+        h,
+        '[state] ${h.status.name}${runtimePort != null ? ' · port $runtimePort' : ''}');
     _emit(c, 'status', binaryStatusText(h.status));
     _syncForegroundService();
+  }
+
+  /// pan-driver 捕获真实端口（或回退 5870）后，回写该服务配置的 env PORT
+  /// 与 TCP 探活目标（healthType 统一 tcp、healthPort 为新端口）并持久化；
+  /// 返回更新后的配置（配置已被删除时返回 null）。
+  static ServiceConfig? _syncPanDriverPort(String id, int port) {
+    final i = _repo.indexWhere((x) => x.id == id);
+    if (i < 0) return null;
+    final cur = _repo[i];
+    const nextHealthType = 'tcp';
+    final nextEnv = {...cur.env, 'PORT': '$port'};
+    if (cur.env['PORT'] == '$port' &&
+        cur.healthPort == port &&
+        cur.healthType == nextHealthType) {
+      return cur;
+    }
+    final next = ServiceConfig(
+      id: cur.id,
+      name: cur.name,
+      executable: cur.executable,
+      params: cur.params,
+      workDir: cur.workDir,
+      env: nextEnv,
+      pidFile: cur.pidFile,
+      autoStart: cur.autoStart,
+      keepAlive: cur.keepAlive,
+      healthType: nextHealthType,
+      healthPath: cur.healthPath,
+      healthPort: port,
+      portField: cur.portField,
+      desc: cur.desc,
+    );
+    _repo[i] = next;
+    save();
+    debugPrint('[services] $id 端口同步：env PORT=$port healthPort=$port');
+    return next;
   }
 
   /// 停止：内存句柄 SIGTERM 3s 宽限 → SIGKILL；外部收养（PID 复验）走
@@ -963,6 +1157,8 @@ class _ServiceHandle {
   Process? proc;
   int? pid;
   int? port;
+  String? portSource;
+  String? capturedScheme;
   String? pidFile;
   String? lastError;
   bool manualStop = false;

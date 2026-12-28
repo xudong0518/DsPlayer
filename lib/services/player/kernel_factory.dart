@@ -4,6 +4,7 @@ import 'package:ds_player/plugin/player_kernel/kernel_id.dart';
 import 'package:ds_player/plugin/player_kernel/player_kernel.dart';
 import 'package:ds_player/plugin/mpv_kernel/mpv_kernel.dart' show MpvKernel;
 import 'package:ds_player/services/diag/play_diag.dart';
+import 'package:ds_player/services/player/fs_kernel.dart';
 import 'package:ds_player/services/player/kernel_bridge.dart';
 import 'package:ds_player/services/player/kernel_plugin.dart';
 import 'package:ds_player/services/plugin_center/plugin_descriptor.dart';
@@ -33,7 +34,8 @@ abstract final class KernelFactory {
 
   /// 按指定内核创建（KernelSwitcher 的参数化 create 消费，D2 回退复用同路径）：
   /// mpv → 插件加载失败抛异常（switcher 有回滚链）；ijk → 桥加载失败抛异常
-  ///（同走回滚链）；exo → 直建（桌面 = fvp/MDK 后端，全平台可用）。
+  ///（同走回滚链）；fsplayer → 插件缺失/通道未就绪抛异常（同走回滚链）；
+  /// exo → 直建（桌面 = fvp/MDK 后端，全平台可用）。
   static Future<PlayerKernel> createByKernel(KernelId id) async {
     if (id == KernelId.mpv) {
       final err = await KernelPluginManager.ensureMpvLoaded();
@@ -43,7 +45,14 @@ abstract final class KernelFactory {
     if (id == KernelId.ijk) {
       final err = await KernelBridgeManager.ensureBridgeLoaded();
       if (err != null) throw StateError(err);
-      return IjkKernel.getInstance();
+      return IjkKernel.getInstance()..pluginKernelId = KernelId.ijk;
+    }
+    if (id == KernelId.fsplayer) {
+      // FS 内核 = 桥接内核（与 IJK 同一桥实现、同一 IKernelBridge 接口，
+      // 差异化在插件包与桥类），因此复用 IjkKernel 实例并标注真实身份
+      final err = await FsKernelManager.ensureLoaded();
+      if (err != null) throw StateError(err);
+      return IjkKernel.getInstance()..pluginKernelId = KernelId.fsplayer;
     }
     return ExoKernel.getInstance();
   }
@@ -73,7 +82,7 @@ abstract final class KernelFactory {
         }
         final err = await KernelBridgeManager.ensureBridgeLoaded();
         if (err == null) {
-          return (IjkKernel.getInstance(), KernelId.ijk);
+          return (IjkKernel.getInstance()..pluginKernelId = KernelId.ijk, KernelId.ijk);
         }
         SmartDialog.showToast('$err，已使用 ExoPlayer 播放');
       }
@@ -100,6 +109,18 @@ abstract final class KernelFactory {
         final err = await KernelPluginManager.ensureMpvLoaded();
         if (err == null) {
           return (MpvKernel.getInstance(), KernelId.mpv);
+        }
+        SmartDialog.showToast('$err，已使用 ExoPlayer 播放');
+      }
+      if (Pref.playerKernel == KernelId.fsplayer) {
+        // FS 内核（FSPlayer，桥接式插件）：插件缺失 / 架构不符 / 停用 / 桥
+        // 加载失败一律回退 Exo，并给出具体原因（不静默改写用户选择）
+        final err = await FsKernelManager.ensureLoaded();
+        if (err == null) {
+          return (
+            IjkKernel.getInstance()..pluginKernelId = KernelId.fsplayer,
+            KernelId.fsplayer,
+          );
         }
         SmartDialog.showToast('$err，已使用 ExoPlayer 播放');
       }

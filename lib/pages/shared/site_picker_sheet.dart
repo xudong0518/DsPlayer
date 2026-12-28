@@ -352,6 +352,54 @@ class _SitePickerSheetState extends State<_SitePickerSheet>
     });
   }
 
+  /// 当前启用接口徽标（对齐「选择片源」参考图解：标题下红色胶囊
+  /// 「接口·<名称>」）；未启用任何接口时隐藏
+  Widget _profilePill(ColorScheme cs) {
+    return Obx(() {
+      final profile = SiteController.to.activeProfile;
+      if (profile == null) return const SizedBox.shrink();
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Container(
+            constraints: BoxConstraints(
+              maxWidth: MediaQuery.sizeOf(context).width - 64,
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: cs.primary.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(Ds.r3),
+              border: Border.all(
+                color: cs.primary.withValues(alpha: 0.32),
+                width: 0.8,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.dns_rounded, size: 14, color: cs.primary),
+                const SizedBox(width: 5),
+                Flexible(
+                  child: Text(
+                    '接口·${profile.name}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: Ds.fsCaption,
+                      fontWeight: FontWeight.w600,
+                      color: cs.primary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    });
+  }
+
   /// 全部标签底部面板（容器结构同点播分类面板）：选完关面板并让 chips 行定位。
   /// 背景启用时玻璃化（半透明底 + 毛玻璃），与主弹层一致
   Future<void> _showTagSheet() async {
@@ -469,6 +517,7 @@ class _SitePickerSheetState extends State<_SitePickerSheet>
                 ],
               ),
             ),
+            _profilePill(cs),
             // 搜索框（背景启用时玻璃填充，与搜索页同款胶囊语言）
             Row(
               children: [

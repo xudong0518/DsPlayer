@@ -25,9 +25,12 @@ const String kMarketTypeServer = 'server';
 const String kMarketTypeSource = 'source';
 
 /// 条目类别（2026-09-19 todo4#9）：env = 环境（引擎/运行时，给壳子供能力，
-/// 默认）；app = 应用（整合包/电视源包等面向完整使用场景的条目）
+/// 默认）；app = 应用（整合包/电视源包等面向完整使用场景的条目）；
+/// res = 资源（2026-12 二级细分：源包/电视源包等「内容资源」形态，从原
+/// app 类别拆出，与「应用」并列展示）
 const String kMarketCategoryEnv = 'env';
 const String kMarketCategoryApp = 'app';
+const String kMarketCategoryRes = 'res';
 
 /// 用户添加的市场来源（marketList 持久化形态）
 class MarketSource {
@@ -120,7 +123,8 @@ class MarketEntry {
   final List<String> abis;
 
   /// 类别（2026-09-19 todo4#9）：'env'=环境（引擎/运行时类，默认）/
-  /// 'app'=应用（整合包、电视源包等面向完整能力的条目）。
+  /// 'app'=应用（整合包、服务包等面向完整能力的条目）/ 'res'=资源
+  /// （2026-12 细分：源码包、电视源包等内容资源形态，见 [displayCategory]）。
   /// 旧 manifest 未声明归 env；非法值也归 env。
   final String category;
 
@@ -136,6 +140,19 @@ class MarketEntry {
 
   bool get isEnvCategory => category == kMarketCategoryEnv;
   bool get isAppCategory => category == kMarketCategoryApp;
+
+  /// 展示类别（市场 chips 的二级细分口径，2026-12）：
+  /// - 索引显式声明 `res` → 资源；
+  /// - 声明 `app` 但形态是**内容资源包**（源码包 source / 电视源包 live）→
+  ///   资源（存量索引仍写 app，此处按类型自动归类，不必等市场侧改数据）；
+  /// - 其余保持声明值（env 环境 / app 应用）。
+  /// 归类单一出口，市场 chips、计数与详情徽标共用，禁止各判一套。
+  String get displayCategory => category == kMarketCategoryRes ||
+          ((isSourceApp || isLive) && category == kMarketCategoryApp)
+      ? kMarketCategoryRes
+      : category;
+
+  bool get isResCategory => displayCategory == kMarketCategoryRes;
 
   const MarketEntry({
     required this.id,
@@ -176,7 +193,15 @@ class MarketEntry {
   /// 宿主版本是否不满足最低要求（§三：minApp 声明且
   /// compareVersions(minApp, appVersion) > 0 → 需升级 App，按钮置灰）。
   /// minApp 未声明恒满足。
+  ///
+  /// [engineProvidedIds]：条目声明的 minApp 高于当前本体，但本体已内置该条目
+  /// 所需运行时（条目发布时的宿主门槛不适用于「能力已实现」的壳子）——
+  /// 当前唯一豁免 = `jar`（JAR 爬虫引擎，v1.1.4 起宿主自带 DexClassLoader
+  /// 桥 + R8 keep，市场侧写的 minApp 1.1.6 无需等待）。
+  static const engineProvidedIds = {'jar'};
+
   bool minAppBlocked(String appVersion) {
+    if (engineProvidedIds.contains(id)) return false;
     final min = minApp;
     if (min == null || min.isEmpty) return false;
     return PluginCenter.compareVersions(min, appVersion) > 0;
@@ -261,9 +286,11 @@ class MarketEntry {
         if (v['tags'] is List)
           for (final t in v['tags'] as List) t.toString(),
       ],
-      category: v['category']?.toString() == kMarketCategoryApp
-          ? kMarketCategoryApp
-          : kMarketCategoryEnv,
+      category: switch (v['category']?.toString()) {
+        kMarketCategoryApp => kMarketCategoryApp,
+        kMarketCategoryRes => kMarketCategoryRes,
+        _ => kMarketCategoryEnv,
+      },
       pkg: _nonEmpty(v['pkg']),
       platforms: [
         if (v['platforms'] is List)

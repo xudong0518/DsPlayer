@@ -8,7 +8,7 @@ import 'package:ds_player/pages/category/category_controller.dart';
 import 'package:ds_player/pages/category/category_page.dart';
 import 'package:ds_player/pages/shared/route_backdrop.dart';
 import 'package:ds_player/pages/settings/custom_tabs_page.dart';
-import 'package:ds_player/pages/child_lock/child_lock_page.dart';
+
 import 'package:ds_player/pages/downloads/downloads_page.dart';
 import 'package:ds_player/pages/shelf/shelf_page.dart';
 import 'package:ds_player/pages/web/web_fullscreen_page.dart';
@@ -42,6 +42,9 @@ import 'package:ds_player/pages/lab/lab_page.dart';
 import 'package:ds_player/pages/lab/lab_sniff_page.dart';
 import 'package:ds_player/pages/lab/sandbox_page.dart';
 import 'package:ds_player/pages/lab/shell_t4_page.dart';
+import 'package:ds_player/pages/lab/source_proxy_page.dart';
+import 'package:ds_player/pages/lab/voice_pack_page.dart';
+import 'package:ds_player/pages/settings/pan_manage_page.dart';
 import 'package:ds_player/pages/workspace/workspace_page.dart';
 import 'package:get/get.dart';
 
@@ -66,6 +69,12 @@ abstract final class Routes {
   static const String sandbox = '/lab/sandbox';
   /// 壳转 T4 配置页（docs/lab/SHELL-TO-T4-DESIGN.md）
   static const String shellT4 = '/lab/shell-t4';
+  /// 源代理设置页（v1.3.10 对照：Clash 订阅 + 源白名单分流）
+  static const String sourceProxy = '/lab/source-proxy';
+  /// 朗读音色包页（v1.3.10 对照：内置 Edge 音色批量导入 + 已有包管理）
+  static const String voicePack = '/lab/voice-pack';
+  /// 网盘管理页（v1.3.10 对照：WebDAV / Alist / Emby 三协议账号管理）
+  static const String panManage = '/lab/pan';
   /// 免责声明阅读页（docs/ui/DISCLAIMER-DESIGN.md）
   static const String disclaimer = '/disclaimer';
   static const String privacy = '/privacy';
@@ -97,9 +106,6 @@ abstract final class Routes {
   static const String siteTrash = '/site-trash';
   /// 【临时】粘贴探针页，排查完删除
 
-  /// 童锁启动验证页（冷启动 initialRoute 落点，docs/ui/CHILD-LOCK-DESIGN.md）
-  static const String childLock = '/child-lock';
-
   /// Web 源全屏路由页（docs/web/WEB-SOURCE-DESIGN.md §六，
   /// arguments = T4Site）
   static const String webFs = '/web-fs';
@@ -113,9 +119,7 @@ abstract final class Routes {
         name: webFs,
         page: () => RouteBackdrop(
             child: WebFullscreenPage(site: Get.arguments as T4Site))),
-    GetPage(
-        name: childLock,
-        page: () => const RouteBackdrop(child: ChildLockPage())),
+    
     // 控制器生命周期归路由：pop 时自动 onClose（修原先 State 内 Get.put 的实例滞留）
     GetPage(
       name: detail, middlewares: [MediaRouteGuard()],
@@ -180,6 +184,15 @@ abstract final class Routes {
     GetPage(
         name: shellT4,
         page: () => const RouteBackdrop(child: ShellT4Page())),
+    GetPage(
+        name: sourceProxy,
+        page: () => const RouteBackdrop(child: SourceProxyPage())),
+    GetPage(
+        name: voicePack,
+        page: () => const RouteBackdrop(child: VoicePackPage())),
+    GetPage(
+        name: panManage,
+        page: () => const RouteBackdrop(child: PanManagePage())),
     GetPage(
         name: disclaimer,
         page: () => const RouteBackdrop(child: DisclaimerPage())),

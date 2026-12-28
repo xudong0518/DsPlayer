@@ -607,6 +607,12 @@ abstract final class MarketManager {
           // 跳系统安装器后用户手动确认；回来 AppLifecycle resume 刷新
         } else {
           final r = await PluginCenter.installFromFile(tmp.path);
+          // 1.3.31：不允许「落盘 0 个组件」还报安装成功（旧版 dex 载体误判
+          // 会把 APK 形态 import 包写进 plugins/jar/，返回 installed>0 却让
+          // 目标插件没装；这里再加一道出口守卫，避免同类静默假成功）
+          if (r.installed <= 0) {
+            throw Exception('插件包内未安装任何组件（类型不匹配或包体损坏）');
+          }
           await invalidateAll();
           // binary 服务包写按条目 id 的安装记录（id↔name 兜底判定用；
           // 非 binary 包 name='' 不写）
@@ -752,6 +758,11 @@ abstract final class MarketManager {
     // autoStart 可选声明（缺省 false 维持原语义；EPG 服务类低频后端适合
     // 自启——用户装完即可用，无需每次手动拉起）
     final autoStart = manifest['autoStart'] == true;
+    // manifest env 可选声明（2026-12-24）：值支持占位符四件套（如
+    // PAN_DRIVER_DATA=__filesDir__/pan-driver、PORT=5870），启动时由
+    // ServiceLaunchPlan 展开；旧版本安装端忽略该字段导致服务跑随机端口
+    // 与固定探活端口失配恒 unhealthy
+    final manifestEnv = stringStringMap(manifest['env']);
 
     // 解压到 server/node 或 server/php（覆盖式；server.json 过滤不落盘）
     final roots = await ServiceManager.resolveRoots();
@@ -769,9 +780,43 @@ abstract final class MarketManager {
       await out.writeAsBytes(f.content as List<int>, flush: true);
     }
 
-    // 自动创建服务配置（已存在跳过：更新场景服务配置保持用户编辑）
+    // 自动创建服务配置（已存在：更新场景保持用户编辑不变，仅补齐
+    // manifest 声明但旧配置缺失的 env 键——存量 pan-driver 赖此恢复
+    // PORT/PAN_DRIVER_DATA，不覆盖用户已设值）
     final svcId = serverServiceId(e.id);
-    if (ServiceManager.byId(svcId) != null) {
+    final existing = ServiceManager.byId(svcId);
+    if (existing != null) {
+      final add = <String, String>{
+        for (final en in manifestEnv.entries)
+          // PORT 按值判定：存量配置里空串 / '0' / 非数字会被 node 当成
+          // listen(0) 拿随机端口（2026-12-26 实机），必须纠正而非跳过
+          if (en.key == 'PORT'
+              ? validEnvPort(existing.env['PORT']) == null
+              : !existing.env.containsKey(en.key))
+            en.key: en.value,
+      };
+      if (add.isNotEmpty) {
+        ServiceManager.update(
+          ServiceConfig(
+            id: existing.id,
+            name: existing.name,
+            executable: existing.executable,
+            params: existing.params,
+            workDir: existing.workDir,
+            env: {...existing.env, ...add},
+            pidFile: existing.pidFile,
+            autoStart: existing.autoStart,
+            keepAlive: existing.keepAlive,
+            healthType: existing.healthType,
+            healthPath: existing.healthPath,
+            healthPort: existing.healthPort,
+            portField: existing.portField,
+            desc: existing.desc,
+          ),
+        );
+        debugPrint(
+            '[market] server ${e.id}: service $svcId merged env ${add.keys.toList()}');
+      }
       debugPrint('[market] server ${e.id}: service $svcId exists, skip');
       return;
     }
@@ -786,7 +831,7 @@ abstract final class MarketManager {
           executable: '__plugin:php__/bin/php',
           params: '-S 0.0.0.0:$port $entry',
           workDir: '__sdcard__dsplayer/server/$subDir/$workDir',
-          env: const {},
+          env: manifestEnv,
           pidFile: '__filesDir__/services/$svcId.pid',
           autoStart: autoStart,
           keepAlive: false,
@@ -824,7 +869,7 @@ abstract final class MarketManager {
         executable: '__plugin:${nodePlugin}__/bin/$nodeBinRel',
         params: '__sdcard__dsplayer/server/node/$workDir/$entry',
         workDir: '__sdcard__dsplayer/server/node/$workDir',
-        env: const {},
+        env: manifestEnv,
         pidFile: '__filesDir__/services/$svcId.pid',
         autoStart: autoStart,
         keepAlive: false,

@@ -55,7 +55,8 @@ abstract final class SettingBoxKey {
   static const String filterCollapsed = 'filterCollapsed';
   /// TV 键盘语义调试开关（tv34 等 isTv=false 环境强制 TV 键盘行为）
   static const String debugTvKb = 'debugTvKb';
-  /// 书架常驻开关（2026-09-24 用户需求：竖屏底栏/横屏 Rail 均随开关显隐）
+  /// 书架常驻开关（2026-09-24 用户需求：竖屏底栏/横屏 Rail 均随开关显隐；
+  /// 默认开，2026-12-17 起底部导航全部常驻项默认开）
   static const String showShelfTab = 'showShelfTab';
 
   /// 搜索热搜布局（list/grid/tag）
@@ -179,6 +180,10 @@ abstract final class SettingBoxKey {
   static const String showFSActionItem = 'showFSActionItem';
   static const String showFsLockBtn = 'showFsLockBtn';
   static const String showFsScreenshotBtn = 'showFsScreenshotBtn';
+  static const String osdCornerEnabled = 'osdCornerEnabled';
+  static const String osdCornerMinutes = 'osdCornerMinutes';
+  static const String growthTrackingEnabled = 'growthTrackingEnabled';
+  static const String growthStats = 'growthStats';
   static const String enableShrinkVideoSize = 'enableShrinkVideoSize';
   static const String darkVideoPage = 'darkVideoPage';
   static const String showWindowTitleBar = 'showWindowTitleBar';
@@ -301,7 +306,7 @@ abstract final class SettingBoxKey {
   static const String playRepeatMode = 'playRepeatMode';
   /// 播放自定义 UA（空 = 发空 UA 头，不放行播放器默认 UA）
   static const String customUserAgent = 'customUserAgent';
-  /// 底部导航常驻搜索 tab（默认关）
+  /// 底部导航常驻搜索 tab（默认开；2026-12-17 起底部导航全部常驻项默认开）
   static const String showSearchTab = 'showSearchTab';
   /// 底部导航常驻首页 tab（默认开）
   static const String showHomeTab = 'showHomeTab';
@@ -309,10 +314,15 @@ abstract final class SettingBoxKey {
   static const String showAgentTab = 'showAgentTab';
   /// 底部导航常驻实验室 tab（默认开；孵化功能收口，2026-10-20 用户需求）
   static const String showLabTab = 'showLabTab';
-  /// 底部导航常驻点播 tab（默认关；2026-10-20 起点播/电视降为可关项）
+  /// 底部导航常驻点播 tab（默认开；2026-12-17 起底部导航全部常驻项默认开）
   static const String showVodTab = 'showVodTab';
-  /// 底部导航常驻电视 tab（默认关）
+  /// 底部导航常驻电视 tab（默认开；同上）
   static const String showLiveTab = 'showLiveTab';
+  /// 底部导航常驻开关「一次性全开」迁移标记（2026-12-17）：默认值翻成全开后
+  /// 对存量配置无效（旧版本已把 false 显式落盘），由
+  /// `Pref.migrateNavTabsAllOn()` 在标记不存在时把七个开关显式写 true 后落此
+  /// 标记；此后用户再手动关闭即长期生效（标记在 = 迁移不再介入）
+  static const String navAllTabsMigrated = 'navAllTabsMigrated';
   /// 自定义底部导航标签页配置（JSON 数组，docs/ui/CUSTOM-NAV-TAB-DESIGN.md §2.1）
   static const String customTabs = 'customTabs';
   /// 插件中心插件卡置顶集合（JSON 字符串数组：descriptor marketId /
@@ -336,6 +346,9 @@ abstract final class SettingBoxKey {
   /// 实验室嗅探测试模式：true=前台（可交互 WebView，手动点播放触发资源），
   /// false=后台（屏外嗅探，默认）。2026-10-17 用户需求
   static const String labSniffForeground = 'labSniffForeground';
+  /// 首页浏览器自动嗅探（v1.3.10 对照）：访问网页时注入嗅探钩子，
+  /// 嗅到媒体候选在工具栏亮数字红点（默认关）
+  static const String browserAutoSniff = 'browserAutoSniff';
   static const String proxyPlayEnabled = 'proxyPlayEnabled';
   static const String proxyPlayTemplate = 'proxyPlayTemplate';
   /// m3u8 智能去广告（FIXAD-M3U8-DESIGN）：qjs 引擎清洗清单经 /fixad
@@ -344,6 +357,13 @@ abstract final class SettingBoxKey {
   /// 极速播放（2026-10-17）：点播直链包 mediaProxy 插件代理加速
   /// （health 探活通过才走），默认关
   static const String fastPlay = 'fastPlay';
+  /// 极速播放后端（2026-12-24）：'builtin' 内置应用代理（默认）/ 'external'
+  /// 外部 Go mediaProxy 服务
+  static const String fastPlayBackend = 'fastPlayBackend';
+  /// 极速播放全局默认并发数（分段拉取线程数，1–16，默认 4）
+  static const String fastPlayThread = 'fastPlayThread';
+  /// 极速播放全局默认分块大小（MB，1–64，默认 8；仅内置代理生效）
+  static const String fastPlayChunkMb = 'fastPlayChunkMb';
   /// 本地源限速档位（0=性能优先/1=常规限制/2=无限制；LocalSourceLimits）
   static const String localSourceLimit = 'localSourceLimit';
   /// jx 解析器用户列表（TVBox parses 形态数组，docs/t4/PARSE-MANAGE-DESIGN.md §2.2）
@@ -395,6 +415,8 @@ abstract final class SettingBoxKey {
   static const String pluginMpvEnabled = 'pluginMpvEnabled';
   // IJK 插件启用开关（停用后内核回退 Exo；默认开）
   static const String pluginIjkEnabled = 'pluginIjkEnabled';
+  // FS 内核（FSPlayer）插件启用开关（停用后内核回退 Exo；默认开）
+  static const String pluginFsEnabled = 'pluginFsEnabled';
   // FFmpeg 软解插件开关（停用后 Exo 不加载 ffmpeg so，硬解不支持格式不再
   // 软解兜底；默认开）
   static const String pluginFfmpegEnabled = 'pluginFfmpegEnabled';
@@ -411,10 +433,6 @@ abstract final class SettingBoxKey {
   /// 最新位置；用户上滑查看历史时自动暂停，回到底部自动恢复。全局一份，
   /// 插件中心「插件」「服务」两处的日志弹层共用（2026-10-19）
   static const String logSheetAutoScroll = 'logSheetAutoScroll';
-
-  /// 童锁（默认开）：冷启动需点亮七段 LED 拼出随机数字，验证通过才进软件；
-  /// 关闭同样需先通过验证（docs/ui/CHILD-LOCK-DESIGN.md）
-  static const String childLockEnabled = 'childLockEnabled';
 
   // ===== 音乐播放器（docs/music/MUSIC-PLAYER-DESIGN.md）=====
   /// 音乐播放器开关（默认关）：开=详情页选集起播音频直链/纯音频自动进音乐
@@ -505,6 +523,8 @@ abstract final class SettingBoxKey {
   static const String sandboxAptMirror = 'sandboxAptMirror';
   /// qjs 引擎插件开关
   static const String qjsPluginEnabled = 'qjsPluginEnabled';
+  /// jar 爬虫引擎插件开关
+  static const String jarPluginEnabled = 'jarPluginEnabled';
   /// 文件浏览器源视图模式（list/grid）
   static const String folderViewMode = 'folderViewMode';
   /// 编程调试（playground）各运行时档位
@@ -554,6 +574,25 @@ abstract final class SettingBoxKey {
   static const String pyEngineConcurrency = 'pyEngineConcurrency';
   /// qjs 引擎源并发上限（搜索/检测 qjs 桶/引擎池容量共用；0 视为 1 串行）
   static const String qjsEngineConcurrency = 'qjsEngineConcurrency';
+
+  // ===== 内置网盘（v1.3.10 对照骨架）=====
+  /// 网盘账号表（`List<Map>`：providerKey/user/secret/cookie/checkedAt/invalid）
+  static const String panAccounts = 'panAccounts';
+  /// 每家网盘「解析接管」开关表（`Map<String,bool>`，缺省视为开启）
+  static const String panTakeover = 'panTakeover';
+
+  // ===== 自建网盘账号（WebDAV / Alist / Emby 三协议，v1.3.10 对照）=====
+  /// 网盘账号表（`List<Map>`：id/protocol/name/url/user/pass/token/root/
+  /// showAll/allowSelfSigned/dirPassword/headers/checkedAt/ok）
+  static const String panDrives = 'panDrives';
+
+  // ===== 源代理设置（v1.3.10 对照：Clash 订阅 + 源白名单分流）=====
+  /// 源代理配置（JSON：subscriptions/activeId/routeEnabled/localProxy/whitelist）
+  static const String sourceProxyConfig = 'sourceProxyConfig';
+
+  // ===== 朗读音色包（v1.3.10 对照：内置 Edge 精选音色批量导入 + 已有包管理）=====
+  /// 已导入音色包表（`List<Map>`：id/name/voice/style/rate/pitch/enabled/createdAt）
+  static const String ttsVoicePacks = 'ttsVoicePacks';
 }
 
 abstract final class LocalCacheKey {

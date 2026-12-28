@@ -62,6 +62,12 @@ class VodController extends PagedController<T4Vod>
   @override
   Future<void> loadFirst() => _initFromSite();
 
+  /// 错误卡「重试」/ 用户显式刷新：复位自愈计数后重载。
+  Future<void> retry() async {
+    resetBootHeal();
+    await reload();
+  }
+
   @override
   Future<void> reload() async {
     // 数据重置场景（切分类/切筛选/下拉刷新）强制 py 结果缓存过期重拉

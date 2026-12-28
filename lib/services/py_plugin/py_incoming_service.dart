@@ -5,11 +5,11 @@ import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'package:ds_player/pages/backup/restore_preview_page.dart' show showRestorePreview;
 import 'package:ds_player/router/app_pages.dart' show Routes;
 import 'package:ds_player/services/agent/source_risk_scanner.dart'
     show SourceRiskScanner;
 import 'package:ds_player/services/infra/storage_permission.dart';
+import 'package:ds_player/services/plugin_market/opened_zip_handler.dart';
 import 'package:ds_player/services/py_plugin/py_source_store.dart';
 import 'package:ds_player/services/site/site_service.dart';
 import 'package:ds_player/services/site/sub_link_import.dart';
@@ -70,8 +70,10 @@ class PyIncomingService extends GetxService {
                 path.isEmpty) {
               SmartDialog.showToast('备份包「$name」读取失败：${error ?? '路径缺失'}');
             } else {
-              debugPrint('[PyIncoming]backup zip restore: $path');
-              unawaited(showRestorePreview(path));
+              debugPrint('[PyIncoming]opened zip: $path');
+              // zip 身份分流（2026-12）：插件包直接安装 / 备份包进恢复预览 /
+              // 整合包与无效包给明确提示（不再一律当备份处理）
+              unawaited(OpenedZipHandler.handle(name: name, path: path));
             }
             return null;
           }

@@ -36,6 +36,7 @@ class IjkVideoView extends StatefulWidget {
     required KernelViewConfig config,
     String? kernelLabel,
   }) : title = config.title,
+       osdTitleBuilder = config.osdTitleBuilder,
        kernelLabel = kernelLabel ?? config.kernelLabel,
        fullScreen = config.onExitFullscreen != null,
        scene = config.scene,
@@ -69,6 +70,7 @@ class IjkVideoView extends StatefulWidget {
 
   final IjkKernel kernel;
   final String title;
+  final String? Function()? osdTitleBuilder;
 
   /// 全屏模式（横屏沉浸页内为 true）
   final bool fullScreen;
@@ -190,6 +192,7 @@ class _IjkVideoViewState extends State<IjkVideoView> {
           kernelHolder: widget.kernelHolder,
           onExit: navigator.pop,
           title: widget.title,
+          osdTitleBuilder: widget.osdTitleBuilder,
           scene: widget.scene,
           onPrevEpisode: widget.onPrevEpisode,
           onNextEpisode: widget.onNextEpisode,
@@ -360,6 +363,7 @@ class _IjkVideoViewState extends State<IjkVideoView> {
                       kernel: ctr,
                       uiScope: widget.fullScreen ? 'ijk_fs' : 'ijk',
                       title: widget.title,
+                      osdTitleBuilder: widget.osdTitleBuilder,
                       onToggleFullScreen: widget.fullScreen
                           ? (widget.onExitFullscreen ??
                                 () => Navigator.of(context).pop())

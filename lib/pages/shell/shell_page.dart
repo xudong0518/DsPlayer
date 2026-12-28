@@ -57,8 +57,8 @@ class ShellController extends GetxController {
   int? vodTargetTabIndex;
 
   /// 底部导航常驻首页/搜索/书架/AI 助手/实验室开关（设置-外观）：
-  /// 首页/书架/AI 默认开、搜索与实验室默认关。关闭的项不渲染，
-  /// 其余 tab 下标相应前移。
+  /// 2026-12-17 起全部默认开（旧装机由 Pref.migrateNavTabsAllOn 一次性
+  /// 全开）。关闭的项不渲染，其余 tab 下标相应前移。
   final showHomeTab = Pref.showHomeTab.obs;
   final showSearchTab = Pref.showSearchTab.obs;
   final showShelfTab = Pref.showShelfTab.obs;
@@ -68,8 +68,8 @@ class ShellController extends GetxController {
   ///（编程调试/沙盒/Py 源管理/壳转 T4/嗅探测试）
   final showLabTab = Pref.showLabTab.obs;
 
-  /// 点播/电视常驻开关（默认关，2026-10-20 用户拍板）：从「恒显固定项」
-  /// 降为可关项，新装默认底栏 = 首页/AI/实验室/我的 四项。
+  /// 点播/电视常驻开关（2026-12-17 起默认开）：从「恒显固定项」降为可关项
+  /// 后又被一次性全开迁移拉回默认显示，用户可自行关闭。
   /// ⚠️ 关的是**底栏可见性**，不是页面挂载——见 [pageSlotIds]。
   final showVodTab = Pref.showVodTab.obs;
   final showLiveTab = Pref.showLiveTab.obs;

@@ -11,6 +11,9 @@ import 'package:ds_player/services/py_plugin/py_spider_client.dart';
 import 'package:ds_player/services/drpy3/drpy3_spider_client.dart';
 import 'package:ds_player/services/web/web_resolvers.dart' show WebVodRegistry;
 import 'package:ds_player/services/qjs_plugin/qjs_spider_client.dart';
+import 'package:ds_player/services/jar_plugin/jar_spider_client.dart';
+import 'package:ds_player/services/pan/pan_site_client.dart';
+import 'package:ds_player/services/proxy/source_proxy.dart';
 import 'package:ds_player/services/t4/cms_client.dart';
 import 'package:ds_player/utils/url_normalize.dart';
 
@@ -35,14 +38,21 @@ class T4Client {
   Drpy3SpiderClient? _drpy3;
   Drpy3SpiderClient get drpy3 => _drpy3 ??= Drpy3SpiderClient(site);
 
+  JarSpiderClient? _jar;
+  JarSpiderClient get jar => _jar ??= JarSpiderClient(site);
+
   CmsClient? _cms;
   CmsClient get cms => _cms ??= CmsClient(site);
+
+  /// 网盘源（pan:// 虚拟源）：目录浏览 + 直链播放，无 HTTP 协议层
+  PanSiteClient? _pan;
+  PanSiteClient get pan => _pan ??= PanSiteClient(site);
 
   /// 慢查询阈值：超过打 W 级（成功=I / 失败=timeout=E / 慢=W，docs/infra/LOGGER-DESIGN.md）
   static const _slowMs = 5000;
 
   String get _srcLabel =>
-      '${site.name}${site.isPy ? '[py]' : site.isQjs ? '[qjs]' : site.isDrpy3 ? '[drpy3]' : site.isCms ? '[cms${site.cmsType}]' : ''}';
+      '${site.name}${site.isPy ? '[py]' : site.isQjs ? '[qjs]' : site.isDrpy3 ? '[drpy3]' : site.isJar ? '[jar]' : site.isCms ? '[cms${site.cmsType}]' : site.isPan ? '[pan]' : ''}';
 
   /// 接口计时+日志包装（成功 I / 失败 E / >5s W；traceId 由 LogBus 快照
   /// 自动关联当前操作链）。所有源类型（http/py Binder/qjs 引擎）的耗时
@@ -108,6 +118,8 @@ class T4Client {
   Future<Map<String, dynamic>?> _getUri(Uri uri) async {
     final res = await T4Request.get(
       uri.toString(),
+      // 源代理白名单：命中的 HTTP 协议源走本机正向代理（未命中 null = 原逻辑）
+      proxy: SourceProxyStore.instance.proxyForSite(site.key),
     );
     if (res == null) {
       _lastBody = null;
@@ -160,6 +172,7 @@ class T4Client {
     if (site.isPy) return py.home();
     if (site.isQjs) return qjs.home();
     if (site.isDrpy3) return drpy3.home();
+    if (site.isJar) return jar.home();
     if (site.isCms) return cms.home();
     // Web 源无协议层（UI 即源，docs/web/WEB-SOURCE-DESIGN.md）：内容区
     // 整体让位 WebPane，协议方法短路空页防误调（切源竞态窗口的 home 拉取）。
@@ -175,6 +188,7 @@ class T4Client {
         list: <T4Vod>[],
       );
     }
+    if (site.isPan) return pan.home();
     final json = await _get({'filter': '1'});
     if (json == null) return null;
     final classes = (json['class'] as List? ?? [])
@@ -214,8 +228,10 @@ class T4Client {
     if (site.isPy) return py.category(tid: tid, pg: pg, ext: ext);
     if (site.isQjs) return qjs.category(tid: tid, pg: pg, ext: ext);
     if (site.isDrpy3) return drpy3.category(tid: tid, pg: pg, ext: ext);
+    if (site.isJar) return jar.category(tid: tid, pg: pg, ext: ext);
     if (site.isCms) return cms.category(tid: tid, pg: pg, ext: ext);
     if (site.isWeb) return T4Page(list: <T4Vod>[], page: pg, hasNext: false);
+    if (site.isPan) return pan.category(tid: tid, pg: pg);
     final params = <String, String>{
       // drpyS 约定：ac+有 t → 分类分支（api.js 只检查键存在）；tid 空串
       // = 推荐流，此时**不放 t 键**（发 t= 空值源端按分类处理会 500，
@@ -290,9 +306,11 @@ class T4Client {
     if (site.isPy) return py.detail(vodId);
     if (site.isQjs) return qjs.detail(vodId);
     if (site.isDrpy3) return drpy3.detail(vodId);
+    if (site.isJar) return jar.detail(vodId);
     if (site.isCms) return cms.detail(vodId);
     // Web 源：详情 = ds.openVod 推入的静态数据（WebVodRegistry，无协议层）
     if (site.isWeb) return WebVodRegistry.lookup(site.key, vodId);
+    if (site.isPan) return pan.detail(vodId);
     final json = await _get({'ac': 'detail', 'ids': vodId});
     final rawList = json?['list'];
     if (rawList is List) {
@@ -319,8 +337,10 @@ class T4Client {
     if (site.isPy) return py.search(keyword, pg: pg);
     if (site.isQjs) return qjs.search(keyword, pg: pg);
     if (site.isDrpy3) return drpy3.search(keyword, pg: pg);
+    if (site.isJar) return jar.search(keyword, pg: pg);
     if (site.isCms) return cms.search(keyword, pg: pg);
     if (site.isWeb) return T4Page(list: <T4Vod>[], page: pg, hasNext: false);
+    if (site.isPan) return T4Page(list: <T4Vod>[], page: pg, hasNext: false);
     final json = await _get({'wd': keyword, 'pg': '$pg'});
     final list = _parseVodList(json?['list']);
     return T4Page(list: list, page: pg, hasNext: _resolveHasNext(json, list, pg));
@@ -347,9 +367,11 @@ class T4Client {
     if (site.isPy) return py.playRaw(playUrl: playUrl, flag: flag);
     if (site.isQjs) return qjs.playRaw(playUrl: playUrl, flag: flag);
     if (site.isDrpy3) return drpy3.playRaw(playUrl: playUrl, flag: flag);
+    if (site.isJar) return jar.playRaw(playUrl: playUrl, flag: flag);
     // Web 源：直链集（电视 HLS/FLV 等无 resolve 标记）无 play 协议——
     // null → PlayResolver 直链兜底；webresolve:// 哨兵在 resolver 前置拦截
     if (site.isWeb) return Future.value(null);
+    if (site.isPan) return pan.playRaw(playUrl: playUrl, flag: flag);
     return _get({'play': playUrl, 'flag': flag});
   }
 
@@ -360,23 +382,54 @@ class T4Client {
   Future<dynamic> action({
     required String action,
     String value = '',
+    bool includeEmptyValue = false,
   }) {
     return _timed('action:$action',
-        () => _actionInner(action: action, value: value));
+        () => _actionInner(
+              action: action,
+              value: value,
+              includeEmptyValue: includeEmptyValue,
+            ));
   }
 
   Future<dynamic> _actionInner({
     required String action,
     String value = '',
+    bool includeEmptyValue = false,
   }) {
     if (site.isPy) return py.action(action: action, value: value);
     if (site.isQjs) return qjs.action(action);
     if (site.isDrpy3) return drpy3.action(action, value: value);
-    return T4Request.get(_uri({'ac': 'action', 'action': action, 'value': value}).toString());
+    // jar 源：桥 dispatch('action') 按 Spider.action(String) 单参反射调用，
+    // 只发 [action]，不伪造第二参数、不改变跨包契约。顶层 spider 由
+    // JarStore 解析为 jarPath。
+    if (site.isJar) return jar.action(action);
+    if (site.isPan) return Future<dynamic>.value(null);
+    final params = <String, String>{'ac': 'action', 'action': action};
+    // 拉配置形态（value 空）**不带 value 参数**：ACTION-INTEGRATION-GUIDE
+    // §2.1 明确「ac=action&action=<动作名>（不带 value）拉取配置」。带
+    // `value=` 空串会让部分源 JSON.parse('') 抛错直接返回空，配置中心的
+    // 纯动作名菜单因此永远拉不出来（2026-12-25 实锤）。
+    // includeEmptyValue 仅供 fetchActionConfig 的自愈轮探测「value 键存在」
+    // 形态的源，不参与常规拉配置。
+    if (value.isNotEmpty || includeEmptyValue) params['value'] = value;
+    return T4Request.get(
+      _uri(params).toString(),
+      proxy: SourceProxyStore.instance.proxyForSite(site.key),
+    );
   }
 
   /// 测活：detail ids=1 空跑
   Future<bool> ping() async {
+    if (site.isPan) {
+      // 网盘源测活 = 实连一次（列目录/系统信息），连接失败即判死
+      try {
+        await pan.client.test();
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
     if (site.isQjs) {
       try {
         final r = await home();
@@ -388,6 +441,15 @@ class T4Client {
     if (site.isDrpy3) {
       // dr3 测活：home 非空即活（与 qjs 同口径；HTTP ac=detail 分支对
       // file:// api 源恒失败——此前 dr3 源测活永远红）
+      try {
+        final r = await home();
+        return r != null && (r.list.isNotEmpty || r.classes.isNotEmpty);
+      } catch (_) {
+        return false;
+      }
+    }
+    if (site.isJar) {
+      // jar 源测活与 dr3 同口径（api 是 csp_ 哨兵，无 HTTP 探活语义）
       try {
         final r = await home();
         return r != null && (r.list.isNotEmpty || r.classes.isNotEmpty);

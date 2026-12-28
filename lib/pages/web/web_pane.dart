@@ -5,7 +5,6 @@ import 'package:ds_player/models/common/custom_tab.dart';
 import 'package:ds_player/models/t4/t4.dart';
 import 'package:ds_player/pages/action/global_action_sheet.dart';
 import 'package:ds_player/common/widgets/app_sheet.dart' show showAppSheetBox;
-import 'package:ds_player/common/widgets/confirm.dart' show confirmAction;
 import 'package:ds_player/pages/common/focus/ds_focus_box.dart';
 import 'package:ds_player/pages/shared/site_picker_sheet.dart';
 import 'package:ds_player/common/widgets/source_icon.dart';
@@ -13,9 +12,14 @@ import 'package:ds_player/pages/shell/shell_page.dart' show ShellController;
 import 'package:ds_player/pages/vod/widgets/push_sheet.dart';
 import 'package:ds_player/pages/web/web_host_controller.dart';
 import 'package:ds_player/pages/web/web_menu.dart';
+import 'package:ds_player/pages/web/web_tv_keys.dart';
 import 'package:ds_player/pages/web/widgets/web_url_chip.dart'
     show WebUrlChip, showWebUrlEditDialog, runWebSniffTest;
+import 'package:ds_player/plugin/player_kernel/utils/fullscreen.dart'
+    show hideSystemBar, showSystemBar;
 import 'package:ds_player/router/app_pages.dart' show Routes;
+import 'package:ds_player/services/browser/browser_chrome.dart'
+    show BrowserChrome;
 import 'package:ds_player/services/qjs_plugin/qjs_plugin_manager.dart'
     show LocalGatewayPort;
 import 'package:ds_player/services/site/site_service.dart';
@@ -100,6 +104,9 @@ class _WebPaneState extends State<WebPane> with WidgetsBindingObserver {
   bool _canGoBack = false;
   Worker? _fsWorker;
 
+  /// 就地全屏布局监听（rxFullscreen → setState 收/放头部与浮钮）
+  Worker? _fsLayoutWorker;
+
   // 浏览器条状态（2026-10-12 WEB-BROWSER-BAR；pane 私有——双 pane 并存
   // 各自头部各回各家，不走 host 单例防串台，_canGoBack 同范式）
   String _url = '';
@@ -120,6 +127,10 @@ class _WebPaneState extends State<WebPane> with WidgetsBindingObserver {
   /// 就置位——用户从全屏退出后留在小窗、或反复切 tab 回来，都不会再被弹
   /// 进去（「切源到它才全屏」而非「永远离不开全屏」）
   bool _autoFsDone = false;
+
+  /// TV 遥控键转发层的焦点节点（WebView 层，见 web_tv_keys.dart）：落在
+  /// 本节点上的遥控键才转发进页面，触摸形态不挂（[PlatformUtils.tvLike]）
+  final FocusNode _tvKeyNode = FocusNode(debugLabel: 'webTvKey');
 
   /// 壳 tab 切换监听（冷启动场景：IndexedStack 全构建，点播 WebPane 在
   /// 后台就 initState 了，用户之后才切过来——靠这条补触发一次）
@@ -161,11 +172,8 @@ class _WebPaneState extends State<WebPane> with WidgetsBindingObserver {
       return;
     }
     _autoFsDone = true;
-    Get.toNamed(
-      Routes.webFs,
-      arguments: widget.site,
-      preventDuplicates: false,
-    );
+    // 就地全屏（不再推 /web-fs 路由）：切到本源即收头部/底栏，页面不重载
+    _requestFullscreen(true);
   }
 
   /// 本 pane 所属 tab 是否为当前可见 tab。hostNavId 缺省（旧调用点/测试）
@@ -240,6 +248,25 @@ class _WebPaneState extends State<WebPane> with WidgetsBindingObserver {
     return LocalGatewayPort.gatewayUrlOf(u);
   }
 
+  /// TV 遥控焦点落位：本 pane 是当前可见 tab 时把焦点放到 WebView 层
+  /// （遥控键才有入口——平台视图不被触摸就永远拿不到 Android View 焦点）。
+  /// 触摸形态整段跳过；非壳页路由（免责声明/弹层等压在上面）不抢焦。
+  void _tvFocusIfVisible() {
+    if (!PlatformUtils.tvLike || !mounted) return;
+    final node = _tvKeyNode;
+    if (!_isHostTabVisible()) {
+      if (node.hasFocus) node.unfocus();
+      return;
+    }
+    if (Get.currentRoute != Routes.shell) return;
+    // post-frame：initState/worker 回调相位不进 build
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || node.hasFocus || !node.canRequestFocus) return;
+      if (Get.currentRoute != Routes.shell) return;
+      node.requestFocus();
+    });
+  }
+
   @override
   void initState() {
     super.initState();
@@ -251,6 +278,9 @@ class _WebPaneState extends State<WebPane> with WidgetsBindingObserver {
       'web.pick_site': _pickSite,
       'web.reload': _reload,
       'web.fullscreen': () => _requestFullscreen(true),
+      // 就地全屏浮钮双动作（2026-12-24）：左「…」开菜单列表，右「◉」直接退出
+      'web.fs.menu': _showFsMenu,
+      'web.fs.exit': () => _requestFullscreen(false),
       'web.exit': _exitSource,
       // 浏览器条（2026-10-12 WEB-BROWSER-BAR）：导航/地址/工具箱
       'web.nav.back': () => _web?.goBack(),
@@ -275,6 +305,11 @@ class _WebPaneState extends State<WebPane> with WidgetsBindingObserver {
         _bridge?.emitEvent(c, 'dsfullscreen', {'value': fs});
       }
     });
+    // 全屏只改布局不换页（2026-12 无缝全屏修复）：rxFullscreen 一变就重建
+    // 本 pane——头部信息栏/进度条随之为全屏让位，浮钮出现/消失
+    _fsLayoutWorker = ever<bool>(_host!.rxFullscreen, (_) {
+      if (mounted) setState(() {});
+    });
     // 默认全屏（2026-10-19 用户需求）：该源勾了「默认全屏」→ 挂载后自动进
     // 全屏路由（切源到它就成）。post-frame 而非 initState 直调：首帧
     // Navigator 尚在构建当前路由，直推会撞「正在 build」。
@@ -282,6 +317,7 @@ class _WebPaneState extends State<WebPane> with WidgetsBindingObserver {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _autoFullscreenAttempt(0);
+      _tvFocusIfVisible();
     });
     // 冷启动补触发：IndexedStack 会构建全部 tab 页，点播/特化 tab 的 WebPane
     // 在后台就 initState 了（此时 hostVisible=false 不该弹）；用户之后切到
@@ -289,7 +325,10 @@ class _WebPaneState extends State<WebPane> with WidgetsBindingObserver {
     if (Get.isRegistered<ShellController>()) {
       _autoFsWorker = ever<int>(
         Get.find<ShellController>().index,
-        (_) => _autoFullscreenAttempt(0),
+        (_) {
+          _autoFullscreenAttempt(0);
+          _tvFocusIfVisible(); // 切到本 tab 时遥控焦点落到 WebView 层
+        },
       );
     }
   }
@@ -302,9 +341,18 @@ class _WebPaneState extends State<WebPane> with WidgetsBindingObserver {
       onBackground: _emitBackground,
     );
     _fsWorker?.dispose();
+    _fsLayoutWorker?.dispose();
     _autoFsWorker?.dispose();
     _autoFsTimer?.cancel();
+    _tvKeyNode.dispose();
     UiActions.unbindOwner('web');
+    // 全屏态被销毁（切源/切 tab 重建）：系统栏与壳底栏必须复位，否则壳
+    // 永久停在沉浸态
+    if (_fs) {
+      showSystemBar();
+      BrowserChrome.immersive.value = false;
+      _host?.rxFullscreen.value = false;
+    }
     // 桥句柄随 WebView 生命周期：dispose 摘除 webresolve token 与 attach
     // 注册表。data: 落盘缓存**不在这里清**——home/vod 双 pane 共享同一
     // .cache/web 目录，且详情页正在播的 .mpd 也在里面（任一 pane 销毁即
@@ -394,17 +442,44 @@ class _WebPaneState extends State<WebPane> with WidgetsBindingObserver {
     }
   }
 
-  /// 全屏请求（ds.fullscreen / 浮钮 / automation 同咽喉）
+  /// 全屏态（就地：同一 WebView 实例，不换路由不重载）
+  bool get _fs => _host?.rxFullscreen.value ?? false;
+
+  /// 全屏请求（ds.fullscreen / 头部按钮 / 浮钮 / automation 同咽喉）。
+  /// **2026-12 无缝全屏修复**：不再 Get.toNamed('/web-fs') 另起一页重载
+  /// 网页——那是「点全屏 = 新页面 + 整站重来」的根因（放置类游戏重开、
+  /// 联机掉线、计时器/存档清零）。现在只切布局：
+  /// - 收起顶部源信息栏 + 进度条（本 pane）
+  /// - 收起壳底栏/Rail（BrowserChrome.immersive，壳监听）
+  /// - 隐藏系统状态栏（hideSystemBar）
+  /// 页面实例连续，game/video/timer/存档全程不中断。
   void _requestFullscreen(bool enter) {
+    final host = _host;
+    if (host == null || host.rxFullscreen.value == enter) return;
+    host.rxFullscreen.value = enter;
     if (enter) {
-      Get.toNamed(
-        Routes.webFs,
-        arguments: widget.site,
-        preventDuplicates: false,
-      );
-    } else if (Get.currentRoute == Routes.webFs) {
-      Get.back<void>();
+      hideSystemBar();
+      BrowserChrome.immersive.value = true;
+    } else {
+      showSystemBar();
+      BrowserChrome.immersive.value = false;
     }
+    // 布局重建由 _fsLayoutWorker 统一驱动（外部改 rxFullscreen 同样生效）
+  }
+
+  /// 全屏浮钮菜单（刷新 / 退出全屏 / 源信息 / 退出源；全屏态文案随
+  /// `fullscreen: true` 翻转）
+  void _showFsMenu() {
+    showWebMenu(
+      context,
+      widget.site,
+      onReload: _reload,
+      onFullscreen: () => _requestFullscreen(false),
+      onInfo: () => showWebInfoSheet(context, widget.site),
+      onExit: _exitSource,
+      onExtract: _extractPlay,
+      fullscreen: true,
+    );
   }
 
   /// dsback 征求（§6.3 非全屏层）：250ms 超时兜底
@@ -680,16 +755,10 @@ class _WebPaneState extends State<WebPane> with WidgetsBindingObserver {
             _loading
                 ? _headerBtn(Icons.close, '停止加载', _stopLoading)
                 : _headerBtn(Icons.refresh, '刷新', _reload),
-            // 全屏二次确认（2026-10-13 用户要求：头部按钮易误触；全屏页
-            // 内退出不确认——退出无破坏性）
-            _headerBtn(Icons.fullscreen, '进入全屏', () async {
-              final ok = await confirmAction(
-                context,
-                content: '进入全屏浏览当前 Web 源页面？',
-                confirmText: '进入全屏',
-              );
-              if (ok && mounted) _requestFullscreen(true);
-            }),
+            // 全屏（2026-12 无缝全屏修复）：取消二次确认弹窗——直接点直接进，
+            // 只是收头部/底栏（同一 WebView 不重载）。退出同样一步到位
+            // （浮钮菜单「退出全屏」）。
+            _headerBtn(Icons.fullscreen, '进入全屏', () => _requestFullscreen(true)),
             const SizedBox(width: 2),
             WebUrlChip(
               url: _url,
@@ -786,9 +855,14 @@ class _WebPaneState extends State<WebPane> with WidgetsBindingObserver {
       // BACK 分层（§6.3 非全屏）：web 历史存在时吞路由 pop（回调走桥征求
       // →goBack），无历史放行壳子既有返回语义（PopScope 铁律：禁 didPopRoute）
       body: PopScope(
-        canPop: !_canGoBack,
+        // 全屏态吞返回：先一步退全屏（历史与页面状态全部保留，不重载）
+        canPop: !_fs && !_canGoBack,
         onPopInvokedWithResult: (didPop, _) async {
           if (didPop) return;
+          if (_fs) {
+            _requestFullscreen(false);
+            return;
+          }
           if (await _askDsBack()) return; // 页面自消化（TV 弹层）
           if (await _web?.canGoBack() ?? false) {
             await _web?.goBack();
@@ -798,21 +872,32 @@ class _WebPaneState extends State<WebPane> with WidgetsBindingObserver {
           // canPop 已 true 不应到达；保险退壳
           if (mounted) Get.back<void>();
         },
-        child: Column(
+        child: Stack(
           children: [
-            _sourceHeader(),
-            // 细进度条（header 下贴边，与点播页同款形态）
-            Obx(() {
-              final p = host.rxProgress.value;
-              return SizedBox(
-                height: 2,
-                child: p < 100
-                    ? LinearProgressIndicator(value: p / 100, minHeight: 2)
-                    : null,
-              );
-            }),
-            Expanded(
-              child: iaw.InAppWebView(
+            Column(
+              children: [
+                // 就地全屏：只收起顶部源信息栏与进度条，WebView 实例原地
+                // 保留（不重建/不重载——游戏进度、联机连接、计时器全连续）
+                if (!_fs) _sourceHeader(),
+                if (!_fs)
+                  // 细进度条（header 下贴边，与点播页同款形态）
+                  Obx(() {
+                    final p = host.rxProgress.value;
+                    return SizedBox(
+                      height: 2,
+                      child: p < 100
+                          ? LinearProgressIndicator(value: p / 100, minHeight: 2)
+                          : null,
+                    );
+                  }),
+                Expanded(
+              // TV 遥控键转发（见 web_tv_keys.dart）：WebView 平台视图没被
+              // 触摸时不持有 View 焦点，遥控键会全落在 Flutter 侧——这里合成
+              // 页面 keydown 后再进 DOM。触摸形态整层不挂。
+              child: WebTvKeyForwarder(
+                focusNode: _tvKeyNode,
+                controller: () => _web,
+                child: iaw.InAppWebView(
                 initialUrlRequest: iaw.URLRequest(
                   url: iaw.WebUri(_resolveLoadUrl(widget.site.api)),
                 ),
@@ -826,6 +911,10 @@ class _WebPaneState extends State<WebPane> with WidgetsBindingObserver {
                   // 星空底；WebView 白底会盖住它的透出设计）
                   transparentBackground: true,
                   supportZoom: false,
+                  // 遥控（D-pad）路径的 click 由脚本合成、不算用户手势：保持
+                  // 默认值会让页面内 audio/video 的 play() 被拒（遥控点了歌
+                  // 也播不出）。TV/桌面放行；触摸形态维持默认（手势天然有）
+                  mediaPlaybackRequiresUserGesture: !PlatformUtils.tvLike,
                 ),
                 onWebViewCreated: (c) {
                   _web = c;
@@ -919,8 +1008,20 @@ class _WebPaneState extends State<WebPane> with WidgetsBindingObserver {
                     debugPrint('[WEB] load error: ${error.description}');
                   }
                 },
+                ),
               ),
             ),
+          ],
+        ),
+            // 全屏浮钮（右下角可拖动）：整屏 WebView 时的唯一物理出口，
+            // 左「…」开菜单列表 / 右「◉」直接退出全屏
+            if (_fs)
+              Positioned.fill(
+                child: WebFullscreenFab(
+                  onMenu: _showFsMenu,
+                  onExit: () => _requestFullscreen(false),
+                ),
+              ),
           ],
         ),
       ),

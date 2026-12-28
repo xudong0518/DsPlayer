@@ -3,6 +3,8 @@ import 'dart:collection' show UnmodifiableListView;
 import 'package:ds_player/models/t4/t4.dart';
 import 'package:ds_player/pages/web/web_host_controller.dart';
 import 'package:ds_player/pages/web/web_menu.dart';
+import 'package:ds_player/services/profile/growth_tracker.dart';
+import 'package:ds_player/pages/web/web_tv_keys.dart';
 import 'package:ds_player/plugin/player_kernel/utils/fullscreen.dart';
 import 'package:ds_player/services/qjs_plugin/qjs_plugin_manager.dart'
     show LocalGatewayPort;
@@ -11,6 +13,7 @@ import 'package:ds_player/services/web/web_bridge.dart';
 import 'package:ds_player/services/web/web_resolvers.dart';
 import 'package:ds_player/services/automation/ui_actions.dart';
 import 'package:ds_player/utils/app_colors.dart';
+import 'package:ds_player/utils/platform_utils.dart';
 import 'package:ds_player/utils/storage_pref.dart';
 // 统一 material_ui fork：官方 material 的 Theme.of 拿不到 fork 主题
 // （深色模式静默回落 M3 默认亮色——2026-10-17 深色适配批次根修）
@@ -40,6 +43,10 @@ class _WebFullscreenPageState extends State<WebFullscreenPage>
   DsBridge? _bridge;
   late final WebHostController _host = WebHostController.ensure();
   bool _canGoBack = false;
+
+  /// TV 遥控键转发层的焦点节点（WebView 层，见 web_tv_keys.dart）：全屏页
+  /// 是独占路由，挂载后直接落焦，遥控键才能进页面（触摸形态不挂）
+  final FocusNode _tvKeyNode = FocusNode(debugLabel: 'webFsTvKey');
 
   /// 源 api → 加载 URL（与 WebPane 同构；追加 #fs=1 全屏语义锚点）
   String _resolveLoadUrl(String api) {
@@ -85,6 +92,8 @@ class _WebFullscreenPageState extends State<WebFullscreenPage>
     super.initState();
     hideSystemBar();
     WidgetsBinding.instance.addObserver(this);
+    // 本机成长记录：Web 源全屏页时长归「Web 源」
+    GrowthTracker.instance.pushScene(GrowthScene.webSource);
     // 全屏页专属 UiActions scope（web.* 仍绑小窗 pane——全屏中驱动它们操作
     // 的是看不见的小窗，误导；自动化/遥控用 webfs.* 打全屏页本体）
     UiActions.bindScope('webfs', {
@@ -95,6 +104,11 @@ class _WebFullscreenPageState extends State<WebFullscreenPage>
     // 宿主态走 ensure（缓存于 _host 字段——dispose 用引用不 Get.find，
     // 防 pop 窗口 controller 被回收的红屏，tv34 实锤）
     _host.rxFullscreen.value = true;
+    // TV 遥控焦点落位（独占路由，post-frame 抢焦不会被别的 tab 抢走）
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !PlatformUtils.tvLike) return;
+      if (_tvKeyNode.canRequestFocus) _tvKeyNode.requestFocus();
+    });
   }
 
   @override
@@ -136,11 +150,13 @@ class _WebFullscreenPageState extends State<WebFullscreenPage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    GrowthTracker.instance.popScene(GrowthScene.webSource);
     UiActions.unbindOwner('webfs');
     _host.rxFullscreen.value = false;
     final c = _web;
     if (c != null) WebResolveRegistry.detach(c);
     _bridge?.detach();
+    _tvKeyNode.dispose();
     showSystemBar();
     super.dispose();
   }
@@ -166,7 +182,12 @@ class _WebFullscreenPageState extends State<WebFullscreenPage>
         backgroundColor: Colors.black,
         body: Stack(
           children: [
-            iaw.InAppWebView(
+            // TV 遥控键转发（见 web_tv_keys.dart）：FAB 等 Flutter 控件照旧
+            // 参与遍历，WebView 层自己承接遥控键
+            WebTvKeyForwarder(
+              focusNode: _tvKeyNode,
+              controller: () => _web,
+              child: iaw.InAppWebView(
               initialUrlRequest: iaw.URLRequest(
                 url: iaw.WebUri(_resolveLoadUrl(widget.site.api)),
               ),
@@ -176,6 +197,9 @@ class _WebFullscreenPageState extends State<WebFullscreenPage>
               initialSettings: iaw.InAppWebViewSettings(
                 transparentBackground: false,
                 supportZoom: false,
+                // 遥控 click 由脚本合成、不算用户手势：TV/桌面放行媒体播放
+                // （触摸形态维持默认，见 web_pane 同字段注释）
+                mediaPlaybackRequiresUserGesture: !PlatformUtils.tvLike,
               ),
               onWebViewCreated: (c) {
                 _web = c;
@@ -199,6 +223,7 @@ class _WebFullscreenPageState extends State<WebFullscreenPage>
                 WebBooster.inject(c, widget.site.ext, siteKey: widget.site.key);
               },
               onUpdateVisitedHistory: (c, url, isReload) => _refreshCanGoBack(),
+              ),
             ),
             // 浮钮安全阀（§5.4：HTML 挡不住——全屏态整屏 WebView，用户
             // 永远有物理出口）+ TV 遥控可点（Flutter 层控件天然参与遍历）

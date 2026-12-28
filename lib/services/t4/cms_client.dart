@@ -6,6 +6,7 @@ import 'package:charset/charset.dart' show Charset, gbk;
 import 'package:dio/dio.dart' show Options, ResponseType;
 import 'package:ds_player/http/init.dart' show T4Request;
 import 'package:ds_player/models/t4/t4.dart';
+import 'package:ds_player/services/proxy/source_proxy.dart';
 import 'package:ds_player/services/qjs_plugin/qjs_plugin_manager.dart'
     show LocalGatewayPort;
 import 'package:ds_player/utils/json_utils.dart';
@@ -48,7 +49,10 @@ class CmsClient {
   /// 静态全量 xml 形态理论可通，R3 待验证）
   Future<String?> _getText(String url) async {
     try {
-      final res = await T4Request.dio.get(
+      // 源代理白名单：命中则经本机正向代理发出（未命中走默认 dio 单例）
+      final proxy = SourceProxyStore.instance.proxyForSite(site.key);
+      final client = proxy == null ? T4Request.dio : T4Request.dioForProxy(proxy);
+      final res = await client.get(
         LocalGatewayPort.gatewayUrlOf(url),
         options: Options(responseType: ResponseType.bytes),
       );

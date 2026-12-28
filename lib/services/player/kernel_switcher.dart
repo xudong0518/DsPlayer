@@ -1,6 +1,7 @@
 import 'package:ds_player/plugin/player_kernel/kernel_id.dart';
 import 'package:ds_player/plugin/player_kernel/player_kernel.dart';
 import 'package:ds_player/services/player/kernel_bridge.dart';
+import 'package:ds_player/services/player/fs_kernel.dart';
 import 'package:ds_player/services/player/kernel_factory.dart';
 import 'package:ds_player/services/player/kernel_plugin.dart';
 import 'package:ds_player/utils/storage_pref.dart';
@@ -33,6 +34,9 @@ abstract final class KernelSwitcher {
   static Future<String?> Function() ijkLoadCheck =
       KernelBridgeManager.ensureBridgeLoaded;
 
+  /// D6 FS 内核守卫（FSPlayer 插件，语义同 [mpvLoadCheck]）
+  static Future<String?> Function() fsLoadCheck = FsKernelManager.loadCheck;
+
   static Future<void> switchKernel({
     required PlayerKernel current,
     required KernelId target,
@@ -61,6 +65,13 @@ abstract final class KernelSwitcher {
     }
     if (target == KernelId.ijk) {
       final err = await ijkLoadCheck();
+      if (err != null) {
+        notify(err);
+        return;
+      }
+    }
+    if (target == KernelId.fsplayer) {
+      final err = await fsLoadCheck();
       if (err != null) {
         notify(err);
         return;

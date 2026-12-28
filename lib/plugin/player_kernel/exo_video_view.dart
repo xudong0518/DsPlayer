@@ -40,6 +40,7 @@ class ExoVideoView extends StatefulWidget {
     required KernelViewConfig config,
     String? kernelLabel,
   }) : title = config.title,
+       osdTitleBuilder = config.osdTitleBuilder,
        kernelLabel = kernelLabel ?? config.kernelLabel,
        // 全屏实例：config.onExitFullscreen 非空即本视图在
        // KernelFullscreenPage 里，fullScreen 驱动全屏钮走退出（不传会再叠
@@ -76,6 +77,7 @@ class ExoVideoView extends StatefulWidget {
 
   final ExoKernel kernel;
   final String title;
+  final String? Function()? osdTitleBuilder;
 
   /// 全屏模式（横屏沉浸页内为 true）
   final bool fullScreen;
@@ -255,6 +257,7 @@ class _ExoVideoViewState extends State<ExoVideoView> {
           kernelHolder: widget.kernelHolder,
           onExit: navigator.pop,
           title: widget.title,
+          osdTitleBuilder: widget.osdTitleBuilder,
           scene: widget.scene,
           onPrevEpisode: widget.onPrevEpisode,
           onNextEpisode: widget.onNextEpisode,
@@ -468,6 +471,7 @@ class _ExoVideoViewState extends State<ExoVideoView> {
                       kernel: ctr,
                       uiScope: widget.fullScreen ? 'exo_fs' : 'exo',
                       title: widget.title,
+                      osdTitleBuilder: widget.osdTitleBuilder,
                       onToggleFullScreen: widget.fullScreen
                           ? (widget.onExitFullscreen ??
                                 () => Navigator.of(context).pop())

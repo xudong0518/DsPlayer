@@ -57,7 +57,7 @@ abstract final class AutomationCore {
 - homewebnav <地址或关键词>       首页浏览器地址栏提交（URL/关键词分流，走当前搜索引擎）
 - browser <open|new|tabs|tab|close|bookmark|history|find|clear|ua> [参数]  首页浏览器动作族（首页源需为浏览器）
 - factoryreset yes               恢复出厂：UI 偏好重置、用户配置保留（须显式 yes）
-- nav <页面>                     路由跳转：settings[:0-4]/favorite/history/plugins/pysources/musiclib/customtabs/backup-center/source-check/site-trash/workspace/lab/sandbox/shell-t4/music/downloads/folder/child-lock/push
+- nav <页面>                     路由跳转：settings[:0-4]/favorite/history/plugins/pysources/musiclib/customtabs/backup-center/source-check/site-trash/workspace/lab/sandbox/shell-t4/music/downloads/folder/push
 - play [序号]                    进点播列表第 n 项详情并自动播放（默认 0）
 - search <关键词>                切搜索 tab 并直接发起搜索
 - vodopen <siteKey,vodId>        直开任意源任意影片详情（逗号分隔，与收藏/历史入口同构）
@@ -148,8 +148,6 @@ py/qjs 引擎：
 - prowebeval <JS>                服务端托管 Pro 页面 JS 求值（open 版已移除，占位回执）
 - saf                            SAF 选目录链调试（PathPicker 授权回显）
 - safdoc                         SAF 选文件链调试（与选本地配置同通道）
-- childlock on|off               童锁开关（仅影响 Pref，空=关闭）
-- lock on|off                    童锁旁路（off 关锁进 shell / on 恢复开锁）
 系统：
 - back                           返回
 - reload                         刷新点播列表
