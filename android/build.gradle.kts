@@ -3,7 +3,7 @@ import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 allprojects {
     repositories {
         // FongMi/media fork 构建产物（CI workflow 见 <media-fork>\.github\workflows\build-aar.yml）。
-        // 必须排在 google() 之前：同坐标 androidx.media3:*:1.11.0 本地 repo 命中即整组走 fork，
+        // 必须排在 google() 之前：同坐标 androidx.media3:*:1.11.2 本地 repo 命中即整组走 fork，
         // 目录未就位时 404 自动回落 google() 官方版。
         maven { url = uri("$rootDir/../third_party/media3-fongmi-repo") }
         google()

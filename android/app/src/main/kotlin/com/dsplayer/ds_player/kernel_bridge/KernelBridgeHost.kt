@@ -33,9 +33,92 @@ object KernelBridgeHost {
     private var producer: TextureRegistry.SurfaceProducer? = null
     private var bridge: IKernelBridge? = null
 
-    /** 事件转发：桥回调线程 → 主线程 → Dart（MethodChannel 约定主线程调用） */
+    /** 当前驻留桥所属的插件包（2026-12 多桥接插件：IJK / FS 共用本通道，
+     *  一次只能驻留一个桥——目标包变化时丢弃旧桥并按新插件重建） */
+    private var bridgePkg: String? = null
+
+    /**
+     * 事件转发：桥回调线程 → 主线程 → Dart（MethodChannel 约定主线程调用）。
+     *
+     * FS 1.0.3+ 的 Surface 尺寸握手中转（2026-12 真机实锤「只有声音无画面、
+     * seek 无反应」）：插件按视频尺寸发 `surfaceSize` 事件，宿主必须把
+     * Flutter SurfaceProducer 调到该尺寸并回执 `onSurfaceReady(token, surface)`，
+     * 插件才会 `setSurface(null→surface)` 重绑并起播。不回执 → 视频管线始终
+     * 停在等确认状态：音频照走、画面不出、拖动进度条也看不到变化。
+     * 握手方法不在 IKernelBridge 里（旧插件无此方法），一律反射调用。
+     */
     private val sink = IKernelEventSink { event ->
+        if ((event["type"] as? String) == "surfaceSize") {
+            ackSurfaceSize(event)
+        }
         mainHandler.post { channel?.invokeMethod("event", event) }
+    }
+
+    /** surfaceSize 回执（主线程：SurfaceProducer.setSize 与桥方法都要求）。
+     *  [attempt]：Surface 尚未就绪时的重试计数（插件侧有尺寸等待超时，
+     *  最多 1.2s 内补齐，超时后插件自行降级，不阻断音频） */
+    private fun ackSurfaceSize(event: Map<*, *>, attempt: Int = 0) {
+        val token = (event["token"] as? Number)?.toLong()
+        val w = (event["w"] as? Number)?.toInt() ?: 0
+        val h = (event["h"] as? Number)?.toInt() ?: 0
+        if (token == null) return
+        mainHandler.post {
+            val p = producer ?: return@post
+            val b = bridge ?: return@post
+            if (w > 0 && h > 0) {
+                try {
+                    p.setSize(w, h)
+                } catch (_: Throwable) {
+                    // 旧引擎无 setSize / 已释放：插件仍会按自身尺寸绑窗
+                }
+            }
+            val surface = p.surface
+            if (surface == null) {
+                if (attempt < 12) {
+                    mainHandler.postDelayed(
+                        { ackSurfaceSize(event, attempt + 1) },
+                        100L,
+                    )
+                }
+                return@post
+            }
+            try {
+                b.javaClass
+                    .getMethod(
+                        "onSurfaceReady",
+                        java.lang.Long.TYPE,
+                        android.view.Surface::class.java,
+                    )
+                    .invoke(b, token, surface)
+            } catch (_: Throwable) {
+                // 非 FS 桥（无握手方法）：忽略
+            }
+        }
+    }
+
+    /**
+     * 每插件 APK 的 PathClassLoader **进程内唯一**（sourceDir 键控）。
+     *
+     * 铁律：同一个 so 绝对路径不能被两个 ClassLoader 打开——Android linker
+     * 报 `UnsatisfiedLinkError: Shared library ".../libfsplayer.so" already
+     * opened by ClassLoader A; can't open in ClassLoader B`。桥类静态块里
+     * System.loadLibrary，若每次 load 都 new PathClassLoader（FS→Exo→FS 切
+     * 内核、或换源重载播放器必现），第二次就炸（2026-12 真机实锤）。
+     * 复用 loader 后桥类只初始化一次，rebuild 只重建桥实例本身。
+     */
+    private val loaders = HashMap<String, PathClassLoader>()
+
+    private fun loaderOf(
+        appInfo: android.content.pm.ApplicationInfo,
+        libDir: String,
+    ): PathClassLoader = synchronized(loaders) {
+        loaders.getOrPut(appInfo.sourceDir) {
+            PathClassLoader(
+                appInfo.sourceDir,
+                libDir,
+                KernelBridgeHost::class.java.classLoader,
+            )
+        }
     }
 
     fun register(activity: Activity, messenger: BinaryMessenger, flutterEngine: FlutterEngine) {
@@ -76,16 +159,34 @@ object KernelBridgeHost {
                     result.error("NOT_INSTALLED", "插件未安装或缺少 $lib", null)
                     return
                 }
-                if (bridge == null) {
-                    val cl = PathClassLoader(
-                        appInfo.sourceDir, libDir,
-                        KernelBridgeHost::class.java.classLoader,
-                    )
+                if (bridge == null || bridgePkg != pkg) {
+                    // 换目标插件：旧桥与其播放器实例属于上一个内核会话，
+                    // 宿主侧已先 release 内核（KernelSwitcher 顺序保证），
+                    // 这里直接丢弃引用并由新插件重建桥
+                    try {
+                        bridge?.release()
+                    } catch (e: Throwable) {
+                        // 旧桥释放失败不影响新桥构建（最坏内存残留一个实例）
+                    }
+                    bridge = null
+                    bridgePkg = null
+                    val cl = loaderOf(appInfo, libDir)
                     val b = cl.loadClass(className)
                         .getDeclaredConstructor().newInstance() as IKernelBridge
                     b.init(activity.applicationContext, libDir)
                     b.setEventSink(sink)
+                    // FS 1.0.3+：显式开启 Surface 尺寸握手（旧插件无此方法，
+                    // 反射失败即保持旧起播路径——IJK 不受影响）
+                    try {
+                        b.javaClass
+                            .getMethod(
+                                "setSurfaceSizeHandshakeEnabled",
+                                java.lang.Boolean.TYPE,
+                            )
+                            .invoke(b, true)
+                    } catch (_: Throwable) {}
                     bridge = b
+                    bridgePkg = pkg
                 }
                 result.success(mapOf("libDir" to libDir))
             }

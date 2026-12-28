@@ -98,12 +98,12 @@
         android:name="android.hardware.touchscreen"
         android:required="false"/>
     <application
-        android:label="DsPlayer Open"
+        android:label="DsPlayer"
         android:usesCleartextTraffic="true"
         android:requestLegacyExternalStorage="true"
         android:allowBackup="false"
         android:hasFragileUserData="true"
-        android:name="${applicationName}"
+        android:name="android.app.Application"
         android:icon="@mipmap/ic_launcher"
         android:banner="@drawable/tv_banner">
         <!-- 数据加固 G5（docs/infra/BACKUP-RESTORE-DESIGN.md §四）：
@@ -191,9 +191,10 @@
                 <data android:mimeType="application/x-httpd-php"/>
                 <data android:mimeType="text/x-php"/>
                 <data android:mimeType="application/x-php"/>
-                <!-- 备份恢复 zip（BACKUP-RESTORE-DESIGN §5.5）：「用 DsPlayer
-                     打开」备份包直入恢复预览；x-zip-compressed 为部分文件
-                     管理器对 zip 的变体 MIME -->
+                <!-- zip「用 DsPlayer 打开」（2026-12 扩展）：按包内容分流——
+                     插件包（so/binary/agent-ui/源码包/电视源包/服务包）直接
+                     安装；备份包进恢复预览；整合包与无效包给明确提示。
+                     x-zip-compressed 为部分文件管理器对 zip 的变体 MIME -->
                 <data android:mimeType="application/zip"/>
                 <data android:mimeType="application/x-zip-compressed"/>
             </intent-filter>
@@ -235,6 +236,25 @@
             android:taskAffinity="${applicationId}.webwin"
             android:theme="@style/NormalTheme"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"/>
+        <!-- VPM 模块独立页：独立 taskAffinity 裂栈（同 WebWindow 机制），
+             仅内部启动。主题必须挂 Material3——宿主 NormalTheme 非 Material，
+             模块 SDK 的 ModuleUi 控件在非 Material 主题下会直接抛错；
+             configChanges 全家桶防旋转销毁模块页面重建。 -->
+        <activity
+            android:name=".vpm.VpmModulePageActivity"
+            android:exported="false"
+            android:launchMode="standard"
+            android:taskAffinity="${applicationId}.vpm"
+            android:theme="@style/Theme.Material3.DayNight.NoActionBar"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:windowSoftInputMode="adjustResize"/>
+        <!-- VPM 桌面快捷方式转发：启动器需 exported 组件，只校验模块
+             已装已启用后转发到模块页面，不渲染 UI。 -->
+        <activity
+            android:name=".vpm.VpmShortcutActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.NoDisplay"/>
         <service
             android:name=".BackgroundPlayService"
             android:exported="false"
@@ -243,7 +263,8 @@
              keepAlive 服务进程句柄挂常驻通知，app 划掉后台子进程存活 -->
         <service
             android:name=".ServiceHostService"
-            android:exported="false"/>
+            android:exported="false"
+            android:foregroundServiceType="specialUse"/>
         <!-- audio_service（docs/music/MUSIC-PLAYER-DESIGN.md §八）：音乐前台服务 +
              媒体按钮接收器（耳机线控/蓝牙控键经 MediaSession 分发回 Dart）。
              MainActivity 同步继承 AudioServiceActivity -->

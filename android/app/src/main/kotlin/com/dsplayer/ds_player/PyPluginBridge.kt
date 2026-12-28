@@ -335,6 +335,23 @@ object PyPluginBridge {
         }
     }
 
+    /** 外部 zip 交 Dart 分流（2026-12，ImportGate「用 DsPlayer 打开」zip 路径）：
+     *  插件包/备份包/整合包/无效包的识别与安装都在 Dart 侧（OpenedZipHandler），
+     *  原生只负责把缓存文件路径递过去——与 [handleIncomingIntent] 的 restore
+     *  分支同一载荷约定（kind=restore）。Dart 未就绪自动暂存补发。 */
+    fun dispatchOpenedZip(name: String, path: String) {
+        val payload = mapOf("kind" to "restore", "name" to name, "path" to path)
+        main.post {
+            if (dartReady) {
+                messengerRef?.let {
+                    MethodChannel(it, CHANNEL).invokeMethod("incoming", payload)
+                }
+            } else {
+                pendingIncoming = payload
+            }
+        }
+    }
+
     fun handleIncomingIntent(intent: Intent?) {
         val act = activity ?: return
         if (intent == null) return

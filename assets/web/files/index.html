@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DsPlayer 文件站</title>
+<style>
+:root{--bg:#f6f2ec;--card:#fffdfa;--line:#e6ddd1;--fg:#3c332c;--mute:#8a7b6c;--pri:#8b5e3c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{position:sticky;top:0;background:var(--card);border-bottom:1px solid var(--line);padding:10px 14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;z-index:5}
+h1{font-size:16px;margin:0 8px 0 0}
+button{background:var(--pri);color:#fff;border:0;border-radius:8px;padding:6px 12px;font-size:13px;cursor:pointer}
+button.ghost{background:transparent;color:var(--pri);border:1px solid var(--line)}
+input{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:#fff;min-width:0}
+#crumb{display:flex;gap:4px;flex-wrap:wrap;padding:8px 14px;color:var(--mute);font-size:13px}
+#crumb a{color:var(--pri);cursor:pointer;text-decoration:none}
+main{padding:0 14px 80px}
+.row{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin-bottom:6px}
+.row .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .m{color:var(--mute);font-size:12px;white-space:nowrap}
+.row .a{display:flex;gap:6px}
+.row .a button{padding:3px 8px;font-size:12px}
+.dir{cursor:pointer;color:var(--pri)}
+#mask{position:fixed;inset:0;background:rgba(0,0,0,.35);display:none;align-items:center;justify-content:center;padding:20px;z-index:20}
+#dlg{background:var(--card);border-radius:12px;padding:16px;width:min(560px,100%)}
+#dlg h3{margin:0 0 10px;font-size:15px}
+#editor{width:100%;height:45vh;font:12px/1.5 ui-monospace,monospace}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#3c332c;color:#fff;padding:8px 16px;border-radius:20px;display:none;z-index:30}
+#drop{position:fixed;inset:0;border:3px dashed var(--pri);background:rgba(139,94,60,.08);display:none;align-items:center;justify-content:center;font-size:18px;color:var(--pri);z-index:15}
+</style>
+</head>
+<body>
+<header>
+  <h1>文件站</h1>
+  <button onclick="go(up())">↑ 上级</button>
+  <button onclick="load()">刷新</button>
+  <button class="ghost" onclick="mkdir()">新建文件夹</button>
+  <button class="ghost" onclick="fileInput.click()">上传文件</button>
+  <button class="ghost" onclick="zipDir()">打包下载</button>
+  <input type="file" id="fileInput" multiple hidden>
+</header>
+<div id="crumb"></div>
+<main id="list"></main>
+<div id="drop">松开鼠标上传到当前目录</div>
+<div id="mask"><div id="dlg"></div></div>
+<div id="toast"></div>
+<script>
+let code = localStorage.getItem('ds_code') || '';
+let cur = '/';
+let entries = [];
+const $ = id => document.getElementById(id);
+function toast(t){const e=$('toast');e.textContent=t;e.style.display='block';setTimeout(()=>e.style.display='none',1800)}
+function apiUrl(p, q){const u=new URL(p, location.origin); if(q) Object.keys(q).forEach(k=>u.searchParams.set(k,q[k])); return u}
+async function api(p, opt={}, q={}){
+  if(!code){ code = prompt('请输入访问码（设置 → 网络与解析 → 局域网访问 → MCP 访问码）')||''; localStorage.setItem('ds_code', code); }
+  const u = apiUrl(p, q); opt.headers = Object.assign({'x-ds-code':code}, opt.headers||{});
+  const r = await fetch(u, opt);
+  if(r.status===401){ localStorage.removeItem('ds_code'); code=''; toast('访问码错误'); throw new Error('401'); }
+  return r;
+}
+function fmt(n){ if(n<1024) return n+' B'; if(n<1048576) return (n/1024).toFixed(1)+' KB'; return (n/1048576).toFixed(1)+' MB'; }
+function crumbs(){
+  const parts = cur.split('/').filter(Boolean);
+  $('crumb').innerHTML = '<a onclick="go(\'/\')">根目录</a> / ' + parts.map((p,i)=>`<a onclick="go('/${parts.slice(0,i+1).join('/')}')">${p}</a>`).join(' / ');
+}
+function up(){ const p = cur.split('/').filter(Boolean); p.pop(); return '/' + p.join('/'); }
+function go(p){ cur = p; load(); }
+async function load(){
+  crumbs();
+  const r = await api('/files/api/list', {}, {path: cur});
+  if(!r.ok){ toast('读取失败'); return; }
+  const j = await r.json(); entries = j.entries;
+  const box = $('list');
+  if(!entries.length){ box.innerHTML = '<div class="row"><span class="m">空目录</span></div>'; return; }
+  box.innerHTML = entries.map(e=>{
+    const name = e.name.replace(/[<>&"]/g, c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c]));
+    const target = (cur.replace(/\/$/,'') + '/' + e.name);
+    if(e.dir){
+      return `<div class="row"><span class="n dir" onclick="go('${target}')">📁 ${name}</span>
+        <span class="m"></span><span class="a">
+        <button class="ghost" onclick="rename('${target}')">改名</button>
+        <button class="ghost" onclick="del('${target}')">删除</button></span></div>`;
+    }
+    const isText = /\.(json|txt|md|js|py|html|css|m3u8|yml|yaml|log|ini|conf|php)$/i.test(e.name);
+    const canInstall = /\.(zip|apk|json)$/i.test(e.name);
+    return `<div class="row"><span class="n">📄 ${name}</span><span class="m">${fmt(e.size)}</span><span class="a">
+      <button class="ghost" onclick="dl('${target}')">下载</button>
+      ${isText?`<button class="ghost" onclick="edit('${target}')">编辑</button>`:''}
+      ${canInstall?`<button class="ghost" onclick="install('${target}')">安装</button>`:''}
+      <button class="ghost" onclick="rename('${target}')">改名</button>
+      <button class="ghost" onclick="del('${target}')">删除</button></span></div>`;
+  }).join('');
+}
+function dl(p){ location.href = apiUrl('/files/api/download', {path:p, code}) ; }
+function zipDir(){ if(!entries.length){toast('空目录');return;} location.href = apiUrl('/files/api/zip', {path:cur, code}); }
+async function mkdir(){
+  const n = prompt('新文件夹名'); if(!n) return;
+  await api('/files/api/mkdir', {method:'POST', body: JSON.stringify({path: (cur.replace(/\/$/,'')+'/'+n)})});
+  load();
+}
+async function rename(p){
+  const n = prompt('新名称', p.split('/').pop()); if(!n) return;
+  const to = p.split('/').slice(0,-1).join('/') + '/' + n;
+  await api('/files/api/rename', {method:'POST', body: JSON.stringify({path:p, to})});
+  load();
+}
+async function del(p){
+  if(!confirm('删除 ' + p + ' ？（移入回收站 .trash）')) return;
+  await api('/files/api/delete', {method:'POST', body: JSON.stringify({path:p})});
+  load();
+}
+async function install(p){
+  if(!confirm('安装 ' + p + ' ？')) return;
+  const r = await api('/files/api/install', {method:'POST', body: JSON.stringify({path:p})});
+  toast(await r.text());
+}
+async function edit(p){
+  const r = await api('/files/api/read', {}, {path:p});
+  const j = await r.json();
+  $('dlg').innerHTML = `<h3>编辑 ${j.path}</h3><textarea id="editor"></textarea>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px">
+    <button class="ghost" onclick="closeDlg()">取消</button>
+    <button onclick="save('${j.path}')">保存</button></div>`;
+  $('editor').value = j.content;
+  $('mask').style.display = 'flex';
+}
+function closeDlg(){ $('mask').style.display='none'; }
+async function save(p){
+  const r = await api('/files/api/write', {method:'POST', body: JSON.stringify({path:p, content:$('editor').value})});
+  toast(r.ok ? '已保存' : '保存失败'); closeDlg();
+}
+function uploadFiles(files){
+  if(!files.length) return;
+  let done = 0;
+  [...files].forEach(async f=>{
+    const dir = cur;
+    await api('/files/api/upload', {method:'POST', body:f}, {dir, name:f.name});
+    done++; if(done===files.length){ toast('上传完成'); load(); }
+  });
+  toast('开始上传 '+files.length+' 个文件');
+}
+$('fileInput').addEventListener('change', e=>{ uploadFiles(e.target.files); e.target.value=''; });
+document.addEventListener('dragover', e=>{ e.preventDefault(); $('drop').style.display='flex'; });
+document.addEventListener('dragleave', e=>{ if(e.relatedTarget===null) $('drop').style.display='none'; });
+document.addEventListener('drop', e=>{ e.preventDefault(); $('drop').style.display='none'; uploadFiles(e.dataTransfer.files); });
+load();
+</script>
+</body>
+</html>

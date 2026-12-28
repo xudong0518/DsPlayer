@@ -1,12 +1,13 @@
 # 版本档案索引（changelog）
 
-> 状态：版本档案 ｜ 最后更新：2026-12-01
+> 状态：版本档案 ｜ 最后更新：2026-12-25
 > 本目录**一版一档**：每个正式版本一个 `v<版本>.md`，另附早期合并汇总页与一份本索引。
-> 版本号唯一权威来源为 `pubspec.yaml`（当前 `1.0.2+100`）。**倒序排列**（最新在最上）。
+> 版本号唯一权威来源为 `pubspec.yaml`（当前 `1.3.40+154`）。**倒序排列**（最新在最上）。
 > open 版从 1.0.1 起重新起号（1.0.1 = 1.0.0 的后继开源版）。
 > 1.0.0 之后、上游 2.x（Pro 产品线）时代积累的用户可见功能已全部汇入 v1.0.1 档案，
 > 授权 / 服务端 / 反篡改类内容随去除授权一并剔除，不再单独立档。
-> **注**：docs/changelog/ 目录现仅保留 1.0.2 及更早的档案；2.x（Pro 产品线）档案不在此随包目录。
+> **注**：docs/changelog/ 目录保留 1.1.0 起的逐版档案与 1.0.2 及更早的历史档案；
+> 2.x（Pro 产品线）档案不在此随包目录。随包资产只挂最近三版（pubspec 显式列表）。
 
 ## 维护规则（发版时执行）
 
@@ -21,6 +22,43 @@
 
 | 版本 | 日期 | 一句话主题 | 依据锚点 |
 |---|---|---|---|
+| [v1.3.40](v1.3.40.md) | 2026-12-25 | **源配置中心动作条目可用**：`T4Vod.isAction` 放宽为 vod_tag 容错 + vod_id 内联 action 配置 JSON 判定（含 type_name 兜底），detail 落空补一次 `ac=action` 仅 NextActionResult 接管；点「哔哩配置」等卡直接弹源下发菜单，不再进「获取详情失败」 | 产物 `DsPlayer-1.3.40-arm64-config-center-action.apk`；`docs/changelog/v1.3.40.md` |
+| [v1.3.39](v1.3.39.md) | 2026-12-25 | **卸载网盘驱动服务后网盘管理只剩自建网盘**：页签数量按 `svc-mkt-pan-driver` 是否注册切换（未安装无页签栏/不构建内置页），看护与冷启动首检不再自动装回内置包，服务页删除后即时刷新 | 产物 `DsPlayer-1.3.39-arm64-pan-uninstalled.apk`；`docs/changelog/v1.3.39.md` |
+| [v1.3.38](v1.3.38.md) | 2026-12-25 | **网盘驱动前台保活「随时打开软件，随时能进」**：新增 `PanDriverGuard`（回前台复验 + 20s 前台看护 + 4s 冷启动首检 + 传输失败回调），就绪口径统一为 `/health`+token 双检且健康时不重启服务；`PanDriverClient` 连接类失败先自愈再重试一次；管理页/登录弹窗去掉假 running 跳过判断 | 产物 `DsPlayer-1.3.38-arm64-pan-guard.apk`；`docs/changelog/v1.3.38.md` |
+| [v1.3.37](v1.3.37.md) | 2026-12-25 | **网盘管理「过段时间再打开，网页登录没反应」状态自愈**：驱动自愈去掉假 running 跳过判断（一律 stop→start）、整链 35s 超时与单飞复位、探活后复验 token；弹窗 busy 改 finally 归还；网页登录 flow_expired 自动重发 loginStart 并重载 | 产物 `DsPlayer-1.3.37-arm64-pan-resume.apk`；`docs/changelog/v1.3.37.md` |
+| [v1.3.34](v1.3.34.md) | 2026-12-25 | **网页登录页空白终修**：去掉 initialUrlRequest + 导航拦截/多窗口首载闭环，改创建后显式 loadUrl；设置单点生成、UA 三档降级自愈、DOM 空白检测与绝对时钟看门狗，错误页带可读诊断 | 产物 `DsPlayer-1.3.34-arm64-pan-webview.apk`；回退重打包 `DsPlayer-1.3.34-arm64-rollback.apk`（+148，Dart 代码逐字节同 144）；`docs/changelog/v1.3.34.md` |
+| [v1.3.33](v1.3.33.md) | 2026-12-25 | **图1 点方式直接登录 + 网盘驱动一键自愈**：去掉图2 中转表单（方式 chips / 说明 / 打开登录页按钮），点图1 网页/扫码即直接 loginStart（web push 登录页、qrcode 直接出码），输入类方式保留专属表单；内置官方 pan-driver 1.0.4 服务包，缺服务/运行时给「一键安装并启动」，网页登录页看门狗每次导航重启 | 产物 `DsPlayer-1.3.33-arm64-pan-direct.apk`；`docs/changelog/v1.3.33.md` |
+| [v1.3.32](v1.3.32.md) | 2026-12-25 | **网盘登录改图1居中弹窗 + 修图2打不开登录页**：入口由底部弹层改为居中「选择登录方式」对话框（红色关闭叉 / 蓝色箭头方式行 / 服务动态 loginModes / 切换登录方式）；网页登录页只对需要 Browser-Id 指纹的驱动开同步请求拦截，补齐桌面模式 / 混合内容 / 多窗口 / 三方 Cookie 设置，并加 15s 加载看门狗 + 可见错误页（重新加载 / 浏览器 / 返回） | 产物 `DsPlayer-1.3.32-arm64-pan-login.apk`；`docs/changelog/v1.3.32.md` |
+| [v1.3.31](v1.3.31.md) | 2026-12-25 | **修市场 import 插件假安装**：`.apk` 形态 import 包（MPV 内核）包根带 classes.dex 被 `installFromFile`/`inspectImport` 误判为 jar dex 载体，装进 plugins/jar 并覆盖桥 dex；新增 `isDexSpiderPack` 身份终判（非 APK 形态 + jar-spider 身份）、`detectJarInstall` 桥特征校验自愈、安装结果 0 组件守卫 | 产物 `DsPlayer-1.3.31-arm64-mpv-import.apk`；`docs/changelog/v1.3.31.md` |
+| [v1.3.30](v1.3.30.md) | 2026-12-25 | **修播放参数顺序**：桥 `dispatch("play")` 约定 `args[0]=flag / args[1]=id`（`playerContent(flag,id,[])`），jar 客户端传反导致 `config.has(集地址)` 失败、线路名被当播放地址返回；顺带修 `search` 页码（桥固定 quick=false，pg 取 args[1]）；新增 `compat: play` 轨迹留痕 | 产物 `DsPlayer-1.3.30-arm64-jar-playargs.apk`；`docs/changelog/v1.3.30.md` |
+| [v1.3.29](v1.3.29.md) | 2026-12-25 | **补齐 native 加解密运行时**：`MyCrypto.v7e/v7d` 为 native 方法，其 `<clinit>` 需从 `AwInit.classLoader()` 资源读 `awdm-v7/v8.so` 再 `System.load`；把内置 woshinidie.jar 拼进解包 loader 的 dexPath + 按 ABI 主动释放/加载 so，修 `NumberFormatException: For input string: ""`；compat 轨迹改按里程碑类别去重 | 产物 `DsPlayer-1.3.29-arm64-jar-native.apk`；`docs/changelog/v1.3.29.md` |
+| [v1.3.28](v1.3.28.md) | 2026-12-25 | **普通软失败错误卡自带 compat 诊断 + AwInit 稳健性**：桥 ok=false 的 error 追加 `[diag]`（compat 关键轨迹 + 崩溃摘要）、沙箱异常加栈首帧、沙箱覆盖失败明确标记、AwInit.init 显式传 applicationContext、策略 schema 归零 | 产物 `DsPlayer-1.3.28-arm64-jar-diag.apk`；`docs/changelog/v1.3.28.md` |
+| [v1.3.27](v1.3.27.md) | 2026-12-25 | **修 JAR 引擎 DeadObjectException / ExceptionInInitializerError**：probe 轮 armed Init.init 抢在 AwInit 沙箱前触发解密 dex 配置引导（`AwInit.context().getFilesDir()` NPE）；改为 :jar 内独立 probe 解密落盘 + 自有干净 loader 按「沙箱 → 预播种 context → AwInit.init → 排空」初始化、shouldRotate 增崩溃特征、策略 schema 归零 | 产物 `DsPlayer-1.3.27-arm64-jar-awinit.apk`；`docs/changelog/v1.3.27.md` |
+| [v1.3.26](v1.3.26.md) | 2026-12-25 | **恢复 :jar 隔离进程修闪退**：主进程不再执行受保护 jar（`Init.init` → `NativeAmns.getLoader` 原生校验 `killProcess` 会直接闪退）；恢复 `:jar` 独立进程（Service/Core/JarInitCompat/AIDL）+ 保留模板 `load` 协议，并把 1.3.25 的「内置 woshinidie.jar + 置位跳联网 + 主动 Init.init + loader 注入 + AwInit 沙箱」迁入 `:jar`；armed 探测崩溃后自动轮换/缓存解密产物兜底（最多 3 次） | 产物 `DsPlayer-1.3.26-arm64-jar-isolate.apk`；`docs/changelog/v1.3.26.md` |
+| [v1.3.25](v1.3.25.md) | 2026-12-25 | **受保护 jar 本地预置 + 直接实例化兜底**：新增 `JarProtectedCompat`（内置 `woshinidie.jar`、预置加固壳静态标志跳过联网校验、主动 `Init.init` 引原生解密 loader、注入桥 `loaders`；失败时回退缓存解密产物 + 直接实例化注入桥 `spiders`）；修 LBV 蓝光 `LibvioAmns ClassNotFoundException`；新增 `jar_compat.log` 诊断轨迹 | 产物 `DsPlayer-1.3.25-arm64-jar-guard.apk`；`docs/changelog/v1.3.25.md` |
+| [v1.3.24](v1.3.24.md) | 2026-12-25 | **JAR 引擎主进程直连插件桥（对齐 1.4.0 模板）**：`JarSpiderHost` 按模板重写（`load(dir,apk)` 初始化桥 / `release` / 默认目录懒加载 / `BRIDGE_NOT_LOADED`），移除 `:jar` 独立进程与 JarEngineCore/JarInitCompat 全部兼容补丁；Dart 首次请求前显式 `load` 插件目录 | 产物 `DsPlayer-1.3.24-arm64-jar-template.apk`；`docs/changelog/v1.3.24.md` |
+| [v1.3.23](v1.3.23.md) | 2026-12-25 | **AwInit 后台线程池沙箱化**：受保护 jar 的配置引导任务改由受控执行器运行（异常就地记录不杀进程，init 前限量等待排空），后台线程未捕获异常不再带崩 :jar 进程；播种去重键纳入加载器身份；临死栈记录 cause 链与完整帧 | 产物 `DsPlayer-1.3.23-arm64-jar-awpool.apk`；`docs/changelog/v1.3.23.md` |
+| [v1.3.22](v1.3.22.md) | 2026-12-25 | **修复策略轮换误判/卡死**：只有 `ok:true` 才算轮换成功，schema=5 归零坏下标；`createSpider` 兼容直接实例化不再受 `patchInit` 限制（spoof/chmod 策略同样生效）、优先真实类且只认解密 dex 类；失败轨迹展示最近一次操作全量 | 产物 `DsPlayer-1.3.22-arm64-jar-direct.apk`；`docs/changelog/v1.3.22.md` |
+| [v1.3.21](v1.3.21.md) | 2026-12-25 | **受保护 jar 直接实例化真实爬虫**：用解密 dex 的独立 DexClassLoader 直接加载/构造真实类并注入桥 spiders 表，不再依赖原生 getSpider/外层 *Amns 壳；补丁按指令长度遍历、缓存 jar 按 md5 自愈重下、createSpider 失败回传兼容轨迹 | 产物 `DsPlayer-1.3.21-arm64-jar-direct.apk`；`docs/changelog/v1.3.21.md` |
+| [v1.3.20](v1.3.20.md) | 2026-12-25 | **受保护 jar 改走原生协议建爬虫**：`Init.getSpider` → `NativeAmns` 把 `XxxAmns` 映射为解密 dex 真实类 `Xxx` 并实例化，再注入桥 `spiders` 表；不再依赖外层 jar 的 `*Amns` 壳类（补 `jarLoaderByPath` 精准播种、`createSpider` 新进程自加载、schema=3） | 产物 `DsPlayer-1.3.20-arm64-jar-initmap.apk`；`docs/changelog/v1.3.20.md` |
+| [v1.3.19](v1.3.19.md) | 2026-12-25 | **解密产物识别修正**：原生实际落盘文件为 `<cacheDir>/awdatabase.db`（固定名），改为按内容特征（zip+解密 dex+AwInit）识别；seed 校验加载器可用性、createSpider 补齐 seeding 并纳入轮换，修复 `DMxiguaAmns` 缺类 | 产物 `DsPlayer-1.3.19-arm64-jar-unpack-v2.apk`；`docs/changelog/v1.3.19.md` |
+| [v1.3.18](v1.3.18.md) | 2026-12-25 | **受保护 jar 解密产物捕获复用**：原生守卫落盘的解密 dex 由引擎捕获并 nop 自杀调用点，以自有 DexClassLoader 接替 `Init.loader()`，不再依赖原生守卫也不再 exit-self / 缺类 | 产物 `DsPlayer-1.3.18-arm64-jar-unpack.apk`；`docs/changelog/v1.3.18.md` |
+| [v1.3.17](v1.3.17.md) | 2026-12-25 | **受保护 Init 跳过补丁修正**：修正 `type_list` 参数偏移使 `Init.init` 真正命中并原位 `return-void`（不破坏 DEX 校验）、清理旧错误缓存，修正 `exit:exit-self` 策略轮换门禁 | 产物 `DsPlayer-1.3.17-arm64-jar-nopinit-fix.apk`；`docs/changelog/v1.3.17.md` |
+| [v1.3.16](v1.3.16.md) | 2026-12-25 | **受保护 Init 兼容**：跳过 NativeAmns 宿主校验 Init、伪装白名单包名、重建受保护 Init 状态，一次点击自动轮换 | 产物 `DsPlayer-1.3.16-arm64-jar-initcompat.apk`；`docs/changelog/v1.3.16.md` |
+| [v1.3.15](v1.3.15.md) | 2026-12-25 | **JAR 引擎 loadJar 栈采样与全策略自愈**：40ms 采样临死调用栈覆盖 Process.killProcess 场景，单次点击试完全部 4 种整备策略，诊断标记宿主主动 shutdown | 产物 `DsPlayer-1.3.15-arm64-jar-stack.apk`；`docs/changelog/v1.3.15.md` |
+| [v1.3.14](v1.3.14.md) | 2026-12-25 | **JAR 引擎 exit:self 自愈与自杀调用栈取证**：自动轮换用户 jar 整备策略并重启 :jar 进程重试、同步复位死代理，shutdown hook dump 自杀线程完整栈 | 产物 `DsPlayer-1.3.14-arm64-jar-exitself.apk`；`docs/changelog/v1.3.14.md` |
+| [v1.3.13](v1.3.13.md) | 2026-12-25 | **JAR 引擎用户 jar 加载隔离与缓存自愈**：每 jar 独立 odex 目录 + 裸 dex 包装 + side so 补执行位/ELF 校验；崩溃后自动失效该源 jar 缓存、重试重下，诊断优先显示退出原因与信号 | 产物 `DsPlayer-1.3.13-arm64-jar-cachefix.apk`；`docs/changelog/v1.3.13.md` |
+| [v1.3.12](v1.3.12.md) | 2026-12-25 | **JAR 引擎插件 so 加载前整备**：补执行位 + ELF 完整性校验（修私有目录无 x 位 so 导致的 `:jar` 进程原生崩溃），桥加载细粒度进度与 Android 11+ tombstone 诊断，崩溃文案明确区分插件原生库问题与片源 | 产物 `DsPlayer-1.3.12-arm64-jar-sofix.apk`；`docs/changelog/v1.3.12.md` |
+| [v1.1.9](v1.1.9.md) | 2026-12-24 | **屏显 OSD 四角常驻 + 大神成长徽标**：控制栏收起后四角常显标题/分辨率/播放时间/网速（开关 + 1/3/5 分钟三档，四内核通用）；「我的」页成长徽标按本机收藏×3 + 历史×1 + 源×5 换算五档段位，段位名炫彩无底板 | 产物 `ds_player-v1.1.9-v7a-osd-growth.apk`；`docs/changelog/v1.1.9.md` |
+| [v1.1.8](v1.1.8.md) | 2026-12-24 | **音乐真实频谱 + 队列精修 + 网盘管理骨架 + 网关文件站/WebDAV + 界面字号滑杆**：播放页 24 柱频谱（只抓本机会话，不加权限）；长按加入队列/设为下一首、播放列表可移除单项；17 家内置网盘登记与凭据/接管开关（取流适配逐家接入中）+ 分享整部选集纯逻辑；局域网 `/files` 文件管理页与 `/dav` WebDAV；界面字号 80%–140%；顺修 FS 内核快进无反应与只有声音无画面 | 产物 `ds_player-v1.1.8-arm64-spectrum-pan-files.apk`；`docs/changelog/v1.1.8.md` |
+| [v1.1.7](v1.1.7.md) | 2026-12-21 | **修复 FS 内核重复加载崩溃**：`Shared library libfsplayer.so already opened by ClassLoader`——桥接内核的 PathClassLoader 改为按 APK sourceDir 进程内缓存复用（切内核/重进播放不再重建 loader） | 产物 `ds_player-v1.1.7-arm64-fs-loader-fix.apk`；`docs/changelog/v1.1.7.md` |
+| [v1.1.6](v1.1.6.md) | 2026-12-21 | **Web 源无缝全屏（重要修复）**：全屏改就地布局（收头部/底栏/系统状态栏），同一 WebView 不重载——放置类游戏不再重开、联机不掉线、计时器/存档连续；取消二次确认；右下角可拖动浮钮（刷新/退出全屏/源信息/退出源）；系统返回先退全屏 | 产物 `ds_player-v1.1.6-arm64-web-seamless-fs.apk`；`docs/changelog/v1.1.6.md` |
+| [v1.1.5](v1.1.5.md) | 2026-12-21 | **JAR 爬虫引擎卡片开关可正常启停**：修复 v1.1.4 开关点不动（onToggle 缺失），开关真正接入运行时（停用即拒绝 csp_ 源调用），状态行对齐引擎卡口径，卸载保留 jars/ 缓存 | 产物 `ds_player-v1.1.5-arm64-jar-toggle.apk`；`docs/changelog/v1.1.5.md` |
+| [v1.1.4](v1.1.4.md) | 2026-12-21 | **JAR 爬虫引擎运行时**：市场条目 `jar` 的 dex 载体包应用内直装（plugins/jar）+ TVBox csp 源六方法/代理全链（DexClassLoader 桥反射用户 jar）+ R8 keep okhttp/okio/gson；市场 minApp 门槛按「本体已内置能力」放行 | 产物 `ds_player-v1.1.4-arm64-jar-engine.apk`；`docs/changelog/v1.1.4.md` |
+| [v1.1.3](v1.1.3.md) | 2026-12-22 | **zip 身份识别**：外部导入 zip 先判包身份——插件包应用内安装、备份包进恢复预览，不再一律「未能识别」落 spider/txt（JAR 爬虫引擎运行时列为下一里程碑） | 产物 `ds_player-v1.1.3-arm64-zip-route.apk`；`docs/changelog/v1.1.3.md` |
+| [v1.1.2](v1.1.2.md) | 2026-12-22 | **不再自动清源**（启动释放改为只增不删，历史下架清单仅作档案）+ **更新日志逐版入库**（v1.1.0/v1.1.1/v1.1.2 挂进内置资产，「我的 → 更新日志」可见）+ 版本号规则：每次交付末位 +1 | 产物 `ds_player-v1.1.2-arm64-no-autoclean.apk`；`docs/changelog/v1.1.2.md` |
+| [v1.1.1](v1.1.1.md) | 2026-12-21 | **FS 内核真正可用**（按官方条目校正包名/桥类/so，复用桥接通道并按包名重建桥）+ 插件中心新增 FS 卡 + **市场详情页按钮与已装状态同源**（修「卡片已安装、详情还让装」） | 产物 `ds_player-v1.1.1-arm64-fs-fix.apk`；`docs/changelog/v1.1.1.md` |
+| [v1.1.0](v1.1.0.md) | 2026-12-21 | **四项新功能**：FSPlayer 第四内核入口、源侧实时弹幕（订阅/内联/显式无弹幕）、插件市场分类细分（环境/资源/应用 + 数量联动）与 zip 插件包直装、内置 py 源改为按需下载 | 产物 `ds_player-v1.1.0-arm64-4kernel-realtime-danmaku.apk`；`docs/changelog/v1.1.0.md` |
 | [v1.0.2](v1.0.2.md) | 2026-12-01 | 流程维护版（**无用户可感知变化**；发版链路自动化上线，推 tag 自动出包发 Release，产物与手工出包同参；应用代码零改动，可在 1.0.1/1.0.0 上覆盖升级） | ci `9582bb1`/`98fcada`/`86901a9`；tag `v1.0.2`；产物 `pack/dist/DsPlayer-1.0.2-{arm32,arm64,x86_64}.apk` + `DsPlayer-1.0.2-windows-x64.7z` |
 | [v1.0.1](v1.0.1.md) | 2026-11-03 |**DsPlayer Open 首版（去授权化开源版）**：移除全部激活码/授权校验/服务端租约，全功能开放；1.0.0 后继版（包名/签名/versionCode 对齐），可在已装 1.0.0 上覆盖升级、数据保留；源检测还原原生 Dart；资产恢复明文 | open 仓首提交 `0d4c532`；产物 `pack/dist/DsPlayer-1.0.1-{arm32,arm64,x86_64}.apk` |
 | [v1.0.0](v1.0.0.md) | 2026-10-19 | **MCP 能力面全面扩容 25→79 工具**（源查询补用户点名的**筛选分类读取** + 分类 ext 筛选 + 详情解析后选集 URL + 完整 PlayResolver + 跨源聚合搜索；源管理/媒体库/系统运维/源开发全域补齐；按域拆分 7 文件；通用异步作业表三形态；annotations/instructions 协议增强）+ **Web 源按源「默认全屏打开」**（四处设置入口 + 五条前置判定 + 一次性语义）+ **小屏弹窗适配**（动作行改折行治「4 个按钮变 4 行」/ 弹窗统一宽度 420 / 三处横向挤压）+ **运行日志弹层自动滚动**（默认开、贴底跟随、上滑不打断） | `feat(mcp)` 32e3ea44 + `feat(web)` e79226b2 + `fix(ui)` d7193198/41c49cbd + `feat(plugins)` 94559a23 + `docs(release)` e42c64eb；tag `v1.0.0`；产物 `pack/dist/DsPlayer-1.0.0-{arm32,arm64,x86_64}.apk` + `DsPlayer-1.0.0-windows-x64.7z` |

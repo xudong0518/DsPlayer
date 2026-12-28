@@ -135,3 +135,35 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+// JAR 爬虫引擎运行时依赖（按官方 v1.4.3 宿主 classes.dex 对齐，非兼容设计）。
+//
+// 官方宿主 dex 定义 217 个 com.google.gson.*、317 个 okhttp3.*、107 个 okio.* 类；
+// 引擎插件 dex 另带同版本类集（gson 217、okhttp3 319、okio 107）。
+// aowu 加固壳的 NativeAmns.getLoader 是 native 方法，解密 aowunnn.amns 后以
+// cache/awdatabase.db 建 DexClassLoader，parent 取 Init.init 传入的 Application
+// ClassLoader（宿主 PathClassLoader），不经过引擎插件 dex。壳内
+// com.github.catvod.spider.merge.* 业务类在 Executors 线程池中解析 Gson /
+// okhttp3.Request$Builder 时只能委派到宿主；插件 classes.dex 自带的同名类
+// 对这条父链不可见。宿主缺这些类 ⇒ NoClassDefFoundError（官方宿主有 ⇒ 不崩）。
+//
+// 版本定案：gson 官方 217 类 = gson-2.10.1.jar 的 218 类减去 multi-release
+// module-info（2.8.x/2.11.0 类集均不吻合）；okhttp 官方宿主 dex 内含版本串
+// "okhttp/4.12.0"，与本地 third_party/media3-fongmi-repo 的
+// media3-datasource-okhttp-1.11.2.pom 声明的 com.squareup.okhttp3:okhttp:4.12.0
+// 一致，okio 由其传递依赖带入。业务 jar 自身不带 OkHttp，不改其网络逻辑。
+//
+// proguard-rules.pro 已有 -keep class com.google.gson.** / okhttp3.** / okio.**
+// 防 release R8 full 裁剪（debug 不混淆，缺类只可能是没打进 dex）。
+dependencies {
+    // VPM 模块 SDK 的 ModuleUi 需要 Material 组件（MaterialButton/TextInput/
+    // TabLayout/Chip 等），宿主此前无 Material 直接依赖（仓内 gradle/pom 无
+    // 传递版本可对齐，dynamic_color 等 Flutter 插件不带 material 库）。
+    // 选 1.12.0：compileSdk 36/minSdk 24 均满足，Material3 主题齐全；
+    // 注意 gradle.properties 钉了 org.gradle.offline=true，首次构建需临时
+    // 联网把 material 及其传递依赖（appcompat/fragment 等）拉进缓存。
+    implementation("com.google.android.material:material:1.12.0")
+    implementation("com.google.code.gson:gson:2.10.1")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.google.zxing:core:3.5.3")
+}
