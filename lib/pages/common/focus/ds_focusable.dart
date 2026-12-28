@@ -122,7 +122,7 @@ class DsFocusable extends StatefulWidget {
 
   /// 焦点底衬（TV 焦点即高亮的第三通道，TV-FOCUS-FIX-DESIGN.md §三.1b）：
   /// true 时焦点态在 child 底下叠主色 12% 填充，给「透明内容」类目标用
-  /// （七段 LED 段——描边围着透明热区在白卡上不可见的实锤场景）。child
+  /// （描边围着透明热区在白卡上不可见的实锤场景）。child
   /// 自带实底时会盖住底衬，此类目标别开。
   final bool focusFill;
 
@@ -200,7 +200,7 @@ class _DsFocusableState extends State<DsFocusable> {
     // 外部持有的节点同样原子化（见 _ownNode 注释）
     widget.focusNode?.descendantsAreFocusable = widget.descendantsFocusable;
     // autofocus 用首帧后强制抢焦而非 Focus(autofocus: true)：后者是
-    // 「竞争请求」，会输给路由/页面的默认焦点落点（童锁/详情选集首格
+    // 「竞争请求」，会输给路由/页面的默认焦点落点（全屏遮挡页/详情选集首格
     // tv34 双实锤）；mount 一次仅触发一次，不干扰后续焦点流转
     if (widget.autofocus) {
       WidgetsBinding.instance.addPostFrameCallback((_) {

@@ -3,6 +3,9 @@ library;
 
 import 'dart:convert' show jsonEncode;
 
+import 'package:ds_player/services/t4/danmaku_spec.dart';
+import 'package:ds_player/utils/json_utils.dart';
+
 /// 源声明静态动作（site 配置 more.actions 数组，对齐 DrPlayer
 /// GlobalActionDialog 数据源格式：{name, action}；action 为纯文本指令
 /// 或动作配置 JSON 串——字符串先原样保存，解析交给 ActionConfig 层）
@@ -70,6 +73,11 @@ class T4Site {
   /// 区分不做二元组）。
   String sourceType;
 
+  /// jar 爬虫引擎包地址（TVBox 接口配置**顶层** `spider` 下发；仅
+  /// [isJar] 站点非空）。形态：http(s) 在线包（本体下载缓存到
+  /// files/jar_cache/）或 file:// 本地包。执行链见 JarSpiderClient。
+  String spider;
+
   T4Site({
     required this.key,
     required this.name,
@@ -83,6 +91,7 @@ class T4Site {
     this.category = '',
     this.fromProfile,
     this.sourceType = 't4',
+    this.spider = '',
     this.moreActions = const [],
   });
 
@@ -105,6 +114,15 @@ class T4Site {
   /// 解析；无协议层六方法（detail 走 WebVodRegistry 静态数据）
   bool get isWeb => sourceType == 'web';
 
+  /// jar 爬虫源（TVBox csp 源）：api 形如 `csp_类名`，[spider] 指向 jar 包；
+  /// T4Client 据此把六方法转发给 JarSpiderClient（插件 dex 桥反射执行）
+  bool get isJar => sourceType == 'jar';
+
+  /// 网盘源（WebDAV / Alist / Emby 账号生成的虚拟源）：api 形如
+  /// `pan://<账号 id>`，T4Client 据此把六方法转发给 PanSiteClient
+  /// （目录逐层浏览 + 直链播放，services/pan/pan_site_client.dart）
+  bool get isPan => sourceType == 'pan';
+
   /// 反解为 TVBox 配置 type 数字（源配置查看/导出口径，2026-10-11 换源
   /// 长按菜单）：cms0→0 / cms1→1 / type=3 家族（py/qjs/drpy3/web）→ 3 / t4→4
   int get tvboxType => switch (sourceType) {
@@ -116,6 +134,7 @@ class T4Site {
         'qjs-local' ||
         'drpy3-online' ||
         'drpy3-local' ||
+        'jar' ||
         'web' => 3,
         _ => 4,
       };
@@ -131,7 +150,8 @@ class T4Site {
   /// 由 T4Client 分发给各自通道执行、不消费 api 地址（py-local 的 api 恒空串，
   /// web 的 api 是 HTML 页面地址），
   /// 入口过滤（如聚合搜索「可搜索源」）不得拿 api 空否挡它们。
-  bool get usesHttpApi => !isPy && !isQjs && !isDrpy3 && !isCms && !isWeb;
+  bool get usesHttpApi =>
+      !isPy && !isQjs && !isDrpy3 && !isCms && !isWeb && !isJar && !isPan;
 
   factory T4Site.fromJson(Map<String, dynamic> json) {
     final ext = json['ext'];
@@ -149,6 +169,7 @@ class T4Site {
       category: json['类型']?.toString() ?? '',
       fromProfile: json['fromProfile']?.toString(),
       sourceType: json['sourceType']?.toString() ?? 't4',
+      spider: json['spider']?.toString() ?? '',
       moreActions: _parseMoreActions(json['more']),
     );
   }
@@ -183,6 +204,7 @@ class T4Site {
     '类型': category,
     if (fromProfile != null) 'fromProfile': fromProfile,
     'sourceType': sourceType,
+    if (spider.isNotEmpty) 'spider': spider,
     if (moreActions.isNotEmpty)
       'more': {
         'actions': [for (final a in moreActions) a.toDbMap()],
@@ -309,6 +331,14 @@ class T4Vod {
   factory T4Vod.fromJson(dynamic raw) {
     final json = raw is Map ? raw : const <String, dynamic>{};
     String s(String key) => json[key]?.toString() ?? '';
+    // 少数「配置中心」源不下发 vod_tag，改用 type_name='action' 标记动作
+    // 条目（DrPlayer 双轨判定的已知形态，docs/t4/FOLDER-DESIGN.md §1.1）；
+    // 仅在 vod_tag 空白时补，不覆盖源已给的 tag（folder 等语义不变）
+    final tag = s('vod_tag');
+    final typeName = s('type_name').toLowerCase();
+    final actionTag = tag.trim().isEmpty && typeName.contains('action')
+        ? 'action'
+        : tag;
     return T4Vod(
       vodId: s('vod_id'),
       vodName: s('vod_name'),
@@ -324,7 +354,7 @@ class T4Vod {
       score: s('vod_score'),
       playFrom: s('vod_play_from'),
       playUrl: s('vod_play_url'),
-      vodTag: s('vod_tag'),
+      vodTag: actionTag,
     );
   }
 
@@ -356,8 +386,38 @@ class T4Vod {
   T4Vod withPicFallback(String listPic) =>
       vodPic.isEmpty ? copyWith(vodPic: listPic) : this;
 
-  /// 特殊动作条目
-  bool get isAction => vodTag == 'action';
+  /// 特殊动作条目（配置中心/设置中心源的功能卡）。
+  ///
+  /// 判定两条，任一命中即动作条目：
+  /// 1. vod_tag 含 action（容忍大小写/空白/附加词，如 'action,配置'），
+  ///    中文 '动作' 同义；
+  /// 2. vod_id 本身就是**内联 action 配置 JSON**（`{` 起始且能解析出
+  ///    actionId 或 type）——部分「配置中心」源不下发 vod_tag，靠 vod_id
+  ///    形态识别（对齐 DrPlayer 设置中心源，ACTION-INTEGRATION-GUIDE §2.1）。
+  ///    漏判会把整串 JSON 当影片 id 发 ac=detail，源返回空 → 详情页只显示
+  ///    「获取详情失败」（2026-12-25 配置中心源实锤）。
+  bool get isAction {
+    final t = vodTag.trim().toLowerCase();
+    return t == '动作' || t.contains('action') || hasInlineActionConfig;
+  }
+
+  /// vod_id 是否为可直接渲染的内联 action 配置（openActionEntry 消费同款
+  /// 解析口径：JsonUtils.parseMap 兼容单引号 JS 字面量）。
+  late final bool hasInlineActionConfig = _detectInlineActionConfig();
+
+  bool _detectInlineActionConfig() {
+    final id = vodId.trimLeft();
+    if (!id.startsWith('{')) return false;
+    final map = JsonUtils.parseMap(id);
+    if (map == null || map.isEmpty) return false;
+    // 不强求 actionId/type（配置中心源形态多样：可能只有 option/title），
+    // 但必须带任一 action 配置字段，避免把任意 JSON id 当动作条目
+    const keys = {
+      'actionid', 'type', 'option', 'input', 'msg', 'htmlmsg', 'title',
+      'url', 'qrcode', 'button', 'selectdata', 'content', 'column',
+    };
+    return map.keys.any((k) => keys.contains(k.toString().toLowerCase()));
+  }
 
   /// 目录型条目（文件管理器式源）：宽松匹配，兼容 'folder xxx' 附加词形态
   /// （对齐 DrPlayer vod_tag.includes('folder')，勿改全等；docs/t4/FOLDER-DESIGN.md §3.1）
@@ -460,6 +520,12 @@ class T4PlayResult {
   final List<T4Quality> qualities;
   final Map<String, String> headers;
   final String danmakuUrl;
+
+  /// 弹幕描述符（2026-12 实时弹幕/随集推送）：源侧 `danmaku` 字段的完整
+  /// 解析结果——普通地址 / 直播订阅（ws/wss、web:// 弹幕页）/ 内联弹幕 /
+  /// 显式「本集无弹幕」。null = 源未提供（宿主回落按片名自动匹配）。
+  /// [danmakuUrl] 保留普通地址形态（兼容存量消费点）。
+  final DanmakuSpec? danmakuSpec;
   final String? sniffScript;
   final Map<String, String>? parseExtra;
   final String? parseUrl;
@@ -492,6 +558,7 @@ class T4PlayResult {
     this.qualities = const [],
     this.headers = const {},
     this.danmakuUrl = '',
+    this.danmakuSpec,
     this.sniffScript,
     this.parseExtra,
     this.parseUrl,
@@ -510,6 +577,7 @@ class T4PlayResult {
         qualities: qualities ?? this.qualities,
         headers: headers,
         danmakuUrl: danmakuUrl,
+        danmakuSpec: danmakuSpec,
         sniffScript: sniffScript,
         parseExtra: parseExtra,
         parseUrl: parseUrl,

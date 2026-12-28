@@ -5,6 +5,7 @@ import 'package:ds_player/models/common/theme/theme_color_type.dart';
 import 'package:ds_player/common/widgets/confirm.dart';
 import 'package:ds_player/pages/common/focus/ds_focus_box.dart';
 import 'package:ds_player/pages/common/focus/ds_focusable.dart';
+import 'package:ds_player/pages/profile/widgets/growth_badge.dart';
 import 'package:ds_player/pages/shell/shell_page.dart' show ShellController;
 import 'package:ds_player/app/catalog.dart' show ProCatalog;
 import 'package:ds_player/router/app_pages.dart';
@@ -266,6 +267,14 @@ class _ProfilePageState extends State<ProfilePage> {
                     const SizedBox(height: 3),
                     _buildSourceLine(subColor),
                   ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              // 大神徽标（右上角）：点开「本机成长记录」面板
+              GrowthBadge(
+                onTap: () => showGrowthSheet(
+                  context,
+                  onChanged: () => setState(() {}),
                 ),
               ),
             ],

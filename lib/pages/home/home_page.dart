@@ -84,6 +84,7 @@ class _HomePageState extends State<HomePage> {
         if (v != null) controller.openDetail(v);
       },
       'home.recommend': controller.backToRecommend,
+      'home.retry': controller.retry,
       'home.filter': _openFilterPanel,
       // 方案 2 重置筛选（分类行重置钮；有已选时可见）
       'home.reset_filter': _resetFilters,
@@ -157,7 +158,7 @@ class _HomePageState extends State<HomePage> {
         child: Obx(() {
           final error = controller.error.value;
           if (error.isNotEmpty) {
-            return ErrorRetry(error, onRetry: controller.reload);
+            return ErrorRetry(error, onRetry: controller.retry);
           }
           // 同步段读值注册依赖（LayoutBuilder 的 builder 在布局阶段执行，
           // 在其中读 Rx 不注册——推荐流↔分类浏览的区块显隐会失效）

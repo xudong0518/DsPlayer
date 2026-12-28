@@ -7,6 +7,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart' show Obx;
 
+import 'package:ds_player/models/common/fast_play_backend.dart';
 import 'package:ds_player/models/t4/t4.dart' show PlayType;
 import 'package:ds_player/pages/common/focus/ds_focusable.dart';
 import 'package:ds_player/pages/detail/detail_controller.dart';
@@ -267,7 +268,8 @@ class _FastPlayStatusSectionState extends State<_FastPlayStatusSection> {
       _text = '待起播';
       return;
     }
-    switch (FastPlayService.skipReason(widget.directUrl)) {
+    final backend = Pref.fastPlayBackend;
+    switch (FastPlayService.skipReason(widget.directUrl, backend: backend)) {
       case FastPlaySkip.localFile:
         _text = '已豁免（本地文件走原路径）';
         return;
@@ -280,11 +282,13 @@ class _FastPlayStatusSectionState extends State<_FastPlayStatusSection> {
       case null:
         break;
     }
-    final port = FastPlayService.portOf();
-    final ok = await FastPlayService.refresh();
+    final st = await FastPlayService.probeStatus();
     if (!mounted) return;
+    final label = st.backend == FastPlayBackend.builtin ? '内置' : '外部 Go';
     setState(
-      () => _text = ok ? '已代理 127.0.0.1:$port' : '直连（代理服务不可用）',
+      () => _text = st.ok
+          ? '已代理 127.0.0.1:${st.port}（$label）'
+          : '直连（$label 代理不可用）',
     );
   }
 

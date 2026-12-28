@@ -138,7 +138,7 @@ class _HistoryPageState extends State<HistoryPage> with ScopeArgsMixin {
                 : 0.0;
             final sourceName = site?.name ?? '源已删除';
             final vod = T4Vod(
-              vodId: item['vodId']?.toString() ?? '',
+              vodId: (item['entryVodId'] ?? item['vodId'])?.toString() ?? '',
               vodName: item['vodName']?.toString() ?? '',
               vodPic: item['vodPic']?.toString() ?? '',
               vodRemarks: item['vodRemarks']?.toString() ?? '',

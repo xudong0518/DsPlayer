@@ -2,14 +2,29 @@ import 'dart:async' show TimeoutException, Timer, unawaited;
 import 'dart:math' as math;
 
 import 'package:ds_player/models/common/custom_tab.dart';
+import 'package:ds_player/models/common/fast_play_backend.dart'
+    show FastPlayMode;
 import 'package:ds_player/models/common/play_repeat_mode.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:ds_player/models/t4/action_config.dart';
+import 'package:ds_player/models/t4/merge_play_list.dart';
 import 'package:ds_player/models/t4/t4.dart';
+import 'package:ds_player/pages/action/action_entry.dart'
+    show
+        ActionOrigin,
+        ActionPageArgs,
+        ActionRuntimeException,
+        cardContextOf,
+        fetchActionConfig,
+        logActionEvent,
+        normalizeActionResponseForOrigin,
+        showActionToastForOrigin;
 import 'package:ds_player/pages/shared/site_picker_sheet.dart';
 import 'package:ds_player/pages/shell/shell_page.dart' show ShellController;
 import 'package:ds_player/pages/detail/widgets/detail_dialogs.dart';
 import 'package:ds_player/services/gateway/fixad_m3u8.dart' show FixAdService;
-import 'package:ds_player/services/player/fast_play_service.dart' show FastPlayService;
+import 'package:ds_player/services/player/fast_play_service.dart'
+    show FastPlayResolution, FastPlayService;
 import 'package:ds_player/utils/json_utils.dart';
 import 'package:ds_player/pages/detail/widgets/parser_sheet.dart';
 import 'package:ds_player/pages/danmaku/danmaku_view.dart';
@@ -25,6 +40,8 @@ import 'package:ds_player/plugin/player_kernel/kernel_view_config.dart';
 import 'package:ds_player/plugin/player_kernel/play_headers.dart';
 import 'package:ds_player/plugin/player_kernel/player_kernel.dart';
 import 'package:ds_player/plugin/player_kernel/kernel_view.dart';
+import 'package:ds_player/plugin/player_kernel/widgets/kernel_osd_corner.dart'
+    show formatOsdEpisodeTitle;
 import 'package:ds_player/services/player/background_play.dart';
 import 'package:ds_player/services/cast/cast_service.dart';
 import 'package:ds_player/services/site/detail_source_queue.dart';
@@ -52,7 +69,11 @@ import 'package:ds_player/services/t4/parse_manager.dart';
 import 'package:ds_player/services/t4/play_resolver.dart';
 import 'package:ds_player/services/web/web_resolvers.dart' show isDashPlayUrl;
 import 'package:ds_player/services/media/idm_downloader.dart';
+import 'package:ds_player/services/t4/action_result.dart';
 import 'package:ds_player/services/t4/danmaku_match_service.dart';
+import 'package:ds_player/services/t4/danmaku_service.dart';
+import 'package:ds_player/services/t4/danmaku_spec.dart';
+import 'package:ds_player/services/t4/danmaku_live_service.dart';
 import 'package:ds_player/services/t4/t4_client.dart';
 import 'package:ds_player/utils/platform_utils.dart';
 import 'package:ds_player/services/subtitle/external_sub_controller.dart';
@@ -99,6 +120,11 @@ class DetailArgs {
   /// docs/web/WEB-SOURCE-DESIGN.md §14.2）：详情页 lines 就绪后按集名
   /// 精确匹配定位初始集；null/匹配落空 = 默认第一集（历史恢复逻辑不变）
   final String? initialEpisode;
+
+  /// 预置选集（目录一键推送全部视频）：vod.playFrom/playUrl 已是完整
+  /// 线路选集时置 true，详情页不再向源发 detail 请求，直接用预置线路
+  /// 起播（每集 url 仍走源 play 解析）。普通入口不传。
+  final bool presetEpisodes;
   const DetailArgs({
     required this.siteKey,
     required this.vod,
@@ -108,6 +134,7 @@ class DetailArgs {
     this.freshStart = false,
     this.tabId,
     this.initialEpisode,
+    this.presetEpisodes = false,
   });
 }
 
@@ -243,6 +270,13 @@ class DetailController extends GetxController {
   final danmaku = DanmakuViewController();
   final danmakuHasItems = false.obs;
 
+  /// 实时弹幕订阅（2026-12）：源以 `danmaku` 描述符声明订阅（ws/wss、
+  /// `web://` 直播弹幕页）时启用，收到即上屏；换集/退出必停（[stopLiveDanmaku]）
+  DanmakuLiveService? _liveDanmaku;
+
+  /// 实时弹幕连接状态文案（'' = 无提示；UI 未消费时仅走 toast）
+  final danmakuLiveStatus = ''.obs;
+
   /// 外挂字幕会话状态（docs/player/SUBTITLE-DESIGN.md §4.1）：纯状态 +
   /// cue 驱动；内核挂载/互斥编排在本类 selectSubtitle 链
   final subtitle = ExternalSubController();
@@ -309,6 +343,42 @@ class DetailController extends GetxController {
   Worker? _dsWorker;
   bool _proxyFallbackDone = false;
 
+  /// 当前起播走了极速播放代理时的直连回退目标（null = 未走代理）
+  ({String url, Map<String, String> headers})? _fastPlayFallback;
+
+  /// 极速播放本次档位（对齐 1.4.1 面板三档）：null = 跟随全局
+  /// Pref.fastPlay/fastPlayBackend；面板切换只写这里，不改全局，
+  /// 本详情页会话内（含切集）生效，退出页面即失效
+  final fastPlaySessionMode = Rxn<FastPlayMode>();
+
+  /// 本次并发/分块（null = 跟随全局默认 Pref.fastPlayThread/ChunkMb）
+  final fastPlaySessionThread = Rxn<int>();
+  final fastPlaySessionChunkMb = Rxn<int>();
+
+  /// 当前生效档位（面板展示与起播收口同口径）
+  FastPlayMode get fastPlayMode =>
+      fastPlaySessionMode.value ??
+      FastPlayMode.fromGlobal(
+        enabled: Pref.fastPlay,
+        backend: Pref.fastPlayBackend,
+      );
+
+  int get fastPlayThread =>
+      fastPlaySessionThread.value ?? Pref.fastPlayThread;
+
+  int get fastPlayChunkMb =>
+      fastPlaySessionChunkMb.value ?? Pref.fastPlayChunkMb;
+
+  /// 预置选集标记（DetailArgs.presetEpisodes 透传）
+  bool _presetEpisodes = false;
+
+  /// _startPlay 请求代际：换画质/回退/切集并发时丢弃迟到结果，防旧请求
+  /// 把画面串回旧画质
+  int _startPlaySeq = 0;
+
+  /// 记录用户最近一次播放意图（播放/暂停），代理失败回退直连时保留
+  bool _userWantsPlaying = false;
+
   // ---- 合并分类（mergeList，docs/t4/MERGE-LIST-DESIGN.md）----
   /// 合并模式生效中（site.mergeList 且有 tid；生效后线路恒为单条「合并播放」）
   bool _mergeMode = false;
@@ -352,7 +422,31 @@ class DetailController extends GetxController {
   final rxAutoReaderTransition = false.obs;
 
   /// merge 集真实播放目标缓存（键 = 合并列表索引）：detail(vodId) 只取一次
-  final Map<int, ({String url, String flag})> _mergePlayUrlCache = {};
+  final Map<String, ({String url, String flag})> _mergePlayUrlCache = {};
+
+  /// 合并播放渐进列表（先播后补）：入口条目/历史锚点先播种，后台分页追加
+  MergePlayList? _mergeList;
+
+  /// 合并线路显示名（合并播放 / 合并播放-儿歌）
+  String _mergeLineName = '合并播放';
+
+  /// 合并后台补页进行中 / 补页失败（失败保留已加载内容，选集区可重试）
+  final mergeLoading = false.obs;
+  final mergeFailed = false.obs;
+
+  /// 下一个待拉页（失败不推进，重试从失败页续拉）
+  int _mergeNextPage = 1;
+  bool _mergeHasMore = true;
+  bool _mergeTruncatedNotified = false;
+
+  /// 补页代际：换片/换源/退出递增，旧回包直接丢弃
+  int _mergeLoadGen = 0;
+
+  /// 动态展示版本号：补页/元数据刷新后递增，驱动标题/封面/屏显更新
+  final _displayTick = 0.obs;
+
+  /// 单集播完但后续条目仍在补页：等待新条目到达后自动接着播
+  bool _mergeAutoNextWaiting = false;
 
   /// 合并拉取护栏：翻页 / 条目双上限，防脏源死循环与超大列表卡顿
   static const int _mergeMaxPages = 20;
@@ -424,6 +518,7 @@ class DetailController extends GetxController {
     _mergeCategoryName = args.categoryName;
     _entryVodId = args.vod.vodId;
     _initialEpisode = args.initialEpisode;
+    _presetEpisodes = args.presetEpisodes;
     // 自动全屏阅读触发（2026-10-13 推广到全部入口）：书架直点显式传入 ∨
     // 偏好开且源是小说/漫画类（resolveSourceKind ≠ video，图片源随漫画类）
     _autoReader = args.autoReader ||
@@ -449,13 +544,119 @@ class DetailController extends GetxController {
     _fetchDetail();
   }
 
+  /// 影片 id 的常见形态（纯数字 / URL / 播放串）→ 视为普通片，不再补发
+  /// ac=action，避免普通源 detail 失败时多一次无谓请求与错误延迟。
+  static bool _looksLikeMediaId(String id) {
+    if (id.contains('http') || id.contains('/') || id.contains(r'$')) {
+      return true;
+    }
+    return int.tryParse(id) != null;
+  }
+
+  /// 错误页「打开配置」按钮：强制再试一次动作兜底（跳过媒体 id 排除，
+  /// toast/错误响应给可见反馈后返回列表，不再停在死错误页）。
+  Future<void> openConfigAction() async {
+    final ok = await _tryActionOnDetailFailure(force: true);
+    if (!ok) SmartDialog.showToast('未能打开动作配置');
+  }
+
+  /// detail 落空后的动作兜底：疑似「源内动作」条目再试 ac=action 拉配置。
+  /// 内联 JSON 形态通常已由 [T4Vod.isAction] 在 onInit 拦下；此处补一层，
+  /// 防 hit 不到判定时仍能把配置渲染出来（绝不把整串 JSON 当动作名发源）。
+  Future<bool> _tryActionOnDetailFailure({bool force = false}) async {
+    final id = vod.vodId.trim();
+    if (id.isEmpty) return false;
+    if (id.startsWith('{')) {
+      final cfg = ActionConfig.tryParse(id);
+      if (cfg == null || cfg.raw.isEmpty) return false;
+      _openActionPage(cfg);
+      return true;
+    }
+    if (!force && vod.vodTag.trim().isEmpty && _looksLikeMediaId(id)) {
+      return false;
+    }
+    try {
+      // 详情误入的 action 卡片同属配置中心卡片来源：空响应视为正常，
+      // 不弹「请先打开主界面」类提示。标题不再当第二个动作名重复回源。
+      final ctx = cardContextOf(vod,
+          origin: ActionOrigin.configCenterCard);
+      final raw = await fetchActionConfig(client, id,
+          origin: ActionOrigin.configCenterCard, context: ctx);
+      final result = dispatchActionResult(ctx.relaxedEmpty
+          ? normalizeActionResponseForOrigin(
+              raw, origin: ActionOrigin.configCenterCard)
+          : raw);
+      switch (result) {
+        case NextActionResult(:final config, :final toast):
+          showActionToastForOrigin(toast,
+              origin: ActionOrigin.configCenterCard);
+          _openActionPage(config);
+          return true;
+        case SpecialResult(:final actionId, :final data, :final toast):
+          showActionToastForOrigin(toast,
+              origin: ActionOrigin.configCenterCard);
+          final cfg = ActionConfig.fromJson(data);
+          if (!cfg.isSpecial &&
+              (cfg.type.isNotEmpty ||
+                  cfg.option.isNotEmpty ||
+                  cfg.input.isNotEmpty ||
+                  cfg.title.isNotEmpty)) {
+            _openActionPage(cfg);
+            return true;
+          }
+          if (force) {
+            SmartDialog.showToast('未知动作：$actionId');
+            Get.back<void>();
+            return true;
+          }
+        case ToastResult(:final text):
+          if (force) {
+            showActionToastForOrigin(text,
+                origin: ActionOrigin.configCenterCard);
+            Get.back<void>();
+            return true;
+          }
+        case ErrorResult(:final text):
+          if (force) {
+            showActionToastForOrigin(text,
+                origin: ActionOrigin.configCenterCard);
+            Get.back<void>();
+            return true;
+          }
+        default:
+          break;
+      }
+    } on ActionRuntimeException catch (e) {
+      logActionEvent('初始化等待', '失败 · $e · id=$id');
+      if (force) SmartDialog.showToast('配置初始化失败：$e');
+    } catch (_) {
+      // 回源失败：保持原「获取详情失败」语义
+    }
+    return false;
+  }
+
+  /// offNamed 替换当前错误详情：返回键直接回来源列表，不留一层死页面
+  void _openActionPage(ActionConfig config) {
+    Get.offNamed(
+      Routes.action,
+      arguments: ActionPageArgs(
+        site: site,
+        config: config,
+        fallbackName: vod.vodName,
+        origin: ActionOrigin.configCenterCard,
+      ),
+      preventDuplicates: false,
+    );
+  }
+
   Future<void> _fetchDetail() async {
     loading.value = true;
     error.value = '';
     try {
       // 历史提前读：merge 源需先于并行拉取判定合并上下文（入口 tid 优先，
       // 历史存档 mergeTid 兜底——历史页重进无入口 tid；'' 为推荐流存档）
-      final history = HistoryService.to.get(site.key, vod.vodId);
+      final entryVod = vod;
+      final history = HistoryService.to.get(site.key, entryVod.vodId);
       if (site.mergeList && _mergeTid == null && history != null) {
         final archived = history['mergeTid'] as String?;
         if (archived != null) _mergeTid = archived;
@@ -463,34 +664,30 @@ class DetailController extends GetxController {
         _mergeCategoryName ??= history['mergeCategoryName'] as String?;
       }
       final merging = site.mergeList && _mergeTid != null;
-      // merge 源：详情元数据与合并列表并行拉取，两者就绪后一次性呈现——
-      // 串行会先渲染单集再被合并线路覆盖（UI 跳变，真机验收实锤）
-      final mergeLine =
-          merging ? _loadMergedLine() : Future<T4PlayLine?>.value();
-      final detail = await client.detail(vod.vodId);
+      final detail = _presetEpisodes && entryVod.lines.isNotEmpty
+          ? entryVod
+          : await client.detail(entryVod.vodId);
       if (detail == null) {
+        // 配置中心类源：detail 为空也可能是「纯动作名」型动作条目（vod_tag
+        // 缺失、vod_id 不是内联 JSON）。补一次 ac=action 拉配置，拿到可渲染
+        // 配置就替换当前错误页为 action 页（图3 登录菜单效果），拿不到保持
+        // 原「获取详情失败」语义（仅 NextActionResult 接管，toast/错误响应
+        // 一律不吞普通源的失败错误）。
+        if (await _tryActionOnDetailFailure()) {
+          loading.value = false;
+          return;
+        }
         loading.value = false;
         error.value = '获取详情失败';
         return;
       }
       // 入口名兜底：push_agent 等源 detail 不回 vod_name，覆盖前保存
       // （推送内容实锤：不兜底则详情标题/历史记录片名空白）
-      final entryName = vod.vodName;
-      vod = detail.withPicFallback(vod.vodPic); // detail 缺图回退列表卡片图
+      final entryName = entryVod.vodName;
+      vod = detail.withPicFallback(entryVod.vodPic); // detail 缺图回退列表卡片图
       if (vod.vodName.isEmpty && entryName.isNotEmpty) {
         vod = vod.copyWith(vodName: entryName);
       }
-      final merged = await mergeLine;
-      if (merged != null && merged.episodes.isNotEmpty) {
-        _mergeMode = true;
-        lines.value = [merged];
-      } else {
-        // 分类/推荐流拉取失败或为空：静默降级普通单集详情，不报死
-        _mergeMode = false;
-        _mergeTid = null;
-        lines.value = detail.lines;
-      }
-      loading.value = false;
       // freshStart 一次性消费：**先取局部再重置**（2026-09-23 无限续播实锤：
       // 原先重置在历史恢复判断之前，!_freshStart 恒 true，续播下一部的
       // 「恒第 1 集 0 秒」语义完全失效——每部都恢复到历史集+片尾进度，
@@ -499,18 +696,96 @@ class DetailController extends GetxController {
       _freshStart = false;
       debugPrint('[DSDEBUG] detail-restore: freshStart=$freshStart '
           'history=${history != null} vodId=${vod.vodId}');
+      // 索引先归零：换源场景旧源 lineIndex 残留会在单线路新源上越界
+      // （lines[旧idx] RangeError → 整详情报错没法播，2026-09-19 todo4#12
+      // 实锤根因）；merge 模式恒单线路同理吃残留
+      lineIndex.value = 0;
+      episodeIndex.value = 0;
+      previewLine.value = -1; // 换源后查看态失效：选集区回到播放线路
+
+      if (merging) {
+        // 合并播放先播后补（docs/t4/MERGE-LIST-DESIGN.md）：入口条目（或
+        // 历史恢复锚点）先播种成单条线路立即起播，后台分页渐进补页；
+        // 不再阻塞等待全部页拉完再呈现
+        final entryId = (_entryVodId ?? entryVod.vodId).trim();
+        final archivedId = history?['mergeVodId'] as String?;
+        final restoreId = !freshStart &&
+                archivedId != null &&
+                archivedId.trim().isNotEmpty
+            ? archivedId.trim()
+            : null;
+        final list = MergePlayList(maxEpisodes: _mergeMaxEpisodes);
+        if (restoreId != null && restoreId != entryId) {
+          final histName = (history?['vodName'] as String? ?? '').trim();
+          final histPic = (history?['vodPic'] as String? ?? '').trim();
+          // 历史锚点：先播该条，后续分类页按源顺序插到它前后
+          list
+            ..seed(
+              id: restoreId,
+              meta: T4Vod(
+                vodId: restoreId,
+                vodName: histName,
+                vodPic: histPic,
+              ),
+              fallbackName: histName,
+            )
+            ..markAnchor(restoreId);
+        } else if (entryId.isNotEmpty) {
+          final seedName = entryVod.vodName.trim().isNotEmpty
+              ? entryVod.vodName
+              : vod.vodName;
+          final seedPic = entryVod.vodPic.trim().isNotEmpty
+              ? entryVod.vodPic
+              : vod.vodPic;
+          // 入口条目也是锚点：分类页到达时插到其源顺序位置（点第 2 条
+          // 时先播它，第 1 条到达插到前面，不破坏源顺序）
+          list
+            ..seed(
+              id: entryId,
+              meta: T4Vod(
+                vodId: entryId,
+                vodName: seedName,
+                vodPic: seedPic,
+              ),
+              fallbackName: seedName,
+            )
+            ..markAnchor(entryId);
+        }
+        if (list.episodes.isNotEmpty) {
+          _mergeMode = true;
+          _mergeList = list;
+          _mergePlayUrlCache.clear();
+          _mergeLineName = _mergeLineLabel();
+          _mergeNextPage = 1;
+          _mergeHasMore = true;
+          _mergeTruncatedNotified = false;
+          _mergeAutoNextWaiting = false;
+          mergeFailed.value = false;
+          mergeLoading.value = true;
+          _displayTick.value++;
+          lines.value = [
+            T4PlayLine(name: _mergeLineName, episodes: list.episodes),
+          ];
+        } else {
+          // 异常源连入口 id 都为空：静默降级普通详情
+          _mergeMode = false;
+          _clearMergeRuntime();
+          lines.value = detail.lines;
+        }
+      } else {
+        // 普通源 / 无分类上下文（搜索、收藏等入口）：原样单集详情
+        _mergeMode = false;
+        _mergeTid = null;
+        _clearMergeRuntime();
+        lines.value = detail.lines;
+      }
+      loading.value = false;
       if (lines.isEmpty) {
         error.value = '该影片没有可播放的线路';
         return;
       }
       // 恢复历史进度（线路/集数/位置）+ 跳过片头片尾记忆。
-      // 索引先归零：换源场景旧源 lineIndex 残留会在单线路新源上越界
-      // （lines[旧idx] RangeError → 整详情报错没法播，2026-09-19 todo4#12
-      // 实锤根因）；merge 模式恒单线路同理吃残留
       var pos = 0;
-      lineIndex.value = 0;
-      episodeIndex.value = 0;
-      previewLine.value = -1; // 换源后查看态失效：选集区回到播放线路
       // Web initialEpisode 优先（fm.vodInline mark 映射，Web 源设计 §14.2）：
       // 页面推列表时点开的那集就是目标集——压过历史恢复（mark 语义即
       // 「播这集」，历史锚定的是旧列表）
@@ -520,8 +795,8 @@ class DetailController extends GetxController {
         final hit = eps.indexWhere((e) => e.name == initEp);
         episodeIndex.value = hit < 0 ? 0 : hit;
       } else if (!freshStart && history != null) {
-        lineIndex.value = (history['lineIndex'] as int? ?? 0)
-            .clamp(0, lines.length - 1);
+        lineIndex.value =
+            (history['lineIndex'] as int? ?? 0).clamp(0, lines.length - 1);
         final eps = lines[lineIndex.value].episodes;
         // merge 模式优先按 mergeVodId 锚定索引（源列表更新导致位置漂移
         // 也不怕错位，vodId 是稳定锚点），miss 回退 episodeIndex
@@ -548,6 +823,7 @@ class DetailController extends GetxController {
       }
       _loadSkipMemory(history);
       playEpisode(lineIndex.value, episodeIndex.value, seekSeconds: pos);
+      if (_mergeMode) _startMergeLoad();
     } catch (e) {
       loading.value = false;
       error.value = '加载失败：$e';
@@ -560,51 +836,222 @@ class DetailController extends GetxController {
     _tailSkip = history?['tailSkip'] as int? ?? Pref.skipTailSeconds;
   }
 
-  /// 合并列表全量拉取（docs/t4/MERGE-LIST-DESIGN.md §二）：ac=list 循环翻页
-  /// （复用 hasNext 判定），护栏 20 页 / 500 条，超出截断 toast。
-  /// tid = 分类 id 或 ''（推荐流）；null = 无合并上下文（调用方降级）。
-  /// 返回 null = 拉取失败或为空（调用方降级普通单集详情）
-  Future<T4PlayLine?> _loadMergedLine() async {
+  String _mergeLineLabel() {
+    final suffix = _mergeCategoryName?.trim() ?? '';
+    return suffix.isEmpty ? '合并播放' : '合并播放-$suffix';
+  }
+
+  /// 清理合并播放运行时态（不区分是否处于合并模式）
+  void _clearMergeRuntime() {
+    _mergeList = null;
+    _mergePlayUrlCache.clear();
+    mergeLoading.value = false;
+    mergeFailed.value = false;
+    _mergeNextPage = 1;
+    _mergeHasMore = true;
+    _mergeTruncatedNotified = false;
+    _mergeAutoNextWaiting = false;
+    _mergeLineName = '合并播放';
+    _displayTick.value++;
+  }
+
+  /// 启动后台渐进补页（先播后补）
+  void _startMergeLoad() {
+    final gen = ++_mergeLoadGen;
+    _mergeAutoNextWaiting = false;
+    mergeFailed.value = false;
+    mergeLoading.value = true;
+    unawaited(_pumpMergePages(gen));
+  }
+
+  /// 补页失败后从失败页续拉（保留已加载内容）
+  void retryMergeLoad() {
+    if (!_mergeMode || mergeLoading.value || _mergeList == null) return;
+    if (!mergeFailed.value && !_mergeHasMore) return;
+    mergeFailed.value = false;
+    mergeLoading.value = true;
+    final gen = ++_mergeLoadGen;
+    unawaited(_pumpMergePages(gen));
+  }
+
+  /// 按源顺序逐页拉取分类列表并追加到合并线路：
+  /// 最多 [_mergeMaxPages] 页 / [_mergeMaxEpisodes] 条；失败保留已加载内容并
+  /// 置 [mergeFailed]（[_mergeNextPage] 不推进，重试从失败页继续）；
+  /// 代际变化/页面关闭后旧回包直接丢弃。
+  Future<void> _pumpMergePages(int gen) async {
     final tid = _mergeTid;
-    if (tid == null) return null;
-    final items = <T4Vod>[];
-    var truncated = false;
+    final list = _mergeList;
+    if (tid == null || list == null || !_mergeMode) {
+      if (gen == _mergeLoadGen) mergeLoading.value = false;
+      return;
+    }
+    mergeLoading.value = true;
     try {
-      for (var pg = 1; pg <= _mergeMaxPages; pg++) {
-        final page = await client.category(tid: tid, pg: pg);
-        items.addAll(page.list);
-        if (items.length >= _mergeMaxEpisodes) {
-          truncated = true;
+      while (gen == _mergeLoadGen && !_closed && _mergeHasMore) {
+        if (list.isFull) {
+          _mergeHasMore = false;
+          _notifyMergeTruncated();
           break;
         }
-        if (!page.hasNext) break;
+        if (_mergeNextPage > _mergeMaxPages) {
+          _mergeHasMore = false;
+          break;
+        }
+        final pageNo = _mergeNextPage;
+        final page = await client.category(tid: tid, pg: pageNo);
+        if (gen != _mergeLoadGen || _closed) return;
+        _mergeNextPage = pageNo + 1;
+        final eps = list.episodes;
+        final curIdx = episodeIndex.value;
+        final currentId =
+            curIdx >= 0 && curIdx < eps.length ? eps[curIdx].url : null;
+        final beforeIds = <String>{for (final e in eps) e.url};
+        final result = list.appendItems(page.list);
+        if (result.changed) {
+          lines.refresh();
+          _displayTick.value++;
+          // 锚点重排/插入后按当前条目 id 重定位索引（保持播放对象不漂移）
+          if (currentId != null) {
+            final newIdx = list.indexOfId(currentId);
+            if (newIdx >= 0 && newIdx != episodeIndex.value) {
+              episodeIndex.value = newIdx;
+              _prefetched = null;
+              _prefetchKey = null;
+            }
+          }
+          if (result.added > 0) {
+            final addedIndices = <int>[];
+            for (var i = 0; i < list.episodes.length; i++) {
+              if (!beforeIds.contains(list.episodes[i].url)) {
+                addedIndices.add(i);
+              }
+            }
+            _notifyMusicMergeAppendIndices(addedIndices);
+            _resumeMergeAutoNext();
+          }
+        }
+        if (list.isFull) {
+          _mergeHasMore = false;
+          _notifyMergeTruncated();
+        } else if (!page.hasNext) {
+          _mergeHasMore = false;
+        }
       }
+      if (gen != _mergeLoadGen || _closed) return;
+      mergeLoading.value = false;
+      _resumeMergeAutoNext();
     } catch (_) {
-      // 部分页失败：已有数据仍参与并表；一页未得则走降级
+      if (gen != _mergeLoadGen || _closed) return;
+      mergeLoading.value = false;
+      mergeFailed.value = true;
+      _resumeMergeAutoNext();
     }
-    if (items.isEmpty) return null;
-    if (truncated || items.length > _mergeMaxEpisodes) {
+  }
+
+  void _notifyMergeTruncated() {
+    if (_mergeTruncatedNotified) return;
+    _mergeTruncatedNotified = true;
+    if ((_mergeList?.episodes.length ?? 0) >= _mergeMaxEpisodes) {
       SmartDialog.showToast('已合并前 $_mergeMaxEpisodes 条');
     }
-    // 线路名带来源：合并播放-儿歌 / 合并播放-推荐（无后缀退化「合并播放」）
-    final suffix = _mergeCategoryName?.trim() ?? '';
-    return buildMergedLine(
-      items.take(_mergeMaxEpisodes).toList(),
-      lineName: suffix.isEmpty ? '合并播放' : '合并播放-$suffix',
-    );
+  }
+
+  /// 合并补页到达新条目：音乐接管态下只追加当前条目之后的待播曲目，
+  /// 不重播/不打乱队列
+  void _notifyMusicMergeAppendIndices(List<int> indices) {
+    if (!_musicTakeoverDone || !audioTakeover.value) return;
+    if (!Get.isRegistered<MusicController>()) return;
+    if (lines.isEmpty) return;
+    final eps = lines.first.episodes;
+    final cur = episodeIndex.value;
+    final future = indices
+        .where((i) => i > cur && i >= 0 && i < eps.length)
+        .toList()
+      ..sort();
+    if (future.isEmpty) return;
+    final mc = MusicController.to;
+    int? runStart;
+    int? runEnd;
+    void flush() {
+      if (runStart == null || runEnd == null) return;
+      mc.appendMergedEpisodes(
+        site: site,
+        vod: vod,
+        episodes: eps,
+        fromIndex: runStart!,
+        toIndex: runEnd!,
+        lineName: lines.first.name,
+      );
+      runStart = null;
+      runEnd = null;
+    }
+
+    for (final i in future) {
+      if (runStart == null) {
+        runStart = i;
+        runEnd = i + 1;
+      } else if (i == runEnd) {
+        runEnd = i + 1;
+      } else {
+        flush();
+        runStart = i;
+        runEnd = i + 1;
+      }
+    }
+    flush();
+  }
+
+  /// 单集播完时后续条目仍在补页：新条目到达后自动接着播；补页结束仍无
+  /// 后继时按原循环/播完语义收尾
+  void _resumeMergeAutoNext() {
+    if (!_mergeAutoNextWaiting || _closed) return;
+    if (!_mergeMode || lines.isEmpty) {
+      _mergeAutoNextWaiting = false;
+      return;
+    }
+    final next = _seqNeighbor(1);
+    if (next != null) {
+      _mergeAutoNextWaiting = false;
+      SmartDialog.showToast('已自动连播下一集');
+      playEpisode(lineIndex.value, next);
+      return;
+    }
+    if (mergeLoading.value && !mergeFailed.value && _mergeHasMore) return;
+    _mergeAutoNextWaiting = false;
+    _autoNextCounting = false;
+    if (mergeFailed.value) {
+      SmartDialog.showToast('后续条目加载失败，可在选集区重试');
+      _musicVideoStopped();
+      _maybeAutoNextVod();
+      return;
+    }
+    if (repeatMode.value == PlayRepeatMode.listLoop && playSequence().isNotEmpty) {
+      SmartDialog.showToast('列表循环，从头播放');
+      playEpisode(lineIndex.value, playSequence().first);
+      return;
+    }
+    SmartDialog.showToast('播放完毕');
+    _musicVideoStopped();
+    _maybeAutoNextVod();
   }
 
   /// merge 集 → 真实播放目标（结果按合并列表索引缓存：切回已看集不再
   /// 重复 detail 请求）。detail 失败/全空线路返回 null（调用方提示换集）
-  Future<({String url, String flag})?> _resolveMergePlayUrl(int episode) async {
-    final cached = _mergePlayUrlCache[episode];
-    if (cached != null) return cached;
+  Future<({String url, String flag})?> _resolveMergePlayUrl(
+    int episode, {
+    T4Episode? ep,
+  }) async {
     final eps = lines[lineIndex.value].episodes;
-    if (episode < 0 || episode >= eps.length) return null;
-    final d = await client.detail(eps[episode].url);
+    final targetEp =
+        ep ?? (episode >= 0 && episode < eps.length ? eps[episode] : null);
+    if (targetEp == null) return null;
+    final vodId = targetEp.url;
+    final cached = _mergePlayUrlCache[vodId];
+    if (cached != null) return cached;
+    final d = await client.detail(vodId);
     final target = d == null ? null : mergedPlayTarget(d);
     if (target == null || target.url.isEmpty) return null;
-    _mergePlayUrlCache[episode] = target;
+    _mergePlayUrlCache[vodId] = target;
     return target;
   }
 
@@ -635,7 +1082,12 @@ class DetailController extends GetxController {
       //（档位是用户对「等源多久」的显式选择，后台预取不该偷偷截断它）
       final result = await LocalSourceLimits.runForSite(
         site,
-        resolver.resolve(playUrl: playUrl, flag: playFlag),
+        resolver.resolve(
+          playUrl: playUrl,
+          flag: playFlag,
+          panEpisodeIndex: next,
+          panEpisodeName: line.episodes[next].name,
+        ),
         'play',
         httpFallback: const Duration(seconds: 20),
       );
@@ -671,6 +1123,7 @@ class DetailController extends GetxController {
     episodeIndex.value = episode;
     // 播放动作收口查看态：选集区跳回播放线路
     previewLine.value = -1;
+    _mergeAutoNextWaiting = false;
     // 投屏会话接管（DLNA-CAST §6「重进同片投屏钮仍高亮」）：会话是别的
     // 实例留下的、投的还是本片 → 接管（owner 换本实例），本地不起播
     // （电视继续播），播放区显示投屏占位；此后切集走正常编排（换投）。
@@ -721,6 +1174,8 @@ class DetailController extends GetxController {
     currentParseUrl.value = ''; // jx 待解析 url 每集重置（弹窗两行门控）
     isJxEpisode.value = false; // jx 类标记每集重置（_playJxResult 重新置真）
     _proxyFallbackDone = false; // 代理回退每集一次
+    _fastPlayFallback = null;
+    _userWantsPlaying = true;
     _musicTakeoverDone = false; // 音乐接管每集一次（分流/兜底共用）
     audioTakeover.value = false; // 播放区封面态每集重置（音乐接管后置真）
     castTakeover.value = false; // 投屏占位态每集重置（换投/本地起播后按需置真）
@@ -739,7 +1194,7 @@ class DetailController extends GetxController {
       var playFlag = lines[line].name;
       if (_mergeMode) {
         try {
-          final real = await _resolveMergePlayUrl(episode);
+          final real = await _resolveMergePlayUrl(episode, ep: ep);
           if (real == null) {
             resolving.value = false;
             playing.value = false;
@@ -766,7 +1221,12 @@ class DetailController extends GetxController {
           // 30s×重试会让页面无限转圈）
           : await LocalSourceLimits.runForSite(
               site,
-              resolver.resolve(playUrl: playUrl, flag: playFlag),
+              resolver.resolve(
+                playUrl: playUrl,
+                flag: playFlag,
+                panEpisodeIndex: episode,
+                panEpisodeName: ep.name,
+              ),
               'play',
               httpFallback: const Duration(seconds: 20),
             );
@@ -798,6 +1258,7 @@ class DetailController extends GetxController {
               // resolvePlayHeaders 总闸另有归一兜底）
               headers: mergeSniffHeaders(result.headers, outcome.headers),
               danmakuUrl: result.danmakuUrl,
+              danmakuSpec: result.danmakuSpec,
               // 嗅探只换 url，源侧下发的字幕轨照常携带（丢 subs 是
               // 「嗅探型源协议字幕不生效」缺口，全引擎字幕覆盖补齐）
               subs: result.subs,
@@ -811,7 +1272,11 @@ class DetailController extends GetxController {
         } else if (!result.url.startsWith('http')) {
           // co@ 等非 http 标识嗅探失败 → 经 push_agent 兜底一次（docs/t4/PUSH-PROTOCOL.md）
           try {
-            final pushed = await resolver.resolvePush('push://${result.url}');
+            final pushed = await resolver.resolvePush(
+              'push://${result.url}',
+              panEpisodeIndex: episode,
+              panEpisodeName: ep.name,
+            );
             if (pushed != null) {
               result = pushed;
             }
@@ -879,6 +1344,7 @@ class DetailController extends GetxController {
       // 弹幕：切集/换源 clear + 重载（清三件套须在音乐接管 return 之前，
       // 防上一集弹幕残留到封面态）。装载点在各视频分派分支内——音乐接管
       // 不碰弹幕（2026-09-22 实锤：音乐播放曾误触发接口匹配）
+      stopLiveDanmaku(); // 实时订阅随集停（新集起播再按描述符重建）
       danmaku.clear();
       danmakuHasItems.value = false;
       danmakuCandidates.clear();
@@ -980,14 +1446,67 @@ class DetailController extends GetxController {
   String? get lastPlayUrl => _lastPlayUrl;
   Map<String, String> get lastPlayHeaders => _lastPlayHeaders;
 
+  /// 播放区/详情标题跟随当前播放条目（合并模式取分类列表元数据）
+  String get displayVodName {
+    if (_mergeMode) {
+      _displayTick.value;
+      final id = _currentMergeVodId;
+      if (id != null) {
+        final n = _mergeList?.displayNameOfId(id)?.trim() ?? '';
+        if (n.isNotEmpty) return n;
+      }
+      final fallback = _currentEpisodeName;
+      if (fallback.isNotEmpty) return fallback;
+    }
+    return vod.vodName;
+  }
+
+  /// 海报/播放区封面跟随当前播放条目（分类列表原图，无图回退详情封面）
+  String get displayVodPic {
+    if (_mergeMode) {
+      _displayTick.value;
+      final id = _currentMergeVodId;
+      if (id != null) {
+        final pic = _mergeList?.displayPicOfId(id) ?? '';
+        if (pic.isNotEmpty) return pic;
+      }
+    }
+    return vod.vodPic;
+  }
+
+  String get _currentEpisodeName {
+    if (lines.isEmpty) return '';
+    final li = lineIndex.value;
+    if (li < 0 || li >= lines.length) return '';
+    final eps = lines[li].episodes;
+    final ei = episodeIndex.value;
+    if (ei < 0 || ei >= eps.length) return '';
+    return eps[ei].name.trim();
+  }
+
+  /// 播放屏显标题：「片名 · 第 N 集」，随换集/合并条目切换动态更新
+  String get osdTitle {
+    final name = stripNameHtml(displayVodName);
+    final hasEp = lines.isNotEmpty &&
+        lineIndex.value >= 0 &&
+        lineIndex.value < lines.length &&
+        episodeIndex.value >= 0 &&
+        episodeIndex.value < lines[lineIndex.value].episodes.length;
+    return formatOsdEpisodeTitle(name, hasEp ? episodeIndex.value + 1 : null);
+  }
+
   /// 投屏面板/设备显示标题（片名 · 集名）
   String get castDisplayTitle {
-    final name = stripNameHtml(vod.vodName);
+    _displayTick.value;
+    final name = stripNameHtml(displayVodName);
     final line = lineIndex.value;
     if (line < 0 || line >= lines.length) return name;
     final eps = lines[line].episodes;
     final ep = episodeIndex.value;
     if (ep < 0 || ep >= eps.length) return name;
+    if (_mergeMode) {
+      return formatOsdEpisodeTitle(name, ep + 1);
+    }
     return '$name · ${eps[ep].name}';
   }
 
@@ -1023,6 +1542,9 @@ class DetailController extends GetxController {
     if (kernel.firstFrameAt != null || kernel.positionInMilliseconds > 0) {
       return;
     }
+    // 代理断流/无首帧：先尝试回退一次直连（保留播放状态），成功则不再
+    // 进入内核降级，避免代理故障被误判成解码故障
+    if (_fastPlayFallback != null && _fallbackToDirectOnce()) return;
     final url = _lastPlayUrl;
     if (url == null) return;
     final kernelId = KernelId.parse(
@@ -1214,7 +1736,12 @@ class DetailController extends GetxController {
         // 单集慢拖住全部没有意义
         final result = await LocalSourceLimits.runForSite(
           site,
-          resolver.resolve(playUrl: playUrl, flag: playFlag),
+          resolver.resolve(
+            playUrl: playUrl,
+            flag: playFlag,
+            panEpisodeIndex: i,
+            panEpisodeName: eps[i].name,
+          ),
           'play',
           httpFallback: const Duration(seconds: 8),
         );
@@ -1273,10 +1800,11 @@ class DetailController extends GetxController {
     currentPlayResult.value = null;
     _resultGen = -1;
     // merge 上下文随片/源失效（防旧 tid 打到新源的 category 接口上）
+    _mergeLoadGen++;
     _mergeMode = false;
     _mergeTid = null;
     _mergeCategoryName = null;
-    _mergePlayUrlCache.clear();
+    _clearMergeRuntime();
     vod = newVod;
     isFavorite.value = FavoriteService.to.isFav(site.key, vod.vodId);
     lines.value = [];
@@ -1500,6 +2028,7 @@ class DetailController extends GetxController {
         url: directUrl,
         headers: {...sourceResult.headers, ...mergedDirect},
         danmakuUrl: sourceResult.danmakuUrl,
+        danmakuSpec: sourceResult.danmakuSpec,
         // 同嗅探重建：jx 解析只换 url，源侧 subs 照常携带
         subs: sourceResult.subs,
       ),
@@ -1759,16 +2288,86 @@ class DetailController extends GetxController {
   String danmakuManualKey(int epIdx) => '${site.key}:${vod.vodId}|$epIdx';
 
   /// 弹幕装载入口（仅直链/解析两类视频产物调用，音乐接管态到不了这里）：
-  /// 源显式给 danmaku 直接下载（源的明确意图，不受时长门槛约束）；否则走
-  /// 接口自动匹配（todo4#11，异步挂载不阻塞起播；开关关/接口不可达静默）
+  /// 源显式给 danmaku 描述符时按种类分流（2026-12 实时弹幕/随集推送）：
+  /// - `none` → 本集显式无弹幕，**不再按片名自动匹配**（源明确声明优先）；
+  /// - `live` → 订阅式实时上屏（直播无时间轴场景，连接状态 toast 提示）；
+  /// - `inline` → 内联条目直接注入（可带普通地址一并下载）；
+  /// - `url`/存量 `danmakuUrl` → 下载解析；
+  /// 未提供 → 走接口自动匹配（todo4#11，异步挂载不阻塞起播）。
   void _startDanmakuLoad(T4PlayResult result) {
-    if (result.danmakuUrl.isNotEmpty) {
-      danmaku.load(result.danmakuUrl).then((_) {
+    stopLiveDanmaku();
+    final spec = result.danmakuSpec;
+    if (spec != null) {
+      switch (spec.kind) {
+        case DanmakuSpecKind.none:
+          danmaku.clear();
+          danmakuHasItems.value = false;
+          return;
+        case DanmakuSpecKind.live:
+          _startLiveDanmaku(spec);
+          return;
+        case DanmakuSpecKind.inline:
+        case DanmakuSpecKind.url:
+          break; // 落到下方「内联 + 地址」合并装载链
+      }
+    }
+    final inline = spec?.inline ?? const <DanmakuItem>[];
+    final url = spec != null ? spec.url : result.danmakuUrl;
+    // 内联条目优先即时上屏（不等网络）；带地址时回包后合并（不覆盖内联）
+    if (inline.isNotEmpty) {
+      danmaku.setItems(inline);
+      danmakuHasItems.value = danmaku.hasDanmaku;
+      if (url.isEmpty) return;
+      DanmakuService.load(url).then((items) {
+        if (items.isEmpty) return;
+        danmaku.setItems([...inline, ...items]);
+        danmakuHasItems.value = danmaku.hasDanmaku;
+      });
+      return;
+    }
+    if (url.isNotEmpty) {
+      danmaku.load(url).then((_) {
         danmakuHasItems.value = danmaku.hasDanmaku;
       });
     } else {
       _matchDanmakuAsync();
     }
+  }
+
+  /// 启动实时弹幕订阅（直播类无时间轴内容）：层常显（[danmakuHasItems]
+  /// 置 true，内容随连接到达即时上屏）；连接态经 toast + [danmakuLiveStatus]
+  /// 提示，失败即停（不无限重连刷屏）
+  void _startLiveDanmaku(DanmakuSpec spec) {
+    danmaku.clear();
+    danmakuHasItems.value = true;
+    danmakuLiveStatus.value = '弹幕连接中…';
+    SmartDialog.showToast('实时弹幕连接中…');
+    final svc = DanmakuLiveService(
+      onItem: danmaku.pushLive,
+      onStatus: (status, message) {
+        debugPrint('[DanmakuLive] $status · $message');
+        danmakuLiveStatus.value =
+            status == DanmakuLiveStatus.connected ? '' : message;
+        switch (status) {
+          case DanmakuLiveStatus.connected:
+            SmartDialog.showToast('实时弹幕已连接');
+          case DanmakuLiveStatus.failed:
+            SmartDialog.showToast(message);
+          default:
+            break;
+        }
+      },
+    );
+    _liveDanmaku = svc;
+    unawaited(svc.start(spec.url, headers: spec.headers));
+  }
+
+  /// 停止实时弹幕（幂等；换集/换源/退出播放/音乐接管均调用）
+  void stopLiveDanmaku() {
+    final svc = _liveDanmaku;
+    _liveDanmaku = null;
+    danmakuLiveStatus.value = '';
+    if (svc != null) unawaited(svc.stop(notify: false));
   }
 
   /// 自动匹配时长门槛（2026-09-22）：等内核报出视频时长（起播后 duration
@@ -2034,6 +2633,7 @@ class DetailController extends GetxController {
     audioTakeover.value = true;
     // 音频流不留弹幕（2026-09-22）：直链装载的弹幕（含自动匹配）可能已
     // 在 2s 窗口内注入，接管即弃——播放区已换封面态，弹幕无意义
+    stopLiveDanmaku();
     danmaku.clear();
     danmakuHasItems.value = false;
     _ensureMusicIndexWorker();
@@ -2045,6 +2645,7 @@ class DetailController extends GetxController {
       lineName: lines[lineIndex.value].name,
       url: result.url,
       headers: result.headers,
+      mergeMode: _mergeMode,
     );
     resolving.value = false;
     playing.value = false;
@@ -2057,10 +2658,13 @@ class DetailController extends GetxController {
     double? speed,
     bool autoplay = true,
     bool silent = false,
+    bool bypassFastPlay = false,
   }) async {
     // 页面已退出：direct/jx/降级 rebuild/switchQuality 全部启动汇聚于此，
     // 一处守卫挡住全部「onClose 后迟到起播」的幽灵播放复活
     if (_closed) return;
+    // 请求代际：换画质/回退连续触发时，旧调用在任意 await 后过期即弃
+    final startSeq = ++_startPlaySeq;
     // 投屏会话联动（DLNA-CAST §6，启动汇聚点一处收口全链）：
     // - 会话属本页（owner==this）：切集/换线路/换源/换画质 = 换投，本地
     //   不起播（设备从头播，进度清零）；换投失败=设备已死，断投降级本地
@@ -2081,19 +2685,33 @@ class DetailController extends GetxController {
       }
       await CastService.to.disconnect();
     }
+    if (startSeq != _startPlaySeq || _closed) return;
     // 降级记忆命中则先换内核再起播（§5.2-2，无记忆零开销）
     await _applyDegradeMemo(url);
-    // 极速播放（2026-10-17 用户需求）：投屏分支之后收口——投屏/换投投给
-    // 设备的是直连原址（电视够不到本机回环代理）；health 探活通过才包，
-    // 失败静默直连。url 变量保持原址：_lastPlayUrl/记录/rawUrl 存档全不受
-    // 影响（error 自愈用直连复现）。
-    // upstream 传代理改写前的原始直链：m3u8/HLS 豁免靠它补判（自定义代理
-    // 模板没带 {type} 时改写后地址已看不出清单形态）
-    final fastPlayUrl = await FastPlayService.wrapIfNeeded(
-      url,
-      headers,
-      upstream: currentPlayResult.value?.rawUrl,
-    );
+    if (startSeq != _startPlaySeq || _closed) return;
+    // 极速播放（2026-12-24 内置代理）：投屏分支之后收口——投给设备的
+    // 是直连原址（电视够不到本机回环代理）；url 变量保持原址，
+    // _lastPlayUrl/记录/存档全不受影响。代理失败/断流回退一次直连。
+    FastPlayResolution? fastRes;
+    if (!bypassFastPlay && !_proxyFallbackDone) {
+      fastRes = await FastPlayService.resolveForPlay(
+        url,
+        headers,
+        upstream: currentPlayResult.value?.rawUrl,
+        enabledOverride: fastPlayMode.enabled,
+        backendOverride: fastPlayMode.backend,
+        threadOverride: fastPlayThread,
+        chunkMbOverride: fastPlayChunkMb,
+      );
+      if (startSeq != _startPlaySeq || _closed) return;
+    }
+    final fastPlayUrl = fastRes?.playUrl ?? url;
+    if (fastRes?.proxied == true) {
+      _fastPlayFallback = (url: url, headers: Map<String, String>.of(headers));
+    } else {
+      _fastPlayFallback = null;
+    }
+    if (startSeq != _startPlaySeq || _closed) return;
     final plPlayer = player!;
     // 视频互斥（docs/music/MUSIC-PLAYER-DESIGN.md §三）：视频起播让渡音频焦点，
     // 返回不自动恢复
@@ -2114,6 +2732,8 @@ class DetailController extends GetxController {
     _dsWorker = ever(plPlayer.dataStatus, _onDataStatusChanged);
 
     PlayerKernel.setPlayCallBack(plPlayer.play);
+    _userWantsPlaying = autoplay;
+    if (startSeq != _startPlaySeq || _closed) return;
     // ignore: cascade_invocations
     await plPlayer.setDataSource(
       NetworkSource(videoSource: fastPlayUrl),
@@ -2137,6 +2757,9 @@ class DetailController extends GetxController {
       },
       httpHeaders: resolvePlayHeaders(headers, url: url),
     );
+    // 换画质/回退/切集可能在本轮 setDataSource await 期间已发起新代际：
+    // 旧请求落地后只清掉自身状态，不覆盖新一轮的播放记录/兜底/回调
+    if (startSeq != _startPlaySeq || _closed) return;
     // 切集即落库：5 秒位置节流的 _lastRecordPos 跨集残留旧值（上一集播到
     // 25s 则新集要到 30s 才 record），短视频/儿歌类整集播完都不触发，
     // 杀进程后历史回退上一集——mergeList 合并儿歌源真机实锤
@@ -2158,6 +2781,10 @@ class DetailController extends GetxController {
     qualityIndex.value = index;
     final plPlayer = player;
     if (plPlayer == null) return;
+    // 换画质是新一次代理尝试：回退额度与直连目标重新计算；_startPlay 的
+    // 请求代际守卫会丢弃此前尚未落地的旧画质请求
+    _proxyFallbackDone = false;
+    _fastPlayFallback = null;
     await _startPlay(
       result.qualities[index].url,
       result.headers,
@@ -2182,16 +2809,61 @@ class DetailController extends GetxController {
     );
   }
 
-  /// 极速播放开关切换（2026-10-17）：写全局 Pref；正在播 http 直链时保
-  /// 进度重载（重走 playEpisode 收口按新开关值包装代理地址），否则仅写
-  /// 状态、下次起播生效。开关打开时顺手预热 mediaProxy 探活
-  Future<void> setFastPlay(bool on) async {
-    GStorage.setting.put(SettingBoxKey.fastPlay, on);
-    if (on) unawaited(FastPlayService.refresh());
+  /// 极速播放开关切换（兼容旧入口）：等价于面板切到普通/全局后端档，
+  /// 只对本次播放生效，不再写全局 Pref（全局开关在设置页维护）
+  Future<void> setFastPlay(bool on) => setFastPlayMode(
+        on
+            ? FastPlayMode.fromGlobal(
+                enabled: true, backend: Pref.fastPlayBackend)
+            : FastPlayMode.normal,
+      );
+
+  /// 面板三档切换（对齐 1.4.1）：只对本次播放生效、不改全局 Pref；
+  /// 正在播 http 直链时保进度重载（重走 playEpisode 收口按新档包装
+  /// 代理地址），否则仅记会话态、下次起播生效。切到极速档顺手预热探活。
+  Future<void> setFastPlayMode(FastPlayMode mode) async {
+    if (mode == fastPlayMode) return;
+    fastPlaySessionMode.value = mode;
+    _proxyFallbackDone = false;
+    if (mode.enabled) unawaited(FastPlayService.refresh());
     final result = currentPlayResult.value;
     if (player == null || result == null) return;
     if (!(result.rawUrl ?? result.url).startsWith('http')) return;
-    SmartDialog.showToast(on ? '极速播放已开启，正在重载' : '极速播放已关闭，正在重载');
+    SmartDialog.showToast('${mode.label}，正在重载');
+    await playEpisode(
+      lineIndex.value,
+      episodeIndex.value,
+      keepPosition: true,
+    );
+  }
+
+  /// 面板就地调整并发/分块（对齐 1.4.1）：只对本次播放生效、不改全局
+  /// 默认；极速档在播时保进度重载让新参数进代理 URL。外部 Go 档分块
+  /// 无协议参数，只调并发并明示分块不生效，不假装。
+  Future<void> setFastPlayParams({
+    int? thread,
+    int? chunkMb,
+    bool forceReload = false,
+  }) async {
+    var changed = forceReload;
+    if (thread != null && thread.clamp(1, 16) != fastPlayThread) {
+      fastPlaySessionThread.value = thread.clamp(1, 16);
+      changed = true;
+    }
+    if (chunkMb != null && chunkMb.clamp(1, 64) != fastPlayChunkMb) {
+      fastPlaySessionChunkMb.value = chunkMb.clamp(1, 64);
+      changed = true;
+    }
+    if (!changed) return;
+    if (fastPlayMode == FastPlayMode.external && chunkMb != null) {
+      SmartDialog.showToast('外部 Go 不支持分块大小调整，仅并发已生效');
+    }
+    final result = currentPlayResult.value;
+    if (player == null || result == null || !fastPlayMode.enabled) return;
+    if (!(result.rawUrl ?? result.url).startsWith('http')) return;
+    _proxyFallbackDone = false;
+    SmartDialog.showToast(
+        '并发 $fastPlayThread · 分块 ${fastPlayChunkMb}MB，正在重载');
     await playEpisode(
       lineIndex.value,
       episodeIndex.value,
@@ -2216,6 +2888,15 @@ class DetailController extends GetxController {
     } else {
       danmaku.pause();
     }
+    // 播放意图（代理失败回退直连时保留）：切集编排中的中间态不覆盖
+    if (!_switching) {
+      if (status == PlayerStatus.playing) {
+        _userWantsPlaying = true;
+      } else if (status == PlayerStatus.paused ||
+          status == PlayerStatus.completed) {
+        _userWantsPlaying = false;
+      }
+    }
     // 连播断链诊断留痕（2026-09-23）：completed 到达时两道闸门的状态——
     // 有这行没 episodeEnd = completed 被本函数丢弃；没这行 = 内核没发
     if (status == PlayerStatus.completed) {
@@ -2234,25 +2915,57 @@ class DetailController extends GetxController {
     }
   }
 
+  /// 代理失败/断流回退直连一次：优先极速播放代理记录的原始直连目标，
+  /// 其次源代理改写前的 rawUrl。保留当前位置、倍速与播放/暂停意图，
+  /// 不重置播放状态机（走 silent 起播）。返回是否触发了回退。
+  bool _fallbackToDirectOnce() {
+    if (_proxyFallbackDone) return false;
+    final kernel = player;
+    if (kernel == null) return false;
+    final fp = _fastPlayFallback;
+    final result = currentPlayResult.value;
+    String? target;
+    Map<String, String> headers = const {};
+    if (fp != null) {
+      target = fp.url;
+      headers = fp.headers;
+    } else {
+      final raw = result?.rawUrl;
+      if (raw != null && raw.isNotEmpty) {
+        target = raw;
+        headers = result?.rawHeaders ?? const {};
+      }
+    }
+    if (target == null) return false;
+    _proxyFallbackDone = true;
+    _fastPlayFallback = null;
+    final pos = kernel.positionInMilliseconds ~/ 1000;
+    final speed = kernel.basePlaybackSpeed;
+    final wasPlaying = kernel.playerStatus.value.isPlaying ||
+        _userWantsPlaying;
+    SmartDialog.showToast('代理播放失败，已回退直连重试');
+    unawaited(_startPlay(
+      target,
+      headers,
+      seekSeconds: pos,
+      speed: speed,
+      autoplay: wasPlaying,
+      silent: true,
+      bypassFastPlay: true,
+    ));
+    return true;
+  }
+
   /// 代理播放防污染自愈（2026-09-12）：内核报 dataStatus=error 且本集
-  /// 携带改写前的原始直链时，直连重试一次——代理端点失效不再扩散
-  /// 成「全部视频无法播」。resolving=true 说明是新一轮编排，忽略旧错误。
-  /// rawUrl 由 applyProxy/applyFixAd 改写时携带（非改写结果恒 null），
-  /// raw 非空即自愈——不再依赖单一开关判定（fixad 与代理模板独立开关）
+  /// 携带改写前的原始直链/极速播放代理目标时，直连重试一次——代理端点
+  /// 失效不再扩散成「全部视频无法播」。resolving=true 说明是新一轮编排，
+  /// 忽略旧错误。rawUrl 由 applyProxy/applyFixAd 改写时携带（非改写结果
+  /// 恒 null）；极速播放走内置/外部代理时由 _fastPlayFallback 记录。
   void _onDataStatusChanged(DataStatus ds) {
     if (ds != DataStatus.error || resolving.value) {
       return;
     }
-    if (!_proxyFallbackDone) {
-      final result = currentPlayResult.value;
-      final raw = result?.rawUrl;
-      if (raw != null && raw.isNotEmpty) {
-        _proxyFallbackDone = true;
-        SmartDialog.showToast('代理播放失败，已回退直连重试');
-        unawaited(_startPlay(raw, result?.rawHeaders ?? const {}));
-        return;
-      }
-    }
+    if (_fallbackToDirectOnce()) return;
     // 显式 init.error 也走降级状态机（§5.1 watchdog「或 init.error」分支；
     // 代际校验在 _handlePlayStall 内置，已耗尽态幂等短路）
     unawaited(_handlePlayStall(_playSeq, 'init.error'));
@@ -2300,6 +3013,13 @@ class DetailController extends GetxController {
         if (next != null) {
           SmartDialog.showToast('已自动连播下一集');
           playEpisode(lineIndex.value, next);
+        } else if (_mergeMode &&
+            !mergeFailed.value &&
+            (_mergeHasMore || mergeLoading.value)) {
+          // 合并播放跨批续播：当前条目已播完但后续页还在路上，等新条目
+          // 到达后自动接着播，不误报「播放完毕」
+          _mergeAutoNextWaiting = true;
+          SmartDialog.showToast('正在加载后续条目…');
         } else if (repeatMode.value == PlayRepeatMode.listLoop &&
             playSequence().isNotEmpty) {
           SmartDialog.showToast('列表循环，从头播放');
@@ -2350,6 +3070,7 @@ class DetailController extends GetxController {
     _entryVodId = next.vodId; // 入口 id 随片更新（下一跳查表用）
     // 清弹幕状态：防旧片残留渲染
     _danmakuPicked = null;
+    stopLiveDanmaku();
     danmaku.clear();
     danmakuHasItems.value = false;
     danmakuCandidates.clear();
@@ -2442,8 +3163,10 @@ class DetailController extends GetxController {
   /// merge 模式下当前播放条目的 vodId（历史恢复稳定锚点，docs/t4/MERGE-LIST-DESIGN.md）；
   /// 非 merge / 越界返回 null
   String? get _currentMergeVodId {
-    if (!_mergeMode) return null;
-    final eps = lines[lineIndex.value].episodes;
+    if (!_mergeMode || lines.isEmpty) return null;
+    final li = lineIndex.value;
+    if (li < 0 || li >= lines.length) return null;
+    final eps = lines[li].episodes;
     if (episodeIndex.value < 0 || episodeIndex.value >= eps.length) return null;
     return eps[episodeIndex.value].url;
   }
@@ -2610,8 +3333,11 @@ class DetailController extends GetxController {
     final ep = line == null || line.episodes.isEmpty
         ? null
         : line.episodes[episodeIndex.value.clamp(0, line.episodes.length - 1)];
-    final name = stripNameHtml(vod.vodName);
-    final text = ep == null ? '$name\n$url' : '$name ${ep.name}\n$url';
+    final name = stripNameHtml(displayVodName);
+    final title = _mergeMode && ep != null
+        ? formatOsdEpisodeTitle(name, episodeIndex.value + 1)
+        : (ep == null ? name : '$name ${ep.name}');
+    final text = '$title\n$url';
     await SharePlus.instance.share(ShareParams(text: text));
   }
 
@@ -2628,8 +3354,9 @@ class DetailController extends GetxController {
       PipService.pipViewBuilder = () => buildKernelView(
             kernel,
             KernelViewConfig(
-              title: stripNameHtml(vod.vodName),
-              coverUrl: vod.vodPic,
+              title: stripNameHtml(displayVodName),
+              osdTitleBuilder: () => osdTitle,
+              coverUrl: displayVodPic,
               onPrevEpisode: playPrev,
               onNextEpisode: playNext,
               onSwipeEpisode: (up) => swipeSwitchEpisode(up: up),
@@ -2837,7 +3564,12 @@ class DetailController extends GetxController {
     // 先置退出代际再停播放：防在飞播放链（解析/嗅探/降级 rebuild）迟到
     // 的 _startPlay 复活播放（见 _closed 注释）
     _closed = true;
+    // 合并补页在飞请求作废：防退出后回包刷新 Rx/触发续播
+    _mergeLoadGen++;
+    _mergeAutoNextWaiting = false;
+    mergeLoading.value = false;
     _record();
+    stopLiveDanmaku(); // 实时弹幕订阅随页退出清理（socket/退避计时器）
     _disarmFirstFrameWatch(); // 宿主销毁：在飞 watchdog 一并取消
     _dsWorker?.dispose();
     _musicIndexWorker?.dispose();

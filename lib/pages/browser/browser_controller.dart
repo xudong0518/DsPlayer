@@ -11,6 +11,7 @@ import 'package:ds_player/pages/browser/browser_data_controller.dart';
 import 'package:ds_player/pages/browser/browser_find_controller.dart';
 import 'package:ds_player/pages/browser/browser_state.dart';
 import 'package:ds_player/services/browser/browser_limits.dart';
+import 'package:ds_player/services/browser/browser_sniff.dart';
 import 'package:ds_player/services/browser_prefs.dart';
 import 'package:ds_player/services/browser/browser_session.dart';
 import 'package:ds_player/services/browser/search_engines.dart';
@@ -47,6 +48,12 @@ class BrowserController extends GetxController
   final overlay = BrowserOverlay.none.obs;
   final addressFocusSignal = 0.obs;
   final linkUrl = ''.obs;
+
+  /// 自动嗅探开关变更信号（实验室卡片开关调用 [notifyAutoSniffChanged]；
+  /// 工具栏/各标签宿主监听它刷新按钮与钩子注入态）
+  final sniffRevision = 0.obs;
+
+  void notifyAutoSniffChanged() => sniffRevision.value++;
 
   /// 地址栏提交回调（AddressBar 挂载时注册；自动化 `homeweb.go` 走这里）
   VoidCallback? addressSubmit;
@@ -292,6 +299,7 @@ class BrowserController extends GetxController
   void _navigate(BrowserTabRuntime tab, String url) {
     final target = url.trim();
     if (target.isEmpty) return;
+    if (tab.sniffHits.isNotEmpty) tab.sniffHits.clear();
     tab.url.value = target;
     tab.initialUrl = target;
     tab.hasWebView.value = true;
@@ -356,6 +364,7 @@ class BrowserController extends GetxController
     }
     t.controller?.stopLoading();
     _pauseMedia(t);
+    if (t.sniffHits.isNotEmpty) t.sniffHits.clear();
     t.url.value = '';
     t.title.value = '';
     t.failed.value = false;
@@ -398,6 +407,14 @@ class BrowserController extends GetxController
     tab.errorText.value = '';
     tab.isLoading.value = true;
     tab.progress.value = 0;
+    // 新文档开始：旧页候选作废（页面内脚本随后重新上报）
+    if (tab.sniffHits.isNotEmpty) tab.sniffHits.clear();
+  }
+
+  /// 自动嗅探候选上报（BrowserTabHost 的 console 钩子解析后调用）：
+  /// 去重 + 限长写入标签态，驱动工具栏数字红点
+  void onSniffCandidates(BrowserTabRuntime tab, Iterable<String> candidates) {
+    syncBrowserSniffHits(tab.sniffHits, candidates);
   }
 
   void onProgress(BrowserTabRuntime tab, int progress) {

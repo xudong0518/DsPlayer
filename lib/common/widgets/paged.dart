@@ -27,7 +27,10 @@ abstract class PagedController<T extends Object> extends GetxController {
   final list = <T>[].obs;
 
   bool hasNext = false;
-  bool _loadingMore = false;
+
+  /// 当前代际是否有翻页请求在飞（记代数而非布尔：旧分类在飞的请求不得
+  /// 阻塞新分类翻页，也不得在返回时清掉新请求的 loading 态）
+  int? _loadingMoreSeq;
   int _page = 1;
 
   /// 触底加载状态：0 空闲 / 1 加载中 / 2 失败（失败可点 footer 重试，分页不判死）
@@ -102,7 +105,7 @@ abstract class PagedController<T extends Object> extends GetxController {
   /// 首屏补齐开关（子类可覆写关闭；测试控制器用）
   bool get autoFillOnFirstScreen => true;
 
-  bool _autoFilling = false;
+  int? _autoFillSeq;
 
   /// 请求代数：切分类/筛选/换源触发新 reload 时自增，慢的旧响应回来
   /// 比对不匹配即丢弃——否则旧响应会覆盖新列表（快速连点分类竞态）
@@ -110,13 +113,16 @@ abstract class PagedController<T extends Object> extends GetxController {
 
   /// 刷新到第 1 页；失败置 error（UI 显示重试）。
   Future<void> reload() async {
+    // 先推进代数：即使本次被 precheck 拦下也要让在飞的旧分类响应作废，
+    // 否则旧请求迟到会覆盖错误态/新语境
+    final seq = ++_reloadSeq;
     final hint = precheck();
     if (hint != null) {
       loading.value = false;
       error.value = hint;
+      loadMoreState.value = 0;
       return;
     }
-    final seq = ++_reloadSeq;
     loading.value = true;
     error.value = '';
     loadMoreState.value = 0;
@@ -145,12 +151,16 @@ abstract class PagedController<T extends Object> extends GetxController {
   /// 只有几条，由 hasNext 终止自然停下。翻页失败即停（footer 可手动重试）。
   /// [seq] 为发起本次补齐的 reload 代数，期间再触发 reload 则中止补齐。
   Future<void> _autoFillIfNeeded(int seq) async {
-    if (_autoFilling || !autoFillOnFirstScreen) return;
-    _autoFilling = true;
+    if (!autoFillOnFirstScreen) return;
+    // 按代际隔离：旧分类的补齐循环不得阻塞新分类，也不得在退出时把
+    // 新分类的补齐标记清掉
+    if (_autoFillSeq == seq) return;
+    _autoFillSeq = seq;
     var pages = 0;
     try {
       while (!isClosed &&
           seq == _reloadSeq &&
+          _autoFillSeq == seq &&
           list.length < minFirstScreen &&
           hasNext &&
           pages < _maxAutoFillPages) {
@@ -158,6 +168,7 @@ abstract class PagedController<T extends Object> extends GetxController {
         await loadMore(expectedSeq: seq);
         // 失败（置 2）、代数过期或零进展：停止补齐，避免死循环请求
         if (seq != _reloadSeq ||
+            _autoFillSeq != seq ||
             loadMoreState.value == 2 ||
             list.length == before) {
           break;
@@ -165,30 +176,34 @@ abstract class PagedController<T extends Object> extends GetxController {
         pages++;
       }
     } finally {
-      _autoFilling = false;
+      if (_autoFillSeq == seq) _autoFillSeq = null;
     }
   }
 
   /// 触底加载下一页。脏源自防御（docs/ui/VOD-PAGING-DESIGN.md）：
   /// - 空页 / 新页零新增（重复页、恒回第一页）→ 判定翻页到底；
   /// - 失败不再判死：置 [loadMoreState]=2，由 footer 重试恢复，已加载内容保持。
-  /// [expectedSeq] 供补齐循环校验代数（null = 用户触底触发，不校验）。
+  /// [expectedSeq] 可显式指定调用方所在代数（null = 当前代数）。
+  /// 无论是否传参，响应/异常/收尾一律按**发起时**的代数校验：切分类或
+  /// 换源后旧分类在飞的翻页结果直接丢弃，不污染新列表。
   Future<void> loadMore({int? expectedSeq}) async {
+    if (expectedSeq != null && expectedSeq != _reloadSeq) return;
+    final seq = _reloadSeq;
     // 失败态（2）也拦：LoadMoreGate 在空/短列表恒触底（maxScrollExtent≈0），
     // 失败后放行自动触发就是无限循环（2026-09-25 真机搜索 932 连呼实锤）；
     // 恢复只走 [retryLoadMore] 显式复位
-    if (_loadingMore ||
+    if (_loadingMoreSeq == seq ||
         !hasNext ||
         loading.value ||
         loadMoreState.value != 0) {
       return;
     }
-    _loadingMore = true;
+    _loadingMoreSeq = seq;
     loadMoreState.value = 1;
     try {
       final res = await fetchPage(_page + 1);
       // fetchPage await 期间可能已切分类/筛选（代数过期）：丢弃，不污染新列表
-      if (expectedSeq != null && _reloadSeq != expectedSeq) return;
+      if (_reloadSeq != seq) return;
       if (res.items.isEmpty) {
         hasNext = false;
         loadMoreState.value = 0;
@@ -207,10 +222,10 @@ abstract class PagedController<T extends Object> extends GetxController {
       _page++;
       loadMoreState.value = 0;
     } catch (_) {
-      if (expectedSeq != null && _reloadSeq != expectedSeq) return;
+      if (_reloadSeq != seq) return;
       loadMoreState.value = 2;
     } finally {
-      _loadingMore = false;
+      if (_loadingMoreSeq == seq) _loadingMoreSeq = null;
     }
   }
 

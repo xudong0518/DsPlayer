@@ -17,6 +17,8 @@ enum BrowserOverlay {
   find,
   linkMenu,
   clearData,
+  /// 自动嗅探结果面板（工具栏数字红点点开）
+  sniff,
 }
 
 /// 单个标签的运行态（L1 内部 + L2 只读）
@@ -62,6 +64,10 @@ class BrowserTabRuntime {
 
   /// 是否已需要创建 WebView（空白标签 = 起始页，不建空 WebView）
   final RxBool hasWebView;
+
+  /// 自动嗅探候选（按发现顺序，去重、上限 browserSniffHitCap）：
+  /// 工具栏数字红点与嗅探结果面板读它；导航/开关关闭时清空
+  final RxList<String> sniffHits = <String>[].obs;
 
   iaw.InAppWebViewController? controller;
   iaw.FindInteractionController? find;

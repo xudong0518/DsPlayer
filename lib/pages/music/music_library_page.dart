@@ -289,9 +289,9 @@ class _MusicLibraryPageState extends State<MusicLibraryPage> {
       showBadge: false,
       borderRadius: 12,
       descendantsFocusable: true,
-      onLongPressActivate: () => _confirmRemove(context, t),
+      onLongPressActivate: () => _trackActions(context, t),
       child: GestureDetector(
-        onLongPress: () => _confirmRemove(context, t),
+        onLongPress: () => _trackActions(context, t),
         child: _trackCardShell(
           isCur: isCur,
           broken: t.broken,
@@ -604,6 +604,46 @@ class _MusicLibraryPageState extends State<MusicLibraryPage> {
   }
 
   // ============ 收藏分区确认弹窗（现状保留）============
+
+  /// 长按曲目动作面板（v1.3.9 队列精修）：加入队列 / 设为下一首 / 移除收藏。
+  /// 队列空时「加入队列」直接开播（见 MusicController.queueAppend）。
+  void _trackActions(BuildContext context, MusicTrack t) {
+    final c = MusicController.to;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: Text(
+          t.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 15),
+        ),
+        children: [
+          SimpleDialogOption(
+            onPressed: () {
+              Navigator.pop(ctx);
+              c.queueAppend(t);
+            },
+            child: const Text('加入队列'),
+          ),
+          SimpleDialogOption(
+            onPressed: () {
+              Navigator.pop(ctx);
+              c.queuePlayNext(t);
+            },
+            child: const Text('设为下一首'),
+          ),
+          SimpleDialogOption(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _confirmRemove(context, t);
+            },
+            child: const Text('移除收藏'),
+          ),
+        ],
+      ),
+    );
+  }
 
   void _confirmRemove(BuildContext context, MusicTrack t) {
     showDialog<void>(

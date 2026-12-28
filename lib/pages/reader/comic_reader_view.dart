@@ -18,6 +18,7 @@ import 'package:ds_player/plugin/player_kernel/utils/fullscreen.dart'
     show recoverSystemBarsToShellDefault;
 import 'package:ds_player/utils/local_path.dart';
 import 'package:ds_player/services/media/image_cache.dart';
+import 'package:ds_player/services/profile/growth_tracker.dart';
 import 'package:ds_player/services/automation/ui_actions.dart';
 import 'package:ds_player/utils/app_colors.dart';
 import 'package:ds_player/utils/platform_utils.dart';
@@ -129,6 +130,8 @@ class _ComicReaderViewState extends State<ComicReaderView>
     // 重挂（切集 resolving 原位替换）时清掉上一实例的让位信号：新实例
     // chrome 恒收起，残留 true 会让详情页 BACK 白让一次位
     _reader.previewChromeVisible = false;
+    // 本机成长记录：漫画阅读页时长归「漫画阅读」
+    GrowthTracker.instance.pushScene(GrowthScene.comic);
     // TV 内嵌态焦点抢占（与小说版同款三段重试，四期）：autofocus 不抢占
     // 已有焦点，且单次 postFrame 会被 route scope 压回，覆盖全部挂载时序。
     // 抢占限「焦点真空」（九期实锤：切集 resolving 播放区原位替换致本
@@ -160,6 +163,7 @@ class _ComicReaderViewState extends State<ComicReaderView>
 
   @override
   void dispose() {
+    GrowthTracker.instance.popScene(GrowthScene.comic);
     UiActions.unbindOwner('comic');
     for (final t in _pagePrefetch.values) {
       t.cancel();

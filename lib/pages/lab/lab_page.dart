@@ -1,8 +1,12 @@
 import 'dart:async' show unawaited;
 import 'dart:io' show Platform;
 
+import 'package:ds_player/app/catalog.dart' show ProCatalog;
 import 'package:ds_player/common/widgets/clearable_text_field.dart';
+import 'package:ds_player/pages/browser/browser_controller.dart'
+    show BrowserController;
 import 'package:ds_player/pages/lab/lab_sniff_page.dart' show LabSniffPageArgs;
+import 'package:ds_player/pages/shell/shell_page.dart' show ShellController;
 import 'package:ds_player/pages/sniff/sniff_runner.dart'
     show SniffRunner, SniffOutcome;
 import 'package:ds_player/pages/vod/widgets/push_sheet.dart'
@@ -18,18 +22,26 @@ import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 实验室（2026-10-13 用户需求）：孵化中功能的收口页——
-/// ① 编程测试（自「我的」页迁入，TV 拦截随迁）；
-/// ② Linux 沙盒（PRoot，Android 专用，沙盒环境安装/快速命令/服务注册）；
-/// ③ py 源管理（2026-10-20 用户需求：自「我的」页迁入，孵化能力收口）；
-/// ④ 壳转 T4 服务（选中源打包成标准 T4 接口）；
-/// ⑤ 嗅探测试（输入任意网址跑全链嗅探提取直链，直链可直接「播放」——
-/// 取巧复用点播页推送链 pushContentViaAgent：push_agent 源直达详情页自动播）。
+/// ① 浏览器自动嗅探（v1.3.10 对照：开关 + 网址直达首页浏览器自动嗅探，
+///    嗅到候选工具栏亮数字红点，可推送播放）；
+/// ② 源代理设置（v1.3.10 对照：Clash 订阅添加/切换 + 源白名单分流）；
+/// ③ 朗读音色包（v1.3.10 对照：内置微软 Edge 精选音色批量导入 + 已有包管理）；
+/// ④ 网盘管理（v1.3.10 对照：内置网盘 17 家登录/分享接管 + 自建网盘
+///    WebDAV / Alist / Emby 三协议账号添加与连接测试）；
+/// ⑤ 编程测试（自「我的」页迁入，TV 拦截随迁）；
+/// ⑥ Linux 沙盒（PRoot，Android 专用，沙盒环境安装/快速命令/服务注册）；
+/// ⑦ py 源管理（2026-10-20 用户需求：自「我的」页迁入，孵化能力收口）；
+/// ⑧ 壳转 T4 服务（选中源打包成标准 T4 接口）；
+/// ⑨ 嗅探测试（输入任意网址跑全链嗅探提取直链，直链可直接「播放」——
+///    取巧复用点播页推送链 pushContentViaAgent：push_agent 源直达详情页自动播）。
 /// 卡片顺序由用户拍板定稿（2026-10-20）：编程测试→Linux 沙盒→py 源管理
-/// →壳转 T4→嗅探测试。
+/// →壳转 T4→嗅探测试；v1.3.10 对照新增三张卡置顶（自动嗅探/源代理/音色包），
+/// 网盘管理按用户要求（2026-12-24）移到实验室最下面。
 /// 本页同时作为常驻底部导航 tab（`showLabTab`，默认关）与路由页
 /// `Routes.lab` 存在——tab 形态下由壳提供底栏，路由形态下自带 AppBar 返回。
-/// UiActions id：lab.sniff / lab.playground / lab.sandbox / lab.pysources /
-/// lab.t4
+/// UiActions id：lab.autosniff / lab.autosniff.toggle / lab.proxy /
+/// lab.voicepack / lab.pan / lab.sniff / lab.playground / lab.sandbox /
+/// lab.pysources / lab.t4
 class LabPage extends StatefulWidget {
   const LabPage({super.key});
 
@@ -39,6 +51,9 @@ class LabPage extends StatefulWidget {
 
 class _LabPageState extends State<LabPage> {
   final _urlCtrl = TextEditingController();
+
+  /// 浏览器自动嗅探卡的网址输入（与下方「嗅探测试」互不干扰）
+  final _browserUrlCtrl = TextEditingController();
   bool _sniffing = false;
   SniffOutcome? _outcome;
 
@@ -47,10 +62,18 @@ class _LabPageState extends State<LabPage> {
   /// （应对站长给播放器加密、必须真人点击才加载流的站）
   bool _foreground = Pref.labSniffForeground;
 
+  /// 浏览器自动嗅探总开关（v1.3.10 对照；与 Pref 双写）
+  bool _autoSniff = Pref.browserAutoSniff;
+
   @override
   void initState() {
     super.initState();
     UiActions.bindScope('lab', {
+      'lab.autosniff': _startBrowserSniff,
+      'lab.autosniff.toggle': () => _setAutoSniff(!_autoSniff),
+      'lab.proxy': _openSourceProxy,
+      'lab.voicepack': _openVoicePack,
+      'lab.pan': _openPanManage,
       'lab.sniff': _startSniff,
       'lab.sniff.foreground': () => _setForeground(true),
       'lab.sniff.background': () => _setForeground(false),
@@ -66,6 +89,7 @@ class _LabPageState extends State<LabPage> {
         final text = clip?.text?.trim() ?? '';
         if (text.startsWith('http://') || text.startsWith('https://')) {
           _urlCtrl.text = text;
+          _browserUrlCtrl.text = text;
         }
       } catch (_) {}
     }();
@@ -75,8 +99,71 @@ class _LabPageState extends State<LabPage> {
   void dispose() {
     UiActions.unbindOwner('lab');
     _urlCtrl.dispose();
+    _browserUrlCtrl.dispose();
     super.dispose();
   }
+
+  /// 切换浏览器自动嗅探开关并落盘（通知已挂载的首页浏览器即时刷新）
+  void _setAutoSniff(bool v) {
+    if (_autoSniff == v) return;
+    setState(() => _autoSniff = v);
+    unawaited(Pref.setBrowserAutoSniff(v));
+    if (Get.isRegistered<BrowserController>()) {
+      Get.find<BrowserController>().notifyAutoSniffChanged();
+    }
+    SmartDialog.showToast(v ? '已开启浏览器自动嗅探' : '已关闭浏览器自动嗅探');
+  }
+
+  /// 浏览器自动嗅探：网址交给首页浏览器打开（必要时切到浏览器模式与首页
+  /// tab），自动嗅探钩子在页面里运行，嗅到候选工具栏亮数字红点
+  Future<void> _startBrowserSniff() async {
+    final url = _browserUrlCtrl.text.trim();
+    if (url.isEmpty) {
+      SmartDialog.showToast('请先输入网址');
+      return;
+    }
+    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+      SmartDialog.showToast('请输入完整网址（http/https）');
+      return;
+    }
+    if (!Pref.browserAutoSniff) {
+      if (mounted) setState(() => _autoSniff = true);
+      await Pref.setBrowserAutoSniff(true);
+      if (Get.isRegistered<BrowserController>()) {
+        Get.find<BrowserController>().notifyAutoSniffChanged();
+      }
+    }
+    // 自动嗅探挂在首页浏览器上：首页不是浏览器模式时自动切换
+    ProCatalog.setHomeSourceMode(ProCatalog.homeSourceModeBrowser);
+    final browser = Get.isRegistered<BrowserController>()
+        ? Get.find<BrowserController>()
+        : Get.put(BrowserController(), permanent: true);
+    // 新标签打开目标页（标签满则回退当前标签）
+    if (browser.newTab(url: url, activate: true) == null) {
+      browser.openInCurrentTab(url);
+    }
+    if (Get.isRegistered<ShellController>()) {
+      final shell = ShellController.to;
+      if (!shell.showHomeTab.value) {
+        shell.showHomeTab.value = true;
+        Pref.showHomeTab = true;
+      }
+      // 压栈路由形态的实验室页先退回壳根路由，否则切 tab 看不到首页
+      Get.until((route) => route.isFirst);
+      shell.switchToId('nav.home');
+      if (mounted) {
+        SmartDialog.showToast('已打开首页浏览器，嗅到资源将亮数字红点');
+      }
+    } else {
+      Get.until((route) => route.isFirst);
+    }
+  }
+
+  void _openSourceProxy() => Get.toNamed<void>(Routes.sourceProxy);
+
+  void _openVoicePack() => Get.toNamed<void>(Routes.voicePack);
+
+  void _openPanManage() => Get.toNamed<void>(Routes.panManage);
 
   /// 切换嗅探模式并落盘（重进实验室页保持用户上次选择）
   void _setForeground(bool fg) {
@@ -169,8 +256,15 @@ class _LabPageState extends State<LabPage> {
         children: [
           _banner(cs),
           const SizedBox(height: 8),
+          // v1.3.10 对照新增：浏览器自动嗅探 → 源代理设置 → 朗读音色包
+          _autoSniffCard(cs),
+          const SizedBox(height: 8),
+          _proxyCard(cs),
+          const SizedBox(height: 8),
+          _voicePackCard(cs),
+          const SizedBox(height: 8),
           // 卡片顺序用户拍板定稿（2026-10-20）：编程测试 → Linux 沙盒 →
-          // py 源管理 → 壳转 T4 → 嗅探测试
+          // py 源管理 → 壳转 T4 → 嗅探测试 → 网盘管理（置底）
           _playgroundCard(cs),
           if (Platform.isAndroid) ...[
             const SizedBox(height: 8),
@@ -183,6 +277,8 @@ class _LabPageState extends State<LabPage> {
           _stubCard(cs),
           const SizedBox(height: 8),
           _sniffCard(context, cs),
+          const SizedBox(height: 8),
+          _panCard(cs),
         ],
       ),
     );
@@ -234,6 +330,156 @@ class _LabPageState extends State<LabPage> {
           ),
         ],
       ],
+    );
+  }
+
+  /// ① 浏览器自动嗅探（v1.3.10 对照）：总开关 + 网址 → 首页浏览器嗅探
+  Widget _autoSniffCard(ColorScheme cs) {
+    return _card(
+      cs,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.travel_explore, size: 20, color: cs.primary),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  '浏览器自动嗅探',
+                  style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
+                ),
+              ),
+              Switch(
+                value: _autoSniff,
+                onChanged: _setAutoSniff,
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '访问网页时自动嗅探媒体资源，嗅到后显示数字红点，可推送播放（首页浏览器）',
+            style: TextStyle(fontSize: 11, color: cs.outline),
+          ),
+          const SizedBox(height: 10),
+          ClearableTextField(
+            controller: _browserUrlCtrl,
+            keyboardType: TextInputType.url,
+            textInputAction: TextInputAction.go,
+            onSubmitted: (_) => _startBrowserSniff(),
+            style: const TextStyle(fontSize: 12.5),
+            decoration: const InputDecoration(
+              isDense: true,
+              hintText: 'https://…（目标网页地址）',
+              contentPadding:
+                  EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            height: 40,
+            child: FilledButton.icon(
+              onPressed: _startBrowserSniff,
+              icon: const Icon(Icons.radar, size: 18),
+              label: const Text('开始嗅探'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// ② 源代理设置（v1.3.10 对照）：Clash 订阅 + 源白名单分流
+  Widget _proxyCard(ColorScheme cs) {
+    return _card(
+      cs,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _cardTitle(Icons.alt_route, '源代理设置', cs),
+          const SizedBox(height: 4),
+          Text(
+            'clash 订阅添加/切换（免手动编辑配置文件）；白名单管理哪些源走代理'
+            '——本机 drpyS 源按源分流、远程接口源走正向代理',
+            style: TextStyle(fontSize: 11, color: cs.outline),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            height: 36,
+            child: FilledButton.tonalIcon(
+              onPressed: _openSourceProxy,
+              icon: const Icon(Icons.arrow_forward, size: 16),
+              label: const Text('进入源代理设置',
+                  style: TextStyle(fontSize: 12.5)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// ③ 朗读音色包（v1.3.10 对照）：内置 Edge 精选音色批量导入 + 已有包管理
+  Widget _voicePackCard(ColorScheme cs) {
+    return _card(
+      cs,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _cardTitle(Icons.record_voice_over_outlined, '朗读音色包', cs,
+              badge: '新'),
+          const SizedBox(height: 4),
+          Text(
+            '内置微软 Edge 精选音色，勾选即批量导入（配「Edge 朗读 TTS」服务'
+            '即可离线听书）；已有包集中启用/编辑/删除',
+            style: TextStyle(fontSize: 11, color: cs.outline),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            height: 36,
+            child: FilledButton.tonalIcon(
+              onPressed: _openVoicePack,
+              icon: const Icon(Icons.arrow_forward, size: 16),
+              label: const Text('进入朗读音色包',
+                  style: TextStyle(fontSize: 12.5)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// ④ 网盘管理（v1.3.10 对照）：内置网盘 17 家登录/分享接管 +
+  /// 自建网盘 WebDAV / Alist / Emby 账号管理
+  Widget _panCard(ColorScheme cs) {
+    return _card(
+      cs,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _cardTitle(Icons.cloud_queue, '网盘管理', cs, badge: '新'),
+          const SizedBox(height: 4),
+          Text(
+            '内置网盘 17 家登录与分享接管；自建 WebDAV / Alist / Emby '
+            '账号添加与连接测试，保存即生成可浏览的网盘源',
+            style: TextStyle(fontSize: 11, color: cs.outline),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            height: 36,
+            child: FilledButton.tonalIcon(
+              onPressed: _openPanManage,
+              icon: const Icon(Icons.arrow_forward, size: 16),
+              label: const Text('进入网盘管理',
+                  style: TextStyle(fontSize: 12.5)),
+            ),
+          ),
+        ],
+      ),
     );
   }
 

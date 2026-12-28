@@ -1,8 +1,8 @@
 {
   "name": "DsPlayer IJK 内核",
   "kind": "ijk-kernel",
-  "pluginVersion": "1.0.2",
+  "pluginVersion": "1.2.0",
   "component": "ijk",
-  "componentVersion": "0.8.8-n4.3-gsy13.2.1",
+  "componentVersion": "0.8.8-n6.1.7-gsy15.0.0-bytevc2",
   "installMode": "apk"
 }

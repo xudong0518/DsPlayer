@@ -41,6 +41,8 @@ class ClearableTextField extends StatefulWidget {
     this.enableInteractiveSelection,
     this.contextMenuBuilder,
     this.clearTooltip = '清除',
+    this.clearIconColor,
+    this.clearIconSize,
     this.tvKeyboard,
   });
 
@@ -93,6 +95,10 @@ class ClearableTextField extends StatefulWidget {
   /// 清除按钮的长按提示；null = 不包 Tooltip（悬浮日志窗宿主内 Tooltip
   /// 的 ticker/Overlay 链不稳，真机实锤，传 null 规避）
   final String? clearTooltip;
+
+  /// 清除按钮着色/尺寸（null = 主题 onSurfaceVariant / 16）
+  final Color? clearIconColor;
+  final double? clearIconSize;
 
   /// TV 自绘键盘接管（docs/ui/TV-FOCUS-FIX-DESIGN.md §三.2b，TV 六问题
   /// #3 根修）：null = 自动——`isTvKeyboardSemantics` 时组件内部 readOnly
@@ -175,8 +181,12 @@ class _ClearableTextFieldState extends State<ClearableTextField> {
       } else {
         final clearBtn = IconButton(
           onPressed: _clear,
-          icon: const Icon(Icons.cancel_rounded, size: 16),
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
+          icon: Icon(
+            Icons.cancel_rounded,
+            size: widget.clearIconSize ?? 16,
+          ),
+          color: widget.clearIconColor ??
+              Theme.of(context).colorScheme.onSurfaceVariant,
           tooltip: widget.clearTooltip,
           constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
           padding: EdgeInsets.zero,

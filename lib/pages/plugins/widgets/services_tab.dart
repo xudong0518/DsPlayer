@@ -693,6 +693,9 @@ class _ServicesTabState extends State<ServicesTab>
       await ServiceManager.stop(c.id);
     } catch (_) {}
     await ServiceManager.remove(c.id);
+    // 删掉网盘驱动服务配置后，已打开的网盘管理页立刻回到「只有自建网盘」
+    // 形态（对照图2），不必等下次进页或 App 回前台复检。
+    UiActions.invoke('pan.manage.refresh');
     SmartDialog.showToast('已删除');
     if (mounted) setState(() {});
   }

@@ -7,11 +7,14 @@ library;
 import 'package:ds_player/pages/browser/browser_controller.dart';
 import 'package:ds_player/pages/browser/widgets/bookmarks_history_page.dart';
 import 'package:ds_player/pages/browser/widgets/browser_menu_sheet.dart';
+import 'package:ds_player/pages/browser/widgets/browser_sniff_sheet.dart';
 import 'package:ds_player/pages/browser/widgets/clear_data_dialog.dart';
 import 'package:ds_player/pages/browser/widgets/download_confirm_dialog.dart';
 import 'package:ds_player/pages/browser/widgets/engine_picker_sheet.dart';
 import 'package:ds_player/pages/browser/widgets/link_context_sheet.dart';
 import 'package:ds_player/pages/browser/widgets/tab_panel.dart';
+import 'package:ds_player/pages/vod/widgets/push_sheet.dart'
+    show pushContentViaAgent;
 import 'package:ds_player/common/widgets/app_sheet.dart';
 import 'package:ds_player/router/app_pages.dart';
 import 'package:ds_player/services/browser_prefs.dart';
@@ -108,6 +111,7 @@ mixin BrowserPageActions<T extends StatefulWidget> on State<T> {
       'homeweb.menu': openMenu,
       'homeweb.find': c.startFind,
       'homeweb.bookmark': toggleBookmark,
+      'homeweb.sniff': openSniffHits,
       'homeweb.desktop': c.toggleDesktopForCurrent,
       'homeweb.engine': () => showEnginePickerSheet(context, c),
       'homeweb.bookmarks': () => openData(BrowserDataTab.bookmarks),
@@ -196,6 +200,24 @@ mixin BrowserPageActions<T extends StatefulWidget> on State<T> {
   void openBookmarks() => openData(BrowserDataTab.bookmarks);
 
   void openHistory() => openData(BrowserDataTab.history);
+
+  /// 自动嗅探结果面板（工具栏雷达键/数字红点）：面板内选「推送」后经
+  /// push_agent 源直达播放；关闭面板再跳转避免弹层被压在详情页下
+  Future<void> openSniffHits() async {
+    final c = browserController;
+    final tab = c.activeTab;
+    if (tab == null) return;
+    c.openOverlay(BrowserOverlay.sniff);
+    final picked = await showAppSheetBox<String>(
+      context,
+      builder: (_) => BrowserSniffSheet(controller: c, tab: tab),
+    );
+    c.closeOverlay();
+    if (!mounted) return;
+    if (picked != null && picked.isNotEmpty) {
+      pushContentViaAgent(picked);
+    }
+  }
 
   void openLinkSheet(String url) {
     final c = browserController;

@@ -7,8 +7,10 @@ import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart' show Obx;
 
 import 'package:ds_player/common/widgets/app_sheet.dart';
+import 'package:ds_player/models/common/fast_play_backend.dart';
 import 'package:ds_player/common/widgets/side_panel.dart';
 import 'package:ds_player/pages/detail/binge_mode.dart' show BingeMode;
+import 'package:ds_player/pages/common/focus/tv_slider.dart';
 import 'package:ds_player/pages/detail/detail_controller.dart';
 import 'package:ds_player/pages/detail/widgets/cover_viewer.dart'
     show saveCoverToGallery;
@@ -144,12 +146,25 @@ Future<void> showPlayerSettingsSheet(
         Navigator.of(context).pop();
         c.setM3u8FixAd(!Pref.m3u8FixAd);
       },
-    // 极速播放（2026-10-17）：tap 即 toggle（mediaProxy 探活失败也允许
-    // 开启——播放侧静默回直连，装好插件下次起播自然生效）
+    // 极速播放三档（对齐 1.4.1）：tap 循环 普通→内置→外部Go；
+    // 分档 id 直达；并发/分块 id 步进调整（只对本次播放生效）
     'sheet.fast_play': () {
-      Navigator.of(context).pop();
-      c.setFastPlay(!Pref.fastPlay);
+      const modes = FastPlayMode.values;
+      final next = modes[(modes.indexOf(c.fastPlayMode) + 1) % modes.length];
+      c.setFastPlayMode(next);
     },
+    'sheet.fast_play.normal': () => c.setFastPlayMode(FastPlayMode.normal),
+    'sheet.fast_play.builtin': () => c.setFastPlayMode(FastPlayMode.builtin),
+    'sheet.fast_play.external': () =>
+        c.setFastPlayMode(FastPlayMode.external),
+    'sheet.fast_play.thread_up': () =>
+        c.setFastPlayParams(thread: c.fastPlayThread + 1),
+    'sheet.fast_play.thread_down': () =>
+        c.setFastPlayParams(thread: c.fastPlayThread - 1),
+    'sheet.fast_play.chunk_up': () =>
+        c.setFastPlayParams(chunkMb: c.fastPlayChunkMb + 1),
+    'sheet.fast_play.chunk_down': () =>
+        c.setFastPlayParams(chunkMb: c.fastPlayChunkMb - 1),
     'sheet.reload': () {
       Navigator.of(context).pop();
       SmartDialog.showToast('正在重载');
@@ -382,6 +397,140 @@ Widget _settingsList(
         ],
       );
 
+/// 极速播放面板节（对齐 1.4.1）：三档选择 + 并发/分块就地调整，
+/// 全部只对本次播放生效（会话态在 DetailController），不写全局 Pref；
+/// 全局开关/后端/默认参数在设置页维护。外部 Go 档分块无协议参数，
+/// 滑条禁用并明示，不假装生效。
+List<Widget> _fastPlaySection(
+  BuildContext context,
+  DetailController c,
+  StateSetter setState,
+) {
+  final mode = c.fastPlayMode;
+  final thread = c.fastPlayThread;
+  final chunkMb = c.fastPlayChunkMb;
+  Widget paramRow({
+    required String label,
+    required int value,
+    required String valueLabel,
+    required double min,
+    required double max,
+    required bool enabled,
+    required ValueChanged<int> onApply,
+    required ValueChanged<int> onEditing,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(52, 0, 8, 0),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 72,
+            child: Text(label, style: const TextStyle(fontSize: 13)),
+          ),
+          IconButton(
+            icon: const Icon(Icons.remove, size: 18),
+            visualDensity: VisualDensity.compact,
+            onPressed: enabled ? () => onApply(value - 1) : null,
+          ),
+          Expanded(
+            child: TvSlider(
+              value: value.toDouble(),
+              min: min,
+              max: max,
+              divisions: (max - min).toInt(),
+              label: valueLabel,
+              onChanged: enabled
+                  ? (v) {
+                      onEditing(v.round());
+                      setState(() {});
+                    }
+                  : null,
+              onChangeEnd: enabled ? (v) => onApply(v.round()) : null,
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.add, size: 18),
+            visualDensity: VisualDensity.compact,
+            onPressed: enabled ? () => onApply(value + 1) : null,
+          ),
+          SizedBox(
+            width: 52,
+            child: Text(
+              valueLabel,
+              textAlign: TextAlign.end,
+              style: const TextStyle(fontSize: 13),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  return [
+    ListTile(
+      dense: true,
+      leading: const Icon(Icons.speed_outlined, size: 20),
+      title: const Text('极速播放', style: TextStyle(fontSize: 14)),
+      subtitle: Text(
+        switch (mode) {
+          FastPlayMode.normal => '普通直连；切换只对本次播放生效',
+          FastPlayMode.builtin => '内置代理加速（直链分段 + HLS 点播），只对本次生效',
+          FastPlayMode.external =>
+            '外部 Go mediaProxy 加速（需安装并启动服务），只对本次生效',
+        },
+        style: const TextStyle(fontSize: 12),
+      ),
+      trailing: SegmentedButton<FastPlayMode>(
+        showSelectedIcon: false,
+        segments: const [
+          ButtonSegment(value: FastPlayMode.normal, label: Text('普通')),
+          ButtonSegment(value: FastPlayMode.builtin, label: Text('内置')),
+          ButtonSegment(value: FastPlayMode.external, label: Text('外部Go')),
+        ],
+        selected: {mode},
+        onSelectionChanged: (sel) {
+          c.setFastPlayMode(sel.first);
+          setState(() {});
+        },
+      ),
+    ),
+    paramRow(
+      label: '播放并发',
+      value: thread,
+      valueLabel: '$thread 线程',
+      min: 1,
+      max: 16,
+      enabled: mode.enabled,
+      onEditing: (v) => c.fastPlaySessionThread.value = v.clamp(1, 16),
+      onApply: (v) {
+        c.setFastPlayParams(thread: v, forceReload: true);
+        setState(() {});
+      },
+    ),
+    paramRow(
+      label: '分块大小',
+      value: chunkMb,
+      valueLabel: '${chunkMb}MB',
+      min: 1,
+      max: 64,
+      enabled: mode == FastPlayMode.builtin,
+      onEditing: (v) => c.fastPlaySessionChunkMb.value = v.clamp(1, 64),
+      onApply: (v) {
+        c.setFastPlayParams(chunkMb: v, forceReload: true);
+        setState(() {});
+      },
+    ),
+    if (mode == FastPlayMode.external)
+      const Padding(
+        padding: EdgeInsets.fromLTRB(52, 0, 16, 4),
+        child: Text(
+          '外部 Go 不支持分块大小调整，仅并发可调',
+          style: TextStyle(fontSize: 12),
+        ),
+      ),
+  ];
+}
+
 /// 三点面板「字幕轨道」行的状态副标题（选中轨名，关=未挂载）
 String _subtitleActiveLabel(DetailController c) {
   final active = c.subtitle.active.value;
@@ -542,28 +691,47 @@ List<Widget> _sourceSection(
           : null,
     ),
 
-    // 极速播放（2026-10-17 用户需求）：点播直链经 mediaProxy 插件（市场
-    // 「媒体代理服务」）代理加速——起播前 health 探活通过才走（探活失败
-    // 静默直连）；开/关时在播保进度重载。仅点播（电视页不走）。
-    // **m3u8/HLS 清单豁免走源直链**（2026-10-17 用户拍板：清单本身只有
-    // 几 KB 无加速收益，真流量在分片且分片按清单相对地址解析，套代理会
-    // 改基准 → 404）
+    ..._fastPlaySection(context, c, setState),
+
+    // 屏显 OSD 四角常驻（2026-12-24）：与设置页「播放器 → 播放行为」同一
+    // Pref 双入口；播放中改档立即生效（OSD 层每次 build 读 Pref）
     SwitchListTile(
       dense: true,
-      secondary: const Icon(Icons.speed_outlined, size: 20),
-      title: const Text('极速播放', style: TextStyle(fontSize: 14)),
+      secondary: const Icon(Icons.aspect_ratio_outlined, size: 20),
+      title: const Text('屏显信息四角常驻', style: TextStyle(fontSize: 14)),
       subtitle: const Text(
-        '经本地媒体代理加速播放（需 mediaProxy 插件，自动探活）· m3u8/HLS 走源直链',
+        '控制栏隐藏时四角显示标题 / 分辨率 / 播放时间 / 网速',
         style: TextStyle(fontSize: 12),
       ),
-      value: Pref.fastPlay,
+      value: Pref.osdCornerEnabled,
       onChanged: (v) {
-        // 面板先收起（在播触发保进度重载，页面进 resolving 态）
-        Navigator.of(context).pop();
+        Pref.osdCornerEnabled = v;
         setState(() {});
-        c.setFastPlay(v);
       },
     ),
+    if (Pref.osdCornerEnabled)
+      ListTile(
+        dense: true,
+        leading: const Icon(Icons.timer_outlined, size: 20),
+        title: const Text('屏显常驻时长', style: TextStyle(fontSize: 14)),
+        subtitle: const Text(
+          '进播起算，超过档位自动收起',
+          style: TextStyle(fontSize: 12),
+        ),
+        trailing: SegmentedButton<int>(
+          showSelectedIcon: false,
+          segments: const [
+            ButtonSegment(value: 1, label: Text('1分')),
+            ButtonSegment(value: 3, label: Text('3分')),
+            ButtonSegment(value: 5, label: Text('5分')),
+          ],
+          selected: {Pref.osdCornerMinutes},
+          onSelectionChanged: (s) {
+            Pref.osdCornerMinutes = s.first;
+            setState(() {});
+          },
+        ),
+      ),
 
     // 保存封面（下载海报到相册，用户裁决：不偷换成截图）
     ListTile(

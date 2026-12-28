@@ -10,10 +10,13 @@ import 'package:ds_player/pages/music/widgets/download_sheet.dart';
 import 'package:ds_player/pages/music/widgets/lrc_view.dart';
 import 'package:ds_player/pages/music/widgets/queue_sheet.dart';
 import 'package:ds_player/pages/music/widgets/rotating_disc.dart';
+import 'package:ds_player/pages/music/widgets/spectrum_bars.dart';
 import 'package:ds_player/services/music/lrc.dart';
 import 'package:ds_player/services/music/music_controller.dart';
 import 'package:ds_player/services/music/music_download_service.dart';
+import 'package:ds_player/services/profile/growth_tracker.dart';
 import 'package:ds_player/services/music/music_favorite_service.dart';
+import 'package:ds_player/services/music/music_spectrum.dart';
 import 'package:ds_player/services/music/music_track.dart';
 import 'package:ds_player/services/automation/ui_actions.dart';
 import 'package:ds_player/utils/app_background.dart';
@@ -45,9 +48,28 @@ class _MusicPlayerPageState extends State<MusicPlayerPage> {
   /// 唱片 ↔ 歌词切换（点按；仅当前轨带 lrc 时可切，切到无歌词轨自动回唱片）
   bool _showLrc = false;
 
+  /// 频谱联动 worker（ever 生命周期挂 controller，必须在 dispose 取消）
+  Worker? _spectrumState;
+  Worker? _spectrumTrack;
+
   @override
   void initState() {
     super.initState();
+    final music = MusicController.to;
+    // 本机成长记录：音乐页时长归「音频 / 听书」
+    GrowthTracker.instance.pushScene(GrowthScene.audio);
+    // 真实频谱（对照版 v1.3.9）：进页启动原生采样，暂停/缓冲冻结，切歌清除
+    MusicSpectrum.instance.start();
+    _spectrumState = ever<MusicPlayState>(
+      music.playState,
+      (s) => MusicSpectrum.instance
+          .setActive(s == MusicPlayState.playing && !music.resolving.value),
+    );
+    _spectrumTrack = ever<int>(music.index, (_) => MusicSpectrum.instance.clear());
+    MusicSpectrum.instance.setActive(
+      music.playState.value == MusicPlayState.playing &&
+          !music.resolving.value,
+    );
     UiActions.bindScope('music_player', {
       'music.play_pause': () => MusicController.to.playPause(),
       'music.next': () => MusicController.to.playNext(),
@@ -70,6 +92,10 @@ class _MusicPlayerPageState extends State<MusicPlayerPage> {
 
   @override
   void dispose() {
+    _spectrumState?.dispose();
+    _spectrumTrack?.dispose();
+    MusicSpectrum.instance.stop();
+    GrowthTracker.instance.popScene(GrowthScene.audio);
     _noFocus.dispose();
     super.dispose();
   }
@@ -127,6 +153,10 @@ class _MusicPlayerPageState extends State<MusicPlayerPage> {
                   _topBar(context, c, track),
                   Expanded(child: _discArea(c, track)),
                   _meta(c, track),
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(34, 8, 34, 0),
+                    child: MusicSpectrumBars(height: 26),
+                  ),
                   _chips(context, c),
                   _progress(c),
                   _controls(c),

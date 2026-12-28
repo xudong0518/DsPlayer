@@ -89,6 +89,7 @@ class _BrowserPageState extends State<BrowserPage> with BrowserPageActions {
                   onMenu: openMenu,
                   onTabNew: newTab,
                   onHome: _ctl.goHome,
+                  onSniff: openSniffHits,
                 ),
               Expanded(
                 child: Obx(() {

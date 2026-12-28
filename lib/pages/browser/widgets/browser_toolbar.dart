@@ -6,7 +6,9 @@ library;
 import 'package:ds_player/common/density.dart';
 import 'package:ds_player/pages/browser/browser_controller.dart';
 import 'package:ds_player/services/browser/browser_limits.dart';
+import 'package:ds_player/services/browser_prefs.dart';
 import 'package:ds_player/utils/app_background.dart';
+import 'package:ds_player/utils/app_colors.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -19,6 +21,7 @@ class BrowserToolbar extends StatelessWidget {
     required this.onMenu,
     required this.onTabNew,
     required this.onHome,
+    this.onSniff,
   });
 
   final BrowserController controller;
@@ -33,12 +36,16 @@ class BrowserToolbar extends StatelessWidget {
   /// 回起始页（Via 式 home 键；已在起始页时空态禁用）
   final VoidCallback onHome;
 
+  /// 自动嗅探结果面板入口（开启自动嗅探时显示雷达键；有候选亮数字红点）
+  final VoidCallback? onSniff;
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     // Obx 同步段读 activeIndex：切标签时工具栏（前进/后退可用态）必须重建
     return Obx(() {
       controller.activeIndex.value;
+      controller.sniffRevision.value; // 自动嗅探开关切换：雷达键显隐
       // 起始页覆盖态：隐藏的 WebView 历史不应点亮前进/后退
       final blank = controller.activeTab?.isBlank ?? true;
       return Container(
@@ -70,6 +77,32 @@ class BrowserToolbar extends StatelessWidget {
                         blank ? null : controller.activeTab?.canGoForward,
                   ),
                 Expanded(child: addressBar),
+                // 自动嗅探（开启时显示；嗅到候选亮数字红点，可推送播放）
+                if (BrowserPrefs.autoSniff)
+                  Obx(() {
+                    final hits =
+                        controller.activeTab?.sniffHits.length ?? 0;
+                    return Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        _plainButton(
+                          icon: Icons.radar,
+                          tooltip:
+                              hits > 0 ? '嗅探结果（$hits）' : '自动嗅探（暂无）',
+                          onPressed: onSniff ?? () {},
+                        ),
+                        if (hits > 0)
+                          Positioned(
+                            right: 0,
+                            top: 0,
+                            child: _redBadge(
+                              context,
+                              hits > 99 ? '99+' : '$hits',
+                            ),
+                          ),
+                      ],
+                    );
+                  }),
                 // 回起始页（起始页态禁用；Via 式 home 键）
                 _plainButton(
                   icon: Icons.home_outlined,
@@ -185,6 +218,29 @@ class BrowserToolbar extends StatelessWidget {
           height: 1.1,
           fontWeight: FontWeight.w700,
           color: cs.onPrimary,
+        ),
+      ),
+    );
+  }
+
+  /// 自动嗅探数字红点（候选计数，压不住时由调用方截断为 99+）
+  Widget _redBadge(BuildContext context, String text) {
+    return Container(
+      constraints: const BoxConstraints(minWidth: 16),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1.5),
+      decoration: BoxDecoration(
+        color: AppColors.danger,
+        borderRadius: BorderRadius.circular(Ds.rCapsule),
+        border: Border.all(color: Colors.white, width: 1),
+      ),
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: const TextStyle(
+          fontSize: Ds.fsBadge,
+          height: 1.1,
+          fontWeight: FontWeight.w700,
+          color: Colors.white,
         ),
       ),
     );

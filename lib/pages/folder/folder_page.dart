@@ -2,7 +2,12 @@ import 'package:ds_player/common/widgets/states.dart';
 import 'package:ds_player/pages/shared/file_browser_content.dart';
 import 'package:ds_player/pages/shared/vod_entry.dart';
 import 'package:ds_player/common/widgets/paged_vod_scroll_view.dart';
+import 'package:ds_player/models/t4/t4.dart' show T4Vod;
+import 'package:ds_player/pages/detail/detail_controller.dart'
+    show DetailArgs;
 import 'package:ds_player/pages/folder/folder_controller.dart';
+import 'package:ds_player/router/app_pages.dart' show Routes;
+import 'package:ds_player/services/automation/ui_actions.dart';
 import 'package:ds_player/utils/app_background.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:get/get.dart';
@@ -28,8 +33,45 @@ class _FolderBrowsePageState extends State<FolderBrowsePage> {
   /// 文件浏览共享态（排序会话级/视图持久化，docs/ui/FOLDER-UI-REDESIGN.md）
   final FileBrowseState _browse = FileBrowseState();
 
+  /// 当前目录已加载的可播条目（非 folder）：一键推送的选集来源。
+  /// 分页未拉完时只含已加载部分——不为凑全目录额外翻页（源分页语义
+  /// 各异），按钮文案与行为都按「当前已加载」口径
+  List<T4Vod> get _playableItems =>
+      controller.list.where((v) => !v.isFolder).toList();
+
+  /// 一键推送全部视频（对齐 1.4.1 网盘目录形态）：当前目录全部可播
+  /// 条目组装成单线路多集预置选集进详情页，逐集仍走源 play 解析
+  /// （网盘分享条目在播放链由 pan_play_first 接管 + 极速档生效）
+  void _pushAllVideos() {
+    final items = _playableItems;
+    if (items.isEmpty) return;
+    String clean(String name) =>
+        name.replaceAll(r'$', ' ').replaceAll('#', ' ').trim();
+    final playUrl = items
+        .map((v) => '${clean(v.vodName).isEmpty ? '视频' : clean(v.vodName)}'
+            r'$'
+            '${v.vodId}')
+        .join('#');
+    Get.toNamed(
+      Routes.detail,
+      arguments: DetailArgs(
+        siteKey: args.site.key,
+        vod: T4Vod(
+          vodId: args.folder.vodId,
+          vodName: args.folder.vodName,
+          vodPic: args.folder.vodPic,
+          playFrom: '全部视频',
+          playUrl: playUrl,
+        ),
+        presetEpisodes: true,
+      ),
+      preventDuplicates: false,
+    );
+  }
+
   @override
   void dispose() {
+    UiActions.unbindOwner('folderPush.d${args.depth}');
     // 正常由路由 SmartManagement 回收；兜底防热重载残留（已回收时返回
     // false 无副作用）
     Get.delete<FolderController>(tag: args.tag);
@@ -57,6 +99,9 @@ class _FolderBrowsePageState extends State<FolderBrowsePage> {
 
   @override
   Widget build(BuildContext context) {
+    UiActions.bindScope('folderPush.d${args.depth}', {
+      'folder.push_all.d${args.depth}': _pushAllVideos,
+    });
     return Scaffold(
       // 背景图启用时页底透明透出壳子背景层（AppBackground）
       backgroundColor: AppBackground.scaffoldColor,
@@ -73,6 +118,15 @@ class _FolderBrowsePageState extends State<FolderBrowsePage> {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
+        actions: [
+          Obx(
+            () => IconButton(
+              tooltip: '一键推送全部视频',
+              icon: const Icon(Icons.playlist_play),
+              onPressed: _playableItems.isEmpty ? null : _pushAllVideos,
+            ),
+          ),
+        ],
       ),
       body: SafeArea(
         // bottom 默认 true：独立路由页非壳内 tab，底部无自绘底栏，

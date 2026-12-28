@@ -28,7 +28,9 @@ import 'package:ds_player/services/music/music_media_handler.dart';
 import 'package:ds_player/pages/music/music_overlay_host.dart';
 import 'package:ds_player/services/media/novel_download_service.dart';
 import 'package:ds_player/services/player/audio_session.dart';
+import 'package:ds_player/services/profile/growth_tracker.dart';
 import 'package:ds_player/services/cast/cast_service.dart';
+import 'package:ds_player/services/pan/pan_driver_guard.dart';
 import 'package:ds_player/services/automation/desktop_tray.dart';
 import 'package:ds_player/services/t4/t4_client.dart';
 import 'package:ds_player/pages/detail/detail_controller.dart' show DetailArgs;
@@ -39,6 +41,7 @@ import 'package:ds_player/services/web/web_window_bridge.dart';
 import 'package:ds_player/services/backup/backup_service.dart';
 import 'package:ds_player/utils/data_guard.dart';
 import 'package:ds_player/services/py_plugin/py_incoming_service.dart';
+import 'package:ds_player/services/vpm_plugin/vpm_incoming_service.dart';
 import 'package:ds_player/services/qjs_plugin/qjs_engine_ipc.dart';
 import 'package:ds_player/services/qjs_plugin/qjs_engine_host.dart'
     show runQjsEngine;
@@ -79,6 +82,7 @@ import 'package:ds_player/services/log/audit_log.dart';
 import 'package:ds_player/services/log/file_error_sink.dart';
 import 'package:ds_player/services/gateway/gateway_home.dart';
 import 'package:ds_player/services/infra/app_screenshot.dart';
+import 'package:ds_player/services/infra/storage_permission.dart';
 import 'package:ds_player/services/log/log_bus.dart';
 import 'package:ds_player/services/log/log_settings.dart';
 import 'package:ds_player/services/log/log_level.dart';
@@ -86,14 +90,8 @@ import 'package:ds_player/services/log/log_record.dart';
 
 EdgeInsets? tmpPadding;
 
-/// 冷启动入口路由（docs/ui/CHILD-LOCK-DESIGN.md §3）：童锁开启时先落锁页。
-/// `DS_SELFTEST` 自测旁路——自测要直达详情页，被锁页拦住会让发布前自测全挂；
-/// release 包不存在该环境变量，线上无绕过面（debug 旁路仅影响本机自测）。
-String initialRoute() {
-  if (!Pref.childLockEnabled) return Routes.shell;
-  if (Platform.environment['DS_SELFTEST'] != null) return Routes.shell;
-  return Routes.childLock;
-}
+/// 冷启动入口路由：始终直达主壳页。
+String initialRoute() => Routes.shell;
 
 /// SmartDialog 全局 loading 构建（无进度场景）：统一四点合图 spinner
 /// （loading.png + 文案，2026-10-17 用户要求统一——此前进度圆弧版
@@ -278,6 +276,14 @@ Future<void> _bootstrap() async {
   filterCollapsedNotifier.addListener(
     () => Pref.filterCollapsed = filterCollapsedNotifier.value,
   );
+  // 底部导航常驻开关一次性全开（2026-12-17）：默认值已全改 true，但旧装机
+  // 的 false 已显式落盘——此迁移按标记只跑一次，必须在 ShellController 构建
+  // （ShellPage 首帧读 Pref.xxxTab.obs）之前完成，否则底栏首帧仍是旧配置。
+  // 仅几次 box put，同步 await 即可；内部 try/catch，失败不阻断启动
+  await Pref.migrateNavTabsAllOn();
+  // 本机成长记录（2026-12-24）：全 App 每秒累计一次有效使用，分前台/后台
+  // 与七类场景，供「我的」页段位徽标与成长面板展示；纯本机统计不联网
+  GrowthTracker.instance.start();
   DebugAutomation.register(); // debug 自动化通道（release no-op）
   // TV 焦点导航自动化（docs/ui/TV-FOCUS-NAV-DESIGN.md §九）：把「焦点
   // 移动」也变成可按 id 驱动的语义——TV 体验进回归脚本的唯一路径。
@@ -302,11 +308,16 @@ Future<void> _bootstrap() async {
   if (Platform.isAndroid || Platform.isWindows || Platform.isLinux) {
     unawaited(LocalGateway.instance.start());
   }
+  // 网盘驱动前台看护：注册周期复验 + 客户端传输失败自愈回调（幂等、无 IO）。
+  // pan-driver 是非 keepAlive 的 autoStart 服务，回前台时进程常被系统回收，
+  // 仅靠冷启动自启一次做不到「随时打开软件，随时能进」。
+  PanDriverGuard.install();
   // 生命周期兜底：退后台拍站点配置快照（native crash 杀进程时不丢配置）；
   // 回前台补发状态栏样式（锁屏解锁后 Android 重置状态栏外观，见 _recoverSystemBars）；
   // 后台灵动岛悬浮窗随退/回切换（岛形胶囊形态 + 后台开关开时呈现，融合篇 §七）
   AppLifecycleListener(
     onHide: () {
+      PanDriverGuard.onPause();
       // L1 防损层统一拍点（G3）：全部备份实例退后台各拍一次快照
       DataGuard.snapshotAll();
       if (Get.isRegistered<MusicController>()) {
@@ -314,8 +325,14 @@ Future<void> _bootstrap() async {
       }
     },
     // 单语句 lambda 直接 tearoff（unnecessary_lambdas）
-    onPause: DataGuard.snapshotAll,
+    onPause: () {
+      PanDriverGuard.onPause();
+      DataGuard.snapshotAll();
+    },
     onResume: () {
+      // 回前台立刻复验网盘驱动真实就绪（/health + token），不健康当场自愈，
+      // 不必等用户点进网盘管理再撞一次失败。
+      PanDriverGuard.onResume();
       if (PlatformUtils.isMobile) _recoverSystemBars();
       // sdcard/dsplayer .nomedia 守卫：被误删后回前台自动补（utils/nomedia_guard.dart）
       unawaited(ensureDsPlayerNoMedia());
@@ -368,6 +385,14 @@ Future<void> _bootstrap() async {
     if (n > 0) debugPrint('[box-backup] restored ${b.boxName}: $n entries');
   }
 
+  // 冷启动兜底引导「所有文件访问」（Android；每进程一次，见
+  // services/infra/storage_permission.dart）：本地源目录（sdcard/dsplayer/
+  // spider/**，含内置 Web 源释放）未授权时是静默失败的，必须在 SiteController
+  // 装配（onInit 内起五路本地源扫描 microtask）之前给用户一次授权机会。
+  // 不 await：首帧不阻塞；内部全程 try/catch，失败只打
+  // `[storage_permission] …` 日志
+  unawaited(StoragePermission.promptOnStartup());
+
   // 全局服务
   Get
     ..put(SiteController())
@@ -376,6 +401,7 @@ Future<void> _bootstrap() async {
     ..put(NovelDownloadService())
     ..put(ParseManager())
     ..put(PyIncomingService()) // 外部「用 DsPlayer 打开」py 文件的接收端
+    ..put(VpmIncomingService()) // 外部「用 DsPlayer 打开」.vpm 模块包的接收端
     ..put(MusicFavoriteService())
     ..put(LocalMusicService())
     ..put(MusicDownloadService())

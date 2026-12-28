@@ -216,6 +216,23 @@ class _QueueSheet extends StatelessWidget {
                                 ),
                               ),
                             ],
+                            const SizedBox(width: 6),
+                            // 单项移除（v1.3.9 队列精修）：删队列项不删文件
+                            DsFocusBox(
+                              borderRadius: 999,
+                              onActivate: () => c.queueRemoveAt(i),
+                              child: GestureDetector(
+                                onTap: () => c.queueRemoveAt(i),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(4),
+                                  child: Icon(
+                                    Icons.close_rounded,
+                                    size: 16,
+                                    color: AppColors.text3,
+                                  ),
+                                ),
+                              ),
+                            ),
                           ],
                         ),
                       ),

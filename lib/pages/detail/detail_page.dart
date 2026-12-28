@@ -38,6 +38,7 @@ import 'package:ds_player/plugin/player_kernel/player_kernel.dart'
     show PlayerKernel;
 import 'package:ds_player/plugin/player_kernel/widgets/binge_chrome_layer.dart';
 import 'package:ds_player/services/media/idm_downloader.dart';
+import 'package:ds_player/services/profile/growth_tracker.dart';
 import 'package:ds_player/services/cast/cast_service.dart';
 import 'package:ds_player/services/music/music_controller.dart';
 import 'package:ds_player/services/media/novel_download_service.dart';
@@ -71,6 +72,8 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // 本机成长记录：详情页时长归「视频播放」（离开页面时出栈）
+    GrowthTracker.instance.pushScene(GrowthScene.video);
     // 兜底：action 条目误入详情（历史残留/未收口入口）→ 转 action 流程，
     // 不再显示「暂不支持」死拦截（action 已全面支持）
     if (controller.vod.isAction) {
@@ -78,7 +81,12 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
         if (!mounted) return;
         final site = controller.site;
         Get.back<void>();
-        openActionEntry(context, site, controller.vod);
+        openActionEntry(
+          context,
+          site,
+          controller.vod,
+          origin: ActionOrigin.configCenterCard,
+        );
       });
       return;
     }
@@ -112,12 +120,12 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
       'detail.poster': () => unawaited(
         openCoverViewer(
           context,
-          rawUrl: controller.vod.vodPic,
-          title: stripNameHtml(controller.vod.vodName),
+          rawUrl: controller.displayVodPic,
+          title: stripNameHtml(controller.displayVodName),
         ),
       ),
       'detail.poster_menu': () =>
-          unawaited(showCoverMenu(context, rawUrl: controller.vod.vodPic)),
+          unawaited(showCoverMenu(context, rawUrl: controller.displayVodPic)),
     });
   }
 
@@ -147,6 +155,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    GrowthTracker.instance.popScene(GrowthScene.video);
     // 刷剧 pending 进入（未起播时轮询入口注册）：页面销毁即清理，
     // 不留 15s 定时器与迟到进入
     BingeMode.cancelPending();
@@ -213,6 +222,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
           // 无条件先读：短路会让 Obx 漏订阅 loading/lines，页面停在旧状态
           final loading = c.loading.value;
           final error = c.error.value;
+          final displayPic = c.displayVodPic;
           // 书架入口过渡态（2026-09-21 用户需求）：只渲染纯色底 + 进度，
           // 不渲染任何详情内容 —— 用户感知为「点书 → 转一下 → 直接进阅读」。
           // 必须在 error 分支之前判：过渡态下就算 detail 请求失败也不该把
@@ -237,6 +247,10 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
               c.error.value,
               onRetry: Get.back,
               actionLabel: '返回',
+              // 配置中心功能卡误入详情（detail 落空）时给一条手动出路：
+              // 强制再走一次动作管线，能拉到配置就直接弹菜单
+              secondaryLabel: '打开配置',
+              onSecondary: () => unawaited(c.openConfigAction()),
             );
           }
           return Stack(
@@ -249,7 +263,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                       : cs.surface,
                 ),
               ),
-              if (c.vod.vodPic.isNotEmpty)
+              if (displayPic.isNotEmpty)
                 Positioned.fill(
                   // 重绘隔离（PERF B0-1，先例 app_background.dart：模糊只算一次）
                   child: RepaintBoundary(
@@ -262,7 +276,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                       child: Opacity(
                         opacity: 0.35,
                         child: T4Image(
-                          c.vod.vodPic,
+                          displayPic,
                           alignment: Alignment.topCenter,
                         ),
                       ),
@@ -343,8 +357,8 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                 fit: StackFit.expand,
                 children: [
                   const ColoredBox(color: Colors.black),
-                  if (c.vod.vodPic.isNotEmpty)
-                    T4Image(c.vod.vodPic, fit: BoxFit.cover),
+                  if (c.displayVodPic.isNotEmpty)
+                    T4Image(c.displayVodPic, fit: BoxFit.cover),
                   Positioned(
                     left: 10,
                     bottom: 8,
@@ -409,8 +423,9 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
         final view = buildKernelView(
           player,
           KernelViewConfig(
-            title: stripNameHtml(c.vod.vodName),
-            coverUrl: c.vod.vodPic,
+            title: stripNameHtml(c.displayVodName),
+            osdTitleBuilder: () => c.osdTitle,
+            coverUrl: c.displayVodPic,
             headSkip: c.headSkip,
             tailSkip: c.tailSkip,
             onEditSkip: c.editSkipPrompt,
@@ -661,6 +676,8 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
       // 分页定位回列表头（组件内 ~/ 分组与 clamp 角标对 -1 均安全）
       final lineIndex = c.displayLine;
       final orderReversed = c.orderReversed.value;
+      final mergeLoading = c.mergeLoading.value;
+      final mergeFailed = c.mergeFailed.value;
       // header 同样在同步段构造（_header 内直读 isFavorite 等 Rx）
       final header = Padding(
         padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
@@ -677,6 +694,9 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
             onLineChanged: c.switchPreviewLine,
             orderReversed: orderReversed,
             onToggleOrder: c.toggleOrder,
+            mergeLoading: mergeLoading,
+            mergeFailed: mergeFailed,
+            onRetryMerge: c.retryMergeLoad,
           );
           if (cons.maxHeight < 320) {
             return SingleChildScrollView(
@@ -864,6 +884,9 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                 onLineChanged: c.switchPreviewLine,
                 orderReversed: c.orderReversed.value,
                 onToggleOrder: c.toggleOrder,
+                mergeLoading: c.mergeLoading.value,
+                mergeFailed: c.mergeFailed.value,
+                onRetryMerge: c.retryMergeLoad,
               );
             }),
           ),
@@ -896,7 +919,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                     behavior: HitTestBehavior.opaque,
                     onTap: () => _showTitleToast(c),
                     child: Text(
-                      stripNameHtml(c.vod.vodName),
+                      stripNameHtml(c.displayVodName),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -982,6 +1005,8 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
   /// 封面 96×134→84×120 压低头部下限，行距统一 4-5px 拉满紧凑感
   Widget _header(DetailController c) {
     final cs = Theme.of(context).colorScheme;
+    final displayName = c.displayVodName;
+    final displayPic = c.displayVodPic;
     // 源类型预判（§3.6/§八 P1）：仅 UI 预判，协议前缀仍是最终裁判
     final kind = resolveSourceKind(c.site);
     final isReader = kind != SourceKind.video;
@@ -992,7 +1017,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
           children: [
             ClipRRect(
               borderRadius: BorderRadius.circular(8),
-              child: c.vod.vodPic.isEmpty
+              child: displayPic.isEmpty
                   ? Container(
                       width: 84,
                       height: 120,
@@ -1004,14 +1029,14 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                       onTap: () => unawaited(
                         openCoverViewer(
                           context,
-                          rawUrl: c.vod.vodPic,
-                          title: stripNameHtml(c.vod.vodName),
+                          rawUrl: displayPic,
+                          title: stripNameHtml(displayName),
                         ),
                       ),
                       onLongPress: () => unawaited(
-                        showCoverMenu(context, rawUrl: c.vod.vodPic),
+                        showCoverMenu(context, rawUrl: displayPic),
                       ),
-                      child: T4Image(c.vod.vodPic, width: 84, height: 120),
+                      child: T4Image(displayPic, width: 84, height: 120),
                     ),
             ),
             const SizedBox(height: 5),
@@ -1058,7 +1083,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                       behavior: HitTestBehavior.opaque,
                       onTap: () => _showTitleToast(c),
                       child: Text(
-                        stripNameHtml(c.vod.vodName),
+                        stripNameHtml(displayName),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -1152,7 +1177,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
 
   /// 片名超长被省略时点击看全名：默认 2s 读不完长名，按字数延长（封顶 6s）
   void _showTitleToast(DetailController c) {
-    final name = stripNameHtml(c.vod.vodName);
+    final name = stripNameHtml(c.displayVodName);
     SmartDialog.showToast(
       name,
       displayTime: Duration(
@@ -1748,8 +1773,12 @@ class _CastTakeoverArea extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             const ColoredBox(color: Colors.black),
-            if (c.vod.vodPic.isNotEmpty)
-              T4Image(c.vod.vodPic, fit: BoxFit.cover),
+            Obx(() {
+              final pic = controller.displayVodPic;
+              return pic.isEmpty
+                  ? const SizedBox.shrink()
+                  : T4Image(pic, fit: BoxFit.cover);
+            }),
             // 暗化遮罩（占位文字可读性）
             const ColoredBox(color: Color(0x88000000)),
             Center(

@@ -92,6 +92,22 @@ class _ActionPageState extends State<ActionPage> {
     if (config.type == 'webview' || config.type == 'browser') {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
+        // WebView 型配置页（Cookie/登录态）依赖页面栈就绪：postFrame 后
+        // navigator 必然已挂载，此处留档「是否进入配置弹窗逻辑 + 等待结果」。
+        final ctx = ActionCardContext(
+          cardId: config.actionId,
+          title: _title,
+          action: config.actionId,
+          kind: ActionKind.configUi,
+          origin: widget.args.origin,
+        );
+        final stackReady = Get.key.currentState != null;
+        logActionEvent('弹窗',
+            '进入配置弹窗逻辑（webview/browser） · 页面栈=${stackReady ? '就绪' : '未就绪'} · $ctx');
+        if (!stackReady) {
+          SmartDialog.showToast('配置初始化失败：页面栈未就绪');
+          return;
+        }
         Get.offAndToNamed(
           Routes.actionWebview,
           arguments: WebviewPageArgs(url: config.url, title: config.title),
@@ -155,6 +171,14 @@ class _ActionPageState extends State<ActionPage> {
       if (!(_view as ActionMultiInputViewState).validateForSubmit()) return;
     }
     setState(() => _submitting = true);
+    final origin = widget.args.origin;
+    final ctx = ActionCardContext(
+      cardId: config.actionId,
+      title: _title,
+      action: config.actionId,
+      kind: ActionKind.configUi,
+      origin: origin,
+    );
     try {
       // drpyS 源侧 action 实现统一对 value 做 JSON.parse（设置中心.js 等），
       // value 必须恒为合法 JSON：input 的纯文本要包成 JSON 字符串，
@@ -164,12 +188,42 @@ class _ActionPageState extends State<ActionPage> {
               ? value
               : jsonEncode(value);
       debugPrint('[action] submit id=${config.actionId} value=$encoded');
-      final res =
+      logActionEvent('提交', ctx.toString());
+      var res =
           await _client.action(action: config.actionId, value: encoded);
+      logActionResponse(config.actionId, res,
+          source: ActionCallSource.submit, ctx: ctx);
+      // 源要求「先打开主界面」时先等运行时初始化再重试一次提交
+      //（配置中心源在主界面状态未建立时会拒绝提交，只回一句纯文本提示）
+      if (isMainUiHint(res)) {
+        if (origin == ActionOrigin.configCenterCard) {
+          // 配置卡片来源：只做初始化等待，不抢切首页 tab、不额外回源
+          final rt = await ensureActionRuntime(_client, ctx: ctx);
+          if (!rt.ok) throw ActionRuntimeException(rt.reason);
+        } else {
+          await healMainInterface(_client);
+        }
+        res = await _client.action(action: config.actionId, value: encoded);
+        logActionResponse(config.actionId, res,
+            source: ActionCallSource.runtimeRetry, ctx: ctx);
+      }
       debugPrint('[action] res type=${res.runtimeType} res=$res');
-      final result = dispatchActionResult(res);
+      // 配置中心卡片来源：空响应=保存/执行正常成功（CloseResult 静默关闭），
+      // 主界面提示抑制不透传；提交前若收到该提示已先做运行时初始化等待，
+      // 失败抛 ActionRuntimeException 给明确错误。非卡片来源保持原语义。
+      // 壳子不伪造保存成功，真实结果以 T4 日志 action:<id> 响应体为准。
+      final normalized = normalizeActionResponseForOrigin(res, origin: origin);
+      logActionEvent('归一',
+          '响应类型=${normalized.runtimeType} · 是否为空=${isEmptyActionResponse(normalized)} · $ctx');
+      final result = dispatchActionResult(normalized);
+      logActionEvent('弹窗',
+          '进入配置弹窗逻辑=${result is NextActionResult} · $ctx');
       debugPrint('[action] dispatched=${result.runtimeType}');
       await _handleResult(result);
+    } on ActionRuntimeException catch (e) {
+      // 初始化失败给明确错误，绝不只弹一句「请先打开主界面」
+      logActionEvent('初始化等待', '失败 · $e · $ctx');
+      SmartDialog.showToast('配置初始化失败：$e');
     } catch (e) {
       debugPrint('[action] submit error: $e');
       SmartDialog.showToast('操作失败：$e');
@@ -179,12 +233,13 @@ class _ActionPageState extends State<ActionPage> {
   }
 
   Future<void> _handleResult(ActionResult result) async {
+    final origin = widget.args.origin;
     switch (result) {
       case ToastResult(:final text):
-        SmartDialog.showToast(text);
+        showActionToastForOrigin(text, origin: origin);
         _pop();
       case NextActionResult(:final config, :final toast):
-        if (toast != null) SmartDialog.showToast(toast);
+        showActionToastForOrigin(toast, origin: origin);
         // 链式：push 新 action 页（系统路由栈，返回键回上一 action）。
         // preventDuplicates 必须关：action→action 是同名路由，
         // GetX 默认拦截同名导航（静默忽略），链式弹窗就「毫无反应」了。
@@ -195,25 +250,27 @@ class _ActionPageState extends State<ActionPage> {
             site: widget.args.site,
             config: config,
             fallbackName: widget.args.fallbackName,
+            // 链式下一页继承来源：配置中心卡片后续弹窗同样不弹主界面提示
+            origin: origin,
           ),
           preventDuplicates: false,
         );
         if (inner == true) _pop(result: true);
       case KeepResult(:final msg, :final reset, :final toast):
-        if (toast != null) SmartDialog.showToast(toast);
+        showActionToastForOrigin(toast, origin: origin);
         if (!mounted) return;
         setState(() {
           if (msg != null) _keepMsg = msg;
         });
         if (reset) _view?.resetInput();
       case SpecialResult(:final actionId, :final data, :final toast):
-        if (toast != null) SmartDialog.showToast(toast);
+        showActionToastForOrigin(toast, origin: origin);
         final needRefresh = await executeSpecialAction(
             widget.args.site, actionId, data, closeHostPage: true);
         // __detail__ 已自关本页并推详情（跳过 _pop，防路由竞争吞详情）；
         if (actionId != '__detail__') _pop(result: needRefresh);
       case ErrorResult(:final text):
-        SmartDialog.showToast(text);
+        showActionToastForOrigin(text, origin: origin);
       case CloseResult():
         _pop();
     }

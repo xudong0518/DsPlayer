@@ -12,10 +12,13 @@ import 'package:ds_player/pages/plugins/widgets/binary_sheets.dart';
 import 'package:ds_player/pages/plugins/widgets/market_tab.dart';
 import 'package:ds_player/pages/plugins/widgets/plugin_card.dart';
 import 'package:ds_player/pages/plugins/widgets/plugin_search_bar.dart';
+import 'package:ds_player/pages/plugins/widgets/process_tab.dart';
 import 'package:ds_player/pages/plugins/widgets/py_deps_sheet.dart';
 import 'package:ds_player/pages/plugins/widgets/service_sheets.dart'
     show showServiceFormSheet;
 import 'package:ds_player/pages/plugins/widgets/services_tab.dart';
+import 'package:ds_player/pages/plugins/widgets/vpm_import_flow.dart';
+import 'package:ds_player/pages/plugins/widgets/vpm_modules_tab.dart';
 import 'package:ds_player/plugin/player_kernel/kernel_id.dart';
 import 'package:ds_player/plugin/player_kernel/widgets/kernel_switch_sheet.dart';
 import 'package:ds_player/router/app_pages.dart';
@@ -26,9 +29,11 @@ import 'package:ds_player/services/binary_plugin/py_runtime.dart';
 import 'package:ds_player/services/binary_plugin/service_manager.dart';
 import 'package:ds_player/services/binary_plugin/service_model.dart';
 import 'package:ds_player/services/binary_plugin/system_runtime_probe.dart';
+import 'package:ds_player/services/gateway/file_station.dart' show FileStation;
 import 'package:ds_player/services/gateway/local_gateway.dart';
 import 'package:ds_player/services/gateway/mcp_server.dart';
 import 'package:ds_player/services/player/kernel_bridge.dart';
+import 'package:ds_player/services/player/fs_kernel.dart';
 import 'package:ds_player/services/player/kernel_plugin.dart';
 import 'package:ds_player/services/log/audit_log.dart';
 import 'package:ds_player/pages/shell/shell_page.dart';
@@ -40,6 +45,7 @@ import 'package:ds_player/services/infra/port_reaper.dart';
 import 'package:ds_player/services/infra/path_picker.dart';
 import 'package:ds_player/services/py_plugin/py_plugin_manager.dart';
 import 'package:ds_player/services/qjs_plugin/qjs_plugin_manager.dart';
+import 'package:ds_player/services/vpm_plugin/vpm_plugin_manager.dart';
 import 'package:ds_player/services/infra/storage_permission.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:ds_player/services/automation/ui_actions.dart';
@@ -57,8 +63,9 @@ import 'package:path_provider/path_provider.dart';
 
 /// 插件中心（docs/plugin/PLUGIN-CENTER-DESIGN.md）：
 /// MPV 插件的导入安装（apk/zip）、启停开关、卸载；桌面端无插件概念。
-/// 顶部 Tab 化（docs/plugin/SERVICES-DESIGN.md §二）：插件 ｜ 服务，
-/// 默认插件页，服务页管理用户自定义进程服务。
+/// 顶部 Tab 化（docs/plugin/SERVICES-DESIGN.md §二）：插件 ｜ 服务 ｜ 进程 ｜
+/// 市场，默认插件页，服务页管理用户自定义进程服务，进程页总览本应用
+/// 进程/端口，市场页安装官方插件包。
 /// 桌面端无需插件说明（市场 tab 与插件 tab 空态共用一句，防文案漂移）
 const String kDesktopNoPluginNote = '桌面端内置 MPV 内核，无需插件';
 
@@ -71,20 +78,20 @@ class PluginsPage extends StatefulWidget {
 
 class _PluginsPageState extends State<PluginsPage>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  /// 路由 arguments 可带初始 tab（0 插件/1 服务/2 市场）——沙盒页「查看
-  /// 服务」等入口直达用；兼容两形态：int（旧）= 仅 tab 序号；Map =
+  /// 路由 arguments 可带初始 tab（0 插件/1 服务/2 进程/3 市场/4 模块）——沙盒页
+  /// 「查看服务」等入口直达用；兼容两形态：int（旧）= 仅 tab 序号；Map =
   /// `{'tab': n, 'focus': <服务id>}`（2026-10-17 锚点定位扩展）
   late final TabController _tabController = TabController(
-    length: 3,
+    length: 5,
     vsync: this,
     initialIndex: _initialTab,
   );
 
   int get _initialTab {
     final args = Get.arguments;
-    if (args is int) return args.clamp(0, 2);
+    if (args is int) return args.clamp(0, 4);
     if (args is Map && args['tab'] is int) {
-      return (args['tab'] as int).clamp(0, 2);
+      return (args['tab'] as int).clamp(0, 4);
     }
     return 0;
   }
@@ -113,9 +120,9 @@ class _PluginsPageState extends State<PluginsPage>
   /// 服务事件订阅（运行时插件卡「N 个服务 · M 运行中」联动）
   StreamSubscription<BinaryPluginEvent>? _serviceSub;
 
-  /// 当前 tab（0=插件 1=服务 2=市场）：AppBar actions 与 FAB 按归属拆分
-  /// （PLUGIN-CENTER-UNIFY 原型：插件=授权管理/SAF/重检测，服务=本地网关，
-  /// 市场=刷新市场；添加类入口统一右下角 FAB）
+  /// 当前 tab（0=插件 1=服务 2=进程 3=市场 4=模块）：AppBar actions 与 FAB 按归属
+  /// 拆分（PLUGIN-CENTER-UNIFY 原型：插件=授权管理/SAF/重检测，服务=本地网关，
+  /// 进程=端口清理，市场=刷新市场；添加类入口统一右下角 FAB）
   int _tabIndex = 0;
 
   /// 插件 tab 搜索词（2026-10-13 三 tab 统一搜索）。搜索框默认收起，
@@ -483,7 +490,7 @@ class _PluginsPageState extends State<PluginsPage>
     try {
       final res = await FilePicker.pickFiles(
         type: FileType.custom,
-        allowedExtensions: ['apk', 'zip', 'json'],
+        allowedExtensions: ['apk', 'zip', 'json', 'vpm'],
       );
       final file = res.singleOrNull;
       final path = file?.path;
@@ -561,6 +568,12 @@ class _PluginsPageState extends State<PluginsPage>
               err == null ? '已拉起系统安装器，请在系统页确认安装' : '安装失败：$err',
             );
             return;
+          case PluginImportKind.vpmPack:
+            // VPM 模块包：预检→首装信任确认→install（与模块 tab 同流程；
+            // 桌面在流程内诚实提示仅 Android 支持）
+            if (!mounted) return;
+            await importVpmPackage(context, path);
+            return;
           case PluginImportKind.bundlePack:
             SmartDialog.showToast(
               '这是插件整合包（安装器壳），请直接安装 APK '
@@ -569,6 +582,7 @@ class _PluginsPageState extends State<PluginsPage>
             return;
           case PluginImportKind.binary:
           case PluginImportKind.agentUi:
+          case PluginImportKind.dexPack:
             break; // 组件包走下方安装链（同名覆盖确认 + 运行中停服务）
           case PluginImportKind.soPack:
             // 桌面：dll 组件包（§4.1-4）正常走安装链；arm64 so 组件包
@@ -641,7 +655,9 @@ class _PluginsPageState extends State<PluginsPage>
     }
     final dirName = info.kind == PluginImportKind.agentUi
         ? PluginCenter.agentUiDirName
-        : info.soTarget ?? PluginCenter.pluginDirName;
+        : info.kind == PluginImportKind.dexPack
+            ? PluginCenter.jarDirName
+            : info.soTarget ?? PluginCenter.pluginDirName;
     final dir = await PluginCenter.filesPluginDir(plugin: dirName);
     if (!dir.existsSync()) return null;
     final entries = dir.listSync();
@@ -843,7 +859,9 @@ class _PluginsPageState extends State<PluginsPage>
       'plugins.bundle.binary': _importBinaryFromBundle,
       'plugins.services': () => _tabController.animateTo(1),
       'plugins.plug': () => _tabController.animateTo(0),
-      'plugins.market': () => _tabController.animateTo(2),
+      'plugins.process': () => _tabController.animateTo(2),
+      'plugins.market': () => _tabController.animateTo(3),
+      'plugins.vpm': () => _tabController.animateTo(4),
       // AppBar 顶部动作（自动化禁坐标铁律；横屏弹窗验收曾因无 id 只能
       // D-pad 盲试——2026-09-25 补）：服务 tab 本地网关 / 市场 tab 刷新
         'plugins.gateway': () => _showGatewayInfo(context),
@@ -888,7 +906,8 @@ class _PluginsPageState extends State<PluginsPage>
     // AppBar 自带返回按钮：对齐收藏/历史页（现在是路由页而非底部 tab）。
     // 顶部动作按 tab 归属拆分（PLUGIN-CENTER-UNIFY 原型，2026-09-17 定稿）：
     // 插件 = 授权管理（全页唯一 tonal 填充位）→ SAF → 重新检测（殿后）；
-    // 服务 = 本地网关（网关服务于进程服务/MCP）；市场 = 刷新市场。
+    // 服务 = 本地网关（网关服务于进程服务/MCP）；进程 = 端口清理（进程页
+    // 底部端口表同源动作）；市场 = 刷新市场。
     // 导入插件包/添加服务/添加市场三个添加类入口统一右下角 FAB（见
     // floatingActionButton），UiActions id 全部保留。
     return Scaffold(
@@ -945,11 +964,26 @@ class _PluginsPageState extends State<PluginsPage>
                 onPressed: () => _showGatewayInfo(context),
               ),
             ],
-            _ => <Widget>[
+            2 => <Widget>[
+              IconButton(
+                tooltip: '端口占用清理',
+                icon: const Icon(Icons.cleaning_services, size: 20),
+                onPressed: () => _portCleanup(context),
+              ),
+            ],
+            3 => <Widget>[
               IconButton(
                 tooltip: '刷新市场',
                 icon: const Icon(Icons.refresh, size: 20),
                 onPressed: () => _refreshMarket(confirm: true),
+              ),
+            ],
+            _ => const <Widget>[
+              // 模块 tab：刷新已装模块列表（导入入口在 tab 内横幅与 FAB）
+              IconButton(
+                tooltip: '刷新模块列表',
+                icon: Icon(Icons.refresh, size: 20),
+                onPressed: VpmPluginManager.listModules,
               ),
             ],
           },
@@ -961,7 +995,9 @@ class _PluginsPageState extends State<PluginsPage>
           tabs: const [
             Tab(text: '插件'),
             Tab(text: '服务'),
+            Tab(text: '进程'),
             Tab(text: '市场'),
+            Tab(text: '模块'),
           ],
         ),
       ),
@@ -985,9 +1021,15 @@ class _PluginsPageState extends State<PluginsPage>
           onPressed: () => showServiceFormSheet(context),
           child: const Icon(Icons.add),
         ),
-        2 => FloatingActionButton(
+        2 => null,
+        3 => FloatingActionButton(
           tooltip: '添加市场',
           onPressed: () => showMarketAddSheet(context),
+          child: const Icon(Icons.add),
+        ),
+        4 => FloatingActionButton(
+          tooltip: '导入模块',
+          onPressed: () => pickAndImportVpmPackage(context),
           child: const Icon(Icons.add),
         ),
         _ => null,
@@ -1014,8 +1056,12 @@ class _PluginsPageState extends State<PluginsPage>
           ),
           // —— Tab 2：服务（用户自定义进程服务）——
           ServicesTab(focusServiceId: _focusSvcId),
-          // —— Tab 3：市场（PC-PLUGIN-DESIGN §4.3：桌面与 Android 同构）——
+          // —— Tab 3：进程（本应用进程/端口总览；端口清理复用本页动作）——
+          ProcessTab(onPortCleanup: () => _portCleanup(context)),
+          // —— Tab 4：市场（PC-PLUGIN-DESIGN §4.3：桌面与 Android 同构）——
           const MarketTab(),
+          // —— Tab 5：模块（VPM .vpm 包，仅 Android；桌面诚实提示）——
+          const VpmModulesTab(),
         ],
       ),
     );
@@ -1108,7 +1154,7 @@ class _PluginsPageState extends State<PluginsPage>
     final ok = await confirmAction(
       context,
       content:
-          '导入插件包（.apk / .zip / .json）\n\n'
+          '导入插件包（.apk / .zip / .json / .vpm）\n\n'
           '按包内容自动识别类型，安装到对应位置（与市场安装同语义）。\n\n'
           '· 组件包：$_importableNames\n'
           '· 源码包（dr2/dr3/hipy/js 目录或带 source.json）解压到 '
@@ -1116,6 +1162,7 @@ class _PluginsPageState extends State<PluginsPage>
           '· 电视源包（.json，含 lives）导入即启用，切电视页生效\n'
           '· 服务包（zip 带 server.json）自动创建服务（启动需 nodejs）\n'
           '· APK 直装型：$_apkOnlyNames——导入即拉起系统安装器\n'
+          '· VPM 模块包（.vpm）：预检后确认签名信任安装（仅 Android，模块页管理）\n'
           '· 同名组件包导入前询问是否覆盖（运行中的服务先自动停止）；'
           '整合包 APK 请直接安装，不支持导入',
       confirmText: '选择文件导入',
@@ -1405,6 +1452,19 @@ class _PluginsPageState extends State<PluginsPage>
           McpServer.instance.notifyToolsChanged();
         },
       ),
+      // 文件站 / WebDAV（v1.3.8 能力；开关为内存态，重启自动关闭）
+      switchRow(
+        '网关文件管理',
+        '浏览器打开 /files 管理 sdcard/dsplayer 全树（需 MCP 访问码）',
+        FileStation.filesEnabled,
+        (v) => setDlg(() => FileStation.filesEnabled = v),
+      ),
+      switchRow(
+        '网关 WebDAV',
+        '客户端挂载 /dav（匿名可读写，仅建议可信局域网）；重启后自动关闭',
+        FileStation.davEnabled,
+        (v) => setDlg(() => FileStation.davEnabled = v),
+      ),
     ];
 
     Widget configHint() => Text(
@@ -1587,7 +1647,7 @@ class _PluginsPageState extends State<PluginsPage>
           PluginCardAction(
             '去市场安装插件包',
             Icons.storefront_outlined,
-            () => _tabController.animateTo(2),
+            () => _tabController.animateTo(3),
           ),
         ],
       );
@@ -1608,7 +1668,7 @@ class _PluginsPageState extends State<PluginsPage>
         PluginCardAction(
           '去市场安装',
           Icons.storefront_outlined,
-          () => _tabController.animateTo(2),
+          () => _tabController.animateTo(3),
         ),
       ],
     );
@@ -1750,7 +1810,9 @@ class _PluginsPageState extends State<PluginsPage>
     if (identical(d, PluginDescriptors.mpv)) return _pluginCard(context);
     if (identical(d, PluginDescriptors.py)) return _pyCard(context, cs);
     if (identical(d, PluginDescriptors.qjs)) return _qjsCard(context, cs);
+    if (identical(d, PluginDescriptors.jar)) return _jarCard(context, cs);
     if (identical(d, PluginDescriptors.ijk)) return _ijkCard(context, cs);
+    if (identical(d, PluginDescriptors.fs)) return _fsCard(context, cs);
     if (identical(d, PluginDescriptors.ffmpeg)) return _ffmpegCard(context, cs);
     if (identical(d, PluginDescriptors.binary)) {
       return _binaryCards(context, cs);
@@ -1760,6 +1822,61 @@ class _PluginsPageState extends State<PluginsPage>
       '_cardOf: ${d.package} 未登记卡片分支——新增内置插件必须在此同步'
       '（并跑 plugin_descriptor_coverage_test 验证三件套）',
     );
+  }
+
+  /// JAR 爬虫引擎卡（市场条目 `jar`，dex 载体 zip 应用内直装）：
+  /// 无 APK/固化概念，开关控制是否放行 csp_ 源调用（关掉不删已下载 jar）。
+  Widget _jarCard(BuildContext context, ColorScheme cs) {
+    final st = _st(PluginDescriptors.jar);
+    final installed = st.filesInstalled;
+    final ver = st.filesMeta.pluginVersion;
+    final enabled = Pref.jarPluginEnabled;
+    final verText = ver.isEmpty ? '' : ' · v$ver';
+    return PluginCard(
+      icon: Icons.inventory_2_outlined,
+      title: 'JAR 爬虫引擎插件',
+      enabled: enabled,
+      onToggle: (v) {
+        Pref.jarPluginEnabled = v;
+        setState(() {});
+        SmartDialog.showToast(
+          v ? '已启用，csp_ 源恢复调用' : '已停用，csp_ 源调用将被拒绝',
+        );
+      },
+      statusLine: installed
+          ? '已安装$verText${enabled ? ' · csp_ 源可用' : ' · 已停用，csp_ 源不可用'}'
+          : '未安装$verText · csp_ 源不可用',
+      description:
+          '执行 TVBox 生态的 jar 爬虫源（接口配置顶层 spider 指向 jar、'
+          '站点 api 形如 csp_类名）。插件包是 dex 载体，从「市场」一键直装'
+          '（应用内解压，不跳系统安装器）；用户 jar 在首次进入源时按配置下载'
+          '并缓存，播放代理经本地网关处理。卸载后已下载的 jar 缓存保留。',
+      hints: _marketHints('jar', localVersion: ver),
+      uninstall: PluginCardAction(
+        '卸载',
+        Icons.delete_outline,
+        () => _uninstallJar(context),
+        danger: true,
+      ),
+    );
+  }
+
+  /// 卸载 JAR 爬虫引擎（删 plugins/jar 整个目录：dex + libs；用户 jar 缓存
+  /// 在 files/jar_cache，不随插件目录清理，卸载不影响其它源）
+  Future<void> _uninstallJar(BuildContext context) async {
+    final ok = await confirmAction(
+      context,
+      content: '卸载将删除应用内的 JAR 爬虫引擎插件本体，卸载后 csp_ 源不可用，'
+          '确定继续？',
+      confirmText: '卸载',
+    );
+    if (!ok) return;
+    await PluginCenter.uninstall(
+      plugin: PluginCenter.jarDirName,
+      keep: {'jars'},
+    );
+    SmartDialog.showToast('已卸载');
+    await _query(refresh: true);
   }
 
   /// FFmpeg 软解插件卡（plugin_ffmpeg，FongMi media3 fork 的 ffmpeg 软解
@@ -1822,6 +1939,14 @@ class _PluginsPageState extends State<PluginsPage>
             return;
           }
         }
+        if (target == KernelId.fsplayer) {
+          final err = await FsKernelManager.loadCheck();
+          if (err != null) {
+            SmartDialog.showToast(err);
+            await _query(refresh: true);
+            return;
+          }
+        }
         Pref.playerKernel = target;
         Audit.log('pref.set', target: '播放内核', after: {'kernel': target.name});
         SmartDialog.showToast('已切换内核，重新进入播放生效');
@@ -1866,6 +1991,45 @@ class _PluginsPageState extends State<PluginsPage>
         '卸载',
         Icons.delete_outline,
         () => _uninstallByApk(context, IjkPluginDescriptor.pkg, 'IJK 播放内核插件'),
+        danger: true,
+      ),
+    );
+  }
+
+  /// FS 内核卡（FSPlayer，2026-12 接入；IJK 派生桥接式插件，市场条目
+  /// `fs` / `fs-arm32`）：能力对齐 Exo 之外的第四内核——硬解/倍速/内嵌
+  /// 字幕轨/无缝换集，arm64 包另带 bv2C 软解
+  Widget _fsCard(BuildContext context, ColorScheme cs) {
+    final info = _st(PluginDescriptors.fs).apkMeta;
+    final pluginVer = info?['pluginVersion']?.toString() ?? '';
+    final compVer = info?['componentVersion']?.toString() ?? '';
+    return PluginCard(
+      icon: Icons.movie_filter_outlined,
+      title: 'FS 播放内核插件',
+      enabled: Pref.pluginFsEnabled,
+      onToggle: (v) {
+        GStorage.setting.put(SettingBoxKey.pluginFsEnabled, v);
+        SmartDialog.showToast(v ? '已启用' : '已停用，内核选择将回退 Exo');
+        setState(() {});
+      },
+      statusLine: _pluginStatusLine('已安装应用', pluginVer, 'fsplayer', compVer),
+      description:
+          'FSPlayer 播放内核（IJK 派生 LGPL-2.1，FFmpeg 8.1 + MediaCodec '
+          '硬解，arm64 包另带 bv2C 软解）：与 Exo/MPV/IJK 四内核任切，设置'
+          '「播放器内核」或播放器底栏切换；桥接式插件仅 APK 安装形态，'
+          '不支持 zip 导入与固化（arm64 / arm32 两条目，按设备架构装一条）。',
+      hints: _marketHints('fs', localVersion: pluginVer),
+      specialActions: [
+        PluginCardAction(
+          '切换内核',
+          Icons.swap_horiz,
+          () => _showKernelSheetFromCard(context),
+        ),
+      ],
+      uninstall: PluginCardAction(
+        '卸载',
+        Icons.delete_outline,
+        () => _uninstallByApk(context, FsPluginDescriptor.pkg, 'FS 播放内核插件'),
         danger: true,
       ),
     );

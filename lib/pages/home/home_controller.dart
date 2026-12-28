@@ -87,6 +87,12 @@ class HomeController extends PagedController<T4Vod>
     await super.loadFirst();
   }
 
+  /// 错误卡「重试」/ 用户显式刷新：复位自愈计数后重载。
+  Future<void> retry() async {
+    resetBootHeal();
+    await reload();
+  }
+
   Future<void> _onHomeSiteChanged() async {
     filterCache.clear();
     resetCategoryContext();
@@ -215,7 +221,7 @@ class HomeController extends PagedController<T4Vod>
         categoryTid: cat?.typeId ?? '',
         categoryName: cat?.name ?? '推荐',
         onAction: (signal) {
-      if (signal.refresh) reload();
+      if (signal.refresh) retry();
       final ss = signal.selfSearch;
       if (ss != null) {
         Get.toNamed(Routes.actionSearch,

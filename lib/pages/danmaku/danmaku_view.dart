@@ -161,6 +161,14 @@ class DanmakuViewController {
     );
   }
 
+  /// 实时弹幕直推（2026-12，直播等无时间轴场景）：订阅流收到即上屏，
+/// **不进时间轴游标**（live 没有可用的 position 基准，入列表反而乱序）。
+  /// 层未挂载（_canvas == null）时静默丢弃——退回后台/未渲染不积压。
+  void pushLive(DanmakuItem item) {
+    if (_canvas == null) return;
+    _emit(item);
+  }
+
   void pause() => _canvas?.pause();
 
   void resume() => _canvas?.resume();

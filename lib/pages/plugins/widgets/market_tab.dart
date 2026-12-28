@@ -38,7 +38,7 @@ class _MarketTabState extends State<MarketTab> {
   String _filter = 'all'; // all / update / installed / notinst
   // 类别默认选中「环境」（2026-09-20 用户拍板：市场主体是引擎/运行时，
   // 应用类条目少，默认聚焦环境；todo4#9）
-  String _category = 'env'; // all / env（环境）/ app（应用）
+  String _category = 'env'; // all / env（环境）/ res（资源）/ app（应用）
 
   /// 搜索词（2026-10-13 三 tab 统一搜索；与类别/安装态 chips 叠加过滤）。
   /// 搜索框默认收起（横幅放大镜按钮唤出，2026-10-13 用户拍板）
@@ -126,6 +126,7 @@ class _MarketTabState extends State<MarketTab> {
       'market.filter.notinst': () => setState(() => _filter = 'notinst'),
       'market.filter.catAll': () => setState(() => _category = 'all'),
       'market.filter.catEnv': () => setState(() => _category = 'env'),
+      'market.filter.catRes': () => setState(() => _category = 'res'),
       'market.filter.catApp': () => setState(() => _category = 'app'),
       // 全部架构开关（自动化 toggle；_installOffer 兜底拒直驱不适配条目）
       'market.filter.allArch': () => setState(
@@ -141,7 +142,9 @@ class _MarketTabState extends State<MarketTab> {
       // 类别维度（todo4#9）：env=环境（默认归类）/ app=应用（整合包、电视源包）
       final byCategory = switch (_category) {
         'env' => m.best.entry.isEnvCategory,
-        'app' => m.best.entry.isAppCategory,
+        'res' => m.best.entry.isResCategory,
+        'app' => m.best.entry.isAppCategory &&
+            !m.best.entry.isResCategory, // 资源包即使声明 app 也归资源
         _ => true,
       };
       if (!byCategory) return false;
@@ -380,10 +383,18 @@ class _MarketTabState extends State<MarketTab> {
     final installedCount = merged
         .where((m) => _localState(m.id, byId).$2)
         .length;
-    // 类别 chip：与安装态 chips 并列的第二维度（todo4#9）
-    Widget catChip(String key, String label) => _choiceChip(
+    // 类别 counts（2026-12）：与安装态 chips 同口径——基于**当前架构筛选后**
+    // 的 [merged]（即 build 里传进来的 visible），切「全部架构」数字同步联动；
+    // 归类口径走 MarketEntry.displayCategory 单点
+    int catCount(bool Function(MarketEntry e) hit) =>
+        merged.where((m) => hit(m.best.entry)).length;
+    final envCount = catCount((e) => e.isEnvCategory);
+    final resCount = catCount((e) => e.isResCategory);
+    final appCount = catCount((e) => e.isAppCategory && !e.isResCategory);
+    // 类别 chip：与安装态 chips 并列的第二维度（todo4#9；2026-12 拆出资源）
+    Widget catChip(String key, String label, int count) => _choiceChip(
       cs,
-      label,
+      '$label $count',
       selected: _category == key,
       onSelected: () => setState(() => _category = key),
     );
@@ -435,9 +446,10 @@ class _MarketTabState extends State<MarketTab> {
           const SizedBox(height: 6),
           Wrap(
             children: [
-              catChip('all', '全类别'),
-              catChip('env', '环境'),
-              catChip('app', '应用'),
+              catChip('all', '全类别', merged.length),
+              catChip('env', '环境', envCount),
+              catChip('res', '资源', resCount),
+              catChip('app', '应用', appCount),
             ],
           ),
         ],
@@ -596,8 +608,13 @@ class _MarketTabState extends State<MarketTab> {
                       child: Text(
                         [
                           e.type,
-                          // 类别徽标（todo4#9）：env→环境 / app→应用
-                          e.isAppCategory ? '应用' : '环境',
+                          // 类别徽标（todo4#9；2026-12 资源/应用二级细分）：
+                          // env→环境 / res→资源 / app→应用
+                          switch (e.displayCategory) {
+                            kMarketCategoryRes => '资源',
+                            kMarketCategoryApp => '应用',
+                            _ => '环境',
+                          },
                           if (e.tags.isNotEmpty) e.tags.join('/'),
                         ].join(' · '),
                         maxLines: 1,
@@ -1125,29 +1142,45 @@ class _MarketTabState extends State<MarketTab> {
         builder: (context, sel, _) {
           // 不适配条目 footer 置灰（§4.2：浏览 ≠ 可装）；原因按声明词表
           final selMismatch = sel.entry.platformMismatchLabel();
+          // 已装状态与列表徽标**同源**（2026-12 修复）：此前 footer 恒显示
+          // 「安装 vX」，与卡片「已安装」徽标自相矛盾（apk 条目尤甚——
+          // 安装记录在 local 里、footer 从不读）
+          final (localVer, installed, hasUp, blockReason) =
+              _localState(m.id, {m.id: m});
+          final String? disabledReason = selMismatch ?? blockReason;
+          final bool upToDate = installed && !hasUp;
+          // 多来源时标注来源（单来源/最优来源不标）
+          final srcSuffix = identical(sel, m.best) || m.offers.length <= 1
+              ? ''
+              : '（来源：${sel.sourceName}）';
+          final label = disabledReason ??
+              (upToDate
+                  ? (localVer.isEmpty ? '已安装' : '已安装 v$localVer')
+                  : installed
+                      ? '更新到 v${sel.entry.version}$srcSuffix'
+                      : '安装 v${sel.entry.version}$srcSuffix');
+          final blocked = disabledReason != null || upToDate;
           return Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
             child: SizedBox(
               width: double.infinity,
-              child: selMismatch != null
-                  ? FilledButton.icon(
-                      onPressed: null,
-                      icon: const Icon(Icons.block, size: 16),
-                      label: Text(selMismatch),
-                    )
-                  : FilledButton.icon(
-                      onPressed: MarketManager.isInstalling(m.id)
-                          ? null
-                          : () {
-                              Navigator.of(context).pop();
-                              _installOffer(sel);
-                            },
-                      icon: const Icon(Icons.add, size: 16),
-                      label: Text(
-                        '安装 v${sel.entry.version}'
-                        '${identical(sel, m.best) || m.offers.length <= 1 ? '' : '（来源：${sel.sourceName}）'}',
-                      ),
-                    ),
+              child: FilledButton.icon(
+                onPressed: blocked || MarketManager.isInstalling(m.id)
+                    ? null
+                    : () {
+                        Navigator.of(context).pop();
+                        _installOffer(sel);
+                      },
+                icon: Icon(
+                  disabledReason != null
+                      ? Icons.block
+                      : upToDate
+                          ? Icons.check_circle
+                          : Icons.add,
+                  size: 16,
+                ),
+                label: Text(label),
+              ),
             ),
           );
         },

@@ -31,6 +31,9 @@ class EpisodeGrid extends StatefulWidget {
     this.onLineChanged,
     this.orderReversed = false,
     this.onToggleOrder,
+    this.mergeLoading = false,
+    this.mergeFailed = false,
+    this.onRetryMerge,
   });
 
   final List<T4Episode> episodes;
@@ -40,6 +43,12 @@ class EpisodeGrid extends StatefulWidget {
   final int? currentLine;
   final ValueChanged<int>? onLineChanged;
 
+  /// 合并播放渐进补页状态：补页中显示轻量进度；失败保留已加载选集并给
+  /// 「重试」入口
+  final bool mergeLoading;
+  final bool mergeFailed;
+  final VoidCallback? onRetryMerge;
+
   /// 播放顺序（宿主 controller 持有）：翻的是整个播放序列，
   /// playPrev/playNext/自动连播同步方向——仅翻本列表显示会导致
   /// 「列表倒了、播放还是原顺序」
@@ -48,6 +57,58 @@ class EpisodeGrid extends StatefulWidget {
 
   @override
   State<EpisodeGrid> createState() => _EpisodeGridState();
+}
+
+/// 合并播放补页状态条：加载中给轻量进度，失败在选集区给「重试」入口
+/// （已加载的选集内容保留不动）
+Widget episodeMergeBanner(
+  BuildContext context, {
+  required bool loading,
+  required bool failed,
+  VoidCallback? onRetry,
+}) {
+  if (!loading && !failed) return const SizedBox.shrink();
+  final cs = Theme.of(context).colorScheme;
+  return Row(
+    children: [
+      if (loading) ...[
+        SizedBox(
+          width: 14,
+          height: 14,
+          child: CircularProgressIndicator(strokeWidth: 2, color: cs.primary),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            '正在加载后续条目…',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 12, color: AppColors.text2),
+          ),
+        ),
+      ] else ...[
+        Icon(Icons.error_outline, size: 16, color: cs.error),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            '后续条目加载失败',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 12, color: AppColors.text2),
+          ),
+        ),
+        const SizedBox(width: 8),
+        SizedBox(
+          height: 28,
+          child: PillButton(
+            '重试',
+            selected: false,
+            onTap: onRetry ?? () {},
+          ),
+        ),
+      ],
+    ],
+  );
 }
 
 /// 选集分页大小（弹层/详情两形态共用，P3-3 上提）
@@ -339,8 +400,11 @@ class _EpisodeGridState extends State<EpisodeGrid> {
   @override
   void didUpdateWidget(EpisodeGrid oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // 当前集变化时自动定位到所在分组
-    _pageGroup = widget.currentIndex ~/ kEpisodePageSize;
+    // 当前集变化时自动定位到所在分组；合并渐进补页只追加热数据时
+    // 保持用户正在浏览的分页，不把页码拉回当前集
+    if (widget.currentIndex != oldWidget.currentIndex) {
+      _pageGroup = widget.currentIndex ~/ kEpisodePageSize;
+    }
   }
 
   @override
@@ -349,6 +413,7 @@ class _EpisodeGridState extends State<EpisodeGrid> {
     _pageGroup = widget.currentIndex ~/ kEpisodePageSize;
     UiActions.bindScope('episode_grid', {
       'episode.layout': () => showEpisodeLayoutPicker(context),
+      'episode_grid.merge_retry': () => widget.onRetryMerge?.call(),
     });
   }
 
@@ -402,6 +467,17 @@ class _EpisodeGridState extends State<EpisodeGrid> {
                     onTap: () => widget.onLineChanged?.call(i),
                   ),
               ],
+            ),
+          ),
+        // 合并播放渐进补页状态（加载中/失败重试）
+        if (widget.mergeLoading || widget.mergeFailed)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: episodeMergeBanner(
+              context,
+              loading: widget.mergeLoading,
+              failed: widget.mergeFailed,
+              onRetry: widget.onRetryMerge,
             ),
           ),
         // 工具行：分页 chips + 正/倒序 + 布局（两形态共用，P3-3 上提）
@@ -463,6 +539,9 @@ class EpisodeBoard extends StatefulWidget {
     this.onLineChanged,
     this.orderReversed = false,
     this.onToggleOrder,
+    this.mergeLoading = false,
+    this.mergeFailed = false,
+    this.onRetryMerge,
   });
 
   final List<T4Episode> episodes;
@@ -471,6 +550,12 @@ class EpisodeBoard extends StatefulWidget {
   final List<T4PlayLine>? lines;
   final int? currentLine;
   final ValueChanged<int>? onLineChanged;
+
+  /// 合并播放渐进补页状态：补页中显示轻量进度；失败保留已加载选集并给
+  /// 「重试」入口
+  final bool mergeLoading;
+  final bool mergeFailed;
+  final VoidCallback? onRetryMerge;
   final bool orderReversed;
   final VoidCallback? onToggleOrder;
 
@@ -489,7 +574,10 @@ class _EpisodeBoardState extends State<EpisodeBoard> {
   @override
   void didUpdateWidget(EpisodeBoard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _pageGroup = widget.currentIndex ~/ kEpisodePageSize;
+    // 仅当前集切换时定位分组；补页追加新条目保持当前浏览页
+    if (widget.currentIndex != oldWidget.currentIndex) {
+      _pageGroup = widget.currentIndex ~/ kEpisodePageSize;
+    }
   }
 
   @override
@@ -498,6 +586,7 @@ class _EpisodeBoardState extends State<EpisodeBoard> {
     _pageGroup = widget.currentIndex ~/ kEpisodePageSize;
     UiActions.bindScope('episode_board', {
       'episode.layout': () => showEpisodeLayoutPicker(context),
+      'episode_board.merge_retry': () => widget.onRetryMerge?.call(),
     });
   }
 
@@ -579,6 +668,15 @@ class _EpisodeBoardState extends State<EpisodeBoard> {
                   ],
                 ),
               if (_hasMultiLines) const SizedBox(height: 8),
+              if (widget.mergeLoading || widget.mergeFailed) ...[
+                const SizedBox(height: 6),
+                episodeMergeBanner(
+                  context,
+                  loading: widget.mergeLoading,
+                  failed: widget.mergeFailed,
+                  onRetry: widget.onRetryMerge,
+                ),
+              ],
               episodeToolbar(
                 context,
                 groupCount: _groupCount,
@@ -657,11 +755,13 @@ Future<void> showEpisodePanel(
           if (line.episodes.isEmpty) {
             return const Center(child: Text('暂无选集'));
           }
+          final mergeLoading = c.mergeLoading.value;
+          final mergeFailed = c.mergeFailed.value;
           return ListView(
             padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
             children: [
               Text(
-                '${stripNameHtml(c.vod.vodName)} · ${line.name}',
+                '${stripNameHtml(c.displayVodName)} · ${line.name}',
                 style:
                     const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
               ),
@@ -682,6 +782,9 @@ Future<void> showEpisodePanel(
                 onLineChanged: c.switchPreviewLine,
                 orderReversed: c.orderReversed.value,
                 onToggleOrder: c.toggleOrder,
+                mergeLoading: mergeLoading,
+                mergeFailed: mergeFailed,
+                onRetryMerge: c.retryMergeLoad,
               ),
             ],
           );
@@ -754,6 +857,8 @@ class _BingeEpisodeSheetState extends State<_BingeEpisodeSheet> {
       if (line.episodes.isEmpty) {
         return const Center(child: Text('暂无选集'));
       }
+      final mergeLoading = c.mergeLoading.value;
+      final mergeFailed = c.mergeFailed.value;
       return SizedBox(
         height: _viewportH * _fraction,
         child: Column(
@@ -787,6 +892,9 @@ class _BingeEpisodeSheetState extends State<_BingeEpisodeSheet> {
                           onLineChanged: c.switchPreviewLine,
                           orderReversed: c.orderReversed.value,
                           onToggleOrder: c.toggleOrder,
+                          mergeLoading: mergeLoading,
+                          mergeFailed: mergeFailed,
+                          onRetryMerge: c.retryMergeLoad,
                         ),
                       ],
                     ),
@@ -837,19 +945,21 @@ class _BingeEpisodeSheetState extends State<_BingeEpisodeSheet> {
   Widget _header(BuildContext context, DetailController c, T4PlayLine line) {
     final cs = Theme.of(context).colorScheme;
     final total = line.episodes.length;
+    final displayPic = c.displayVodPic;
+    final displayName = stripNameHtml(c.displayVodName);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         ClipRRect(
           borderRadius: BorderRadius.circular(8),
-          child: c.vod.vodPic.isEmpty
+          child: displayPic.isEmpty
               ? Container(
                   width: 56,
                   height: 76,
                   color: cs.surfaceContainerHighest,
                   child: const Icon(Icons.movie_outlined, size: 22),
                 )
-              : T4Image(c.vod.vodPic, width: 56, height: 76),
+              : T4Image(displayPic, width: 56, height: 76),
         ),
         const SizedBox(width: 12),
         Expanded(
@@ -857,7 +967,7 @@ class _BingeEpisodeSheetState extends State<_BingeEpisodeSheet> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                stripNameHtml(c.vod.vodName),
+                displayName,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(

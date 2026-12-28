@@ -29,25 +29,32 @@ abstract final class T4Request {
   static bool _initialized = false;
   static Timer? _netDebounce;
 
+  /// 正向代理客户端缓存（key = 归一化 `host:port`；懒建，网络切换重建）
+  static final Map<String, Dio> _proxyDios = {};
+
   // ---- 组装 ----
 
-  static HttpClient _newHttpClient() => HttpClient()
-    ..idleTimeout = const Duration(seconds: 15)
-    // 解压由 responseDecoder 统一做，HttpClient 层不再动 body
-    ..autoUncompress = false
-    // 用户「允许不安全连接」开关（自建源/内网源常见）
-    ..badCertificateCallback = Pref.badCertificateCallback
-        ? (cert, host, port) => true
-        : null;
+  static HttpClient _newHttpClient({String? proxy}) {
+    final client = HttpClient()
+      ..idleTimeout = const Duration(seconds: 15)
+      // 解压由 responseDecoder 统一做，HttpClient 层不再动 body
+      ..autoUncompress = false
+      // 用户「允许不安全连接」开关（自建源/内网源常见）
+      ..badCertificateCallback = Pref.badCertificateCallback
+          ? (cert, host, port) => true
+          : null;
+    if (proxy != null && proxy.isNotEmpty) {
+      // 源代理设置（v1.3.10 对照）：白名单源经本机正向代理（Clash 等）
+      client.findProxy = (_) => 'PROXY $proxy';
+    }
+    return client;
+  }
 
-  static IOHttpClientAdapter _newAdapter() =>
-      IOHttpClientAdapter(createHttpClient: _newHttpClient);
+  static IOHttpClientAdapter _newAdapter({String? proxy}) =>
+      IOHttpClientAdapter(createHttpClient: () => _newHttpClient(proxy: proxy));
 
-  static void init() {
-    if (_initialized) return;
-    _initialized = true;
-
-    dio = Dio(
+  static Dio _buildDio({String? proxy}) {
+    final d = Dio(
       BaseOptions(
         connectTimeout: Duration(seconds: Pref.requestTimeout),
         receiveTimeout: Duration(seconds: Pref.requestTimeout),
@@ -60,15 +67,15 @@ abstract final class T4Request {
         responseDecoder: _decodeBody,
         persistentConnection: true,
       ),
-    )..httpClientAdapter = _newAdapter();
+    )..httpClientAdapter = _newAdapter(proxy: proxy);
 
     if (Pref.retryCount != 0) {
-      dio.interceptors.add(
-        RetryInterceptor(dio, Pref.retryCount, Pref.retryDelay),
+      d.interceptors.add(
+        RetryInterceptor(d, Pref.retryCount, Pref.retryDelay),
       );
     }
     if (kDebugMode) {
-      dio.interceptors.add(
+      d.interceptors.add(
         LogInterceptor(
           request: false,
           requestHeader: false,
@@ -76,23 +83,38 @@ abstract final class T4Request {
         ),
       );
     }
-    dio
+    d
       ..transformer = BackgroundTransformer()
       // 3xx 由重定向跟随消化；带 Location 的 30x 留给 RetryInterceptor 手工跟
       ..options.validateStatus =
           (int? status) => status != null && status >= 200 && status < 400;
+    return d;
+  }
+
+  /// 指定正向代理的客户端（`proxy` 归一化 `host:port`）
+  static Dio dioForProxy(String proxy) {
+    final key = proxy.trim();
+    return _proxyDios.putIfAbsent(key, () => _buildDio(proxy: key));
+  }
+
+  static void init() {
+    if (_initialized) return;
+    _initialized = true;
+    dio = _buildDio();
   }
 
   // ---- 请求 ----
 
   /// GET：成功返回解码后的 JSON（Map/List）或文本；失败返回 null。
   /// `file://` 前缀 = 本地接口配置（sdcard json），读盘短路。
-  static Future<dynamic> get(String url) async {
+  /// `proxy` 非空 = 经该正向代理（`host:port`）发出（源白名单分流）。
+  static Future<dynamic> get(String url, {String? proxy}) async {
     if (kDebugMode) debugPrint('T4REQ: $url');
     final dynamic local = await _readLocalIfFileUrl(url);
     if (!identical(local, _noLocal)) return local;
+    final client = (proxy == null || proxy.isEmpty) ? dio : dioForProxy(proxy);
     try {
-      return (await dio.get(url)).data;
+      return (await client.get(url)).data;
     } on DioException catch (e) {
       if (kDebugMode) debugPrint('T4Request error: $url -> ${e.message}');
       return null;
@@ -100,9 +122,10 @@ abstract final class T4Request {
   }
 
   /// POST JSON（P2 动作接口预留）
-  static Future<dynamic> post(String url, Object data) async {
+  static Future<dynamic> post(String url, Object data, {String? proxy}) async {
+    final client = (proxy == null || proxy.isEmpty) ? dio : dioForProxy(proxy);
     try {
-      final res = await dio.post(
+      final res = await client.post(
         url,
         data: data,
         options: Options(contentType: Headers.jsonContentType),
@@ -131,6 +154,14 @@ abstract final class T4Request {
         ..httpClientAdapter.close(force: true)
         ..httpClientAdapter = _newAdapter();
     } catch (_) {}
+    // 代理客户端池同源重建（旧池在切网后已失效）
+    for (final key in _proxyDios.keys.toList()) {
+      try {
+        _proxyDios[key]!
+          ..httpClientAdapter.close(force: true)
+          ..httpClientAdapter = _newAdapter(proxy: key);
+      } catch (_) {}
+    }
   }
 
   // ---- 解压 ----

@@ -5,7 +5,12 @@
 /// [buildBrowserSettings] 单点生成（§3.4 扩展点）。
 library;
 
+import 'dart:collection' show UnmodifiableListView;
+
 import 'package:ds_player/pages/browser/browser_controller.dart';
+import 'package:ds_player/pages/sniff/sniff_runner.dart'
+    show CandidateCollector, SniffRunner;
+import 'package:ds_player/services/browser/browser_sniff.dart';
 import 'package:ds_player/services/browser_prefs.dart';
 import 'package:ds_player/services/browser/browser_url.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart' as iaw;
@@ -65,6 +70,10 @@ class _BrowserTabHostState extends State<BrowserTabHost> {
   );
 
   Worker? _uaWorker;
+  Worker? _sniffWorker;
+
+  /// 自动嗅探候选收集器（每标签一份；文档导航 / 开关切换时重建）
+  CandidateCollector? _sniffCollector;
 
   /// 主文档 HTTP 错误标记：onLoadStop 可能在其后触发，不能把错误页记进历史
   bool _httpFailed = false;
@@ -80,14 +89,77 @@ class _BrowserTabHostState extends State<BrowserTabHost> {
     // UA/站点覆盖切换：由本文件统一 setSettings + reload（设置对象只有
     // 这一处生成，controller 不碰 InAppWebViewSettings）
     _uaWorker = ever(widget.controller.uaRevision, (_) => _applyUa());
+    // 自动嗅探开关切换：立即给已存活 WebView 补注入钩子 / 清空旧候选
+    _sniffWorker = ever(
+      widget.controller.sniffRevision,
+      (_) => _onSniffToggle(),
+    );
   }
 
   @override
   void dispose() {
     _uaWorker?.dispose();
+    _sniffWorker?.dispose();
+    _sniffCollector?.dispose();
     _find.dispose();
     widget.controller.detachWebView(widget.tab);
     super.dispose();
+  }
+
+  /// 自动嗅探钩子（复用前台嗅探脚本：不静音、不自动点播放）。
+  /// 外层幂等守卫：initialUserScripts 与 onLoadStop 兜底注入可能叠加，
+  /// 同一文档只装一次（换页后 window 标记自然重置）
+  String get _guardedHooksJs =>
+      '(function(){try{if(window.__dsAutoSniffHooks)return;'
+      'window.__dsAutoSniffHooks=1;}catch(e){}})();\n'
+      '${SniffRunner.foregroundHooksJs}';
+
+  UnmodifiableListView<iaw.UserScript>? _autoSniffScripts() {
+    if (!BrowserPrefs.autoSniff) return null;
+    return UnmodifiableListView<iaw.UserScript>([
+      iaw.UserScript(
+        source: _guardedHooksJs,
+        injectionTime: iaw.UserScriptInjectionTime.AT_DOCUMENT_START,
+        forMainFrameOnly: false,
+      ),
+    ]);
+  }
+
+  void _resetSniff() {
+    _sniffCollector?.dispose();
+    _sniffCollector = null;
+  }
+
+  Future<void> _injectSniff(iaw.InAppWebViewController c) async {
+    if (!BrowserPrefs.autoSniff) return;
+    try {
+      await c.evaluateJavascript(source: _guardedHooksJs);
+    } catch (e) {
+      debugPrint('[homeweb] auto-sniff inject failed: $e');
+    }
+  }
+
+  Future<void> _onSniffToggle() async {
+    _resetSniff();
+    if (widget.tab.sniffHits.isNotEmpty) widget.tab.sniffHits.clear();
+    if (!BrowserPrefs.autoSniff) return;
+    final c = widget.tab.controller;
+    if (c != null) await _injectSniff(c);
+  }
+
+  /// console 嗅探上报：DSSNIFFER / DSFRAME → 收集器筛选 → 标签候选态
+  void _onConsole(iaw.ConsoleMessage message) {
+    if (!BrowserPrefs.autoSniff) return;
+    final url = browserSniffUrlFromConsole(message.message);
+    if (url == null) return;
+    final page = widget.tab.url.value;
+    final c = _sniffCollector ??= CandidateCollector();
+    if (page.isNotEmpty) c.setPage(page);
+    c.add(url);
+    widget.controller.onSniffCandidates(widget.tab, [
+      if (c.customHit != null) c.customHit!,
+      ...c.candidates,
+    ]);
   }
 
   /// 按本标签 URL 计算实际模式（不看激活态，后台标签也要正确 UA）
@@ -143,6 +215,7 @@ class _BrowserTabHostState extends State<BrowserTabHost> {
         initialUrlRequest:
             initial.isEmpty ? null : iaw.URLRequest(url: iaw.WebUri(initial)),
         initialSettings: buildBrowserSettings(desktop: _desktopForTab),
+        initialUserScripts: _autoSniffScripts(),
         findInteractionController: _find,
         onWebViewCreated: (c) {
           widget.controller.attachWebView(widget.tab, c, _find);
@@ -152,6 +225,7 @@ class _BrowserTabHostState extends State<BrowserTabHost> {
         },
         onLoadStart: (_, _) {
           _httpFailed = false;
+          _resetSniff();
           widget.controller.onLoadStart(widget.tab);
         },
         onProgressChanged: (_, progress) =>
@@ -159,6 +233,9 @@ class _BrowserTabHostState extends State<BrowserTabHost> {
         onLoadStop: (c, url) async {
           await _refreshHistory(c);
           if (!mounted) return;
+          // 开关在 WebView 创建后才打开时：文档加载完补注入钩子
+          // （幂等守卫防与 initialUserScripts 重复安装）
+          _injectSniff(c);
           // onTitleChanged 常晚于 onLoadStop：标题以控制器为准补一次，
           // 否则历史/标签卡大量回落 host
           var title = widget.tab.title.value;
@@ -181,6 +258,7 @@ class _BrowserTabHostState extends State<BrowserTabHost> {
         },
         onTitleChanged: (_, title) =>
             widget.controller.onTitleChanged(widget.tab, title),
+        onConsoleMessage: (_, message) => _onConsole(message),
         onReceivedError: (_, request, error) {
           if (request.isForMainFrame != true) return; // 子资源失败不整页报错
           widget.controller.onLoadFailed(widget.tab, error.description);

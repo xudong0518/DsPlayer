@@ -13,6 +13,7 @@ import 'package:ds_player/pages/reader/widgets/reader_footer.dart';
 import 'package:ds_player/pages/reader/widgets/reader_settings_sheet.dart';
 import 'package:ds_player/pages/reader/widgets/reader_top_bar.dart';
 import 'package:ds_player/services/media/novel_download_service.dart';
+import 'package:ds_player/services/profile/growth_tracker.dart';
 import 'package:ds_player/services/site/site_service.dart';
 import 'package:ds_player/services/automation/ui_actions.dart';
 import 'package:ds_player/utils/app_background.dart';
@@ -100,6 +101,8 @@ class _NovelReaderViewState extends State<NovelReaderView>
     // 重挂（切集 resolving 原位替换）时清掉上一实例的让位信号：新实例
     // chrome 恒收起，残留 true 会让详情页 BACK 白让一次位
     _reader.previewChromeVisible = false;
+    // 本机成长记录：小说阅读页时长归「小说阅读」
+    GrowthTracker.instance.pushScene(GrowthScene.novel);
     _pendingRatio = _reader.novelScrollRatio > 0.001
         ? _reader.novelScrollRatio
         : null;
@@ -169,6 +172,7 @@ class _NovelReaderViewState extends State<NovelReaderView>
 
   @override
   void dispose() {
+    GrowthTracker.instance.popScene(GrowthScene.novel);
     _autoWorker?.dispose();
     _closeTickWorker?.dispose();
     _autoTimer?.cancel();
