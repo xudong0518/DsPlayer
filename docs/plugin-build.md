@@ -1,6 +1,6 @@
 # DsPlayer 插件制作通用指导（AI 提示词模板）
 
-> 状态：已实施 ｜ 最后更新：2026-10-16 ｜ 关联代码：lib/services/plugin_center.dart、lib/services/binary_plugin/、lib/services/plugin_market/、plugins/README.md
+> 状态：已实施 ｜ 最后更新：2026-12-24 ｜ 关联代码：lib/services/plugin_center.dart、lib/services/binary_plugin/、lib/services/plugin_market/、plugins/README.md
 
 ## 用法
 
@@ -133,11 +133,16 @@ server.json 字段（解析在 `lib/services/plugin_market/market_manager.dart`�
   "port": 9321,
   "serviceName": "弹幕 API 服务",
   "version": "1.0.0",
-  "desc": "弹弹play 协议弹幕服务"
+  "desc": "弹弹play 协议弹幕服务",
+  "env": {
+    "PORT": "9321",
+    "PAN_DRIVER_DATA": "__filesDir__/pan-driver"
+  }
 }
 ```
 
-- 解析端只消费 `workDir`（**必填**）/`entry`（缺省 `index.js`；php 形态建议 `router.php`）/`port`/`serviceName`（缺省用市场条目名）/`desc`/`version`/`runtime`（缺省 node）/`executable`（node 形态可覆盖二进制名；php 形态由 runtime 决定不得覆盖）/`autoStart`（可选布尔）。生态里常见的 `serviceId`、`healthType` 字段**不被解析**（健康检查固定 tcp；服务 id 自动生成），带上无害但别指望生效。
+- 解析端只消费 `workDir`（**必填**）/`entry`（缺省 `index.js`；php 形态建议 `router.php`）/`port`/`serviceName`（缺省用市场条目名）/`desc`/`version`/`runtime`（缺省 node）/`executable`（node 形态可覆盖二进制名；php 形态由 runtime 决定不得覆盖）/`autoStart`（可选布尔）/`env`（可选对象，值支持占位符四件套，启动时展开注入）。生态里常见的 `serviceId`、`healthType` 字段**不被解析**（健康检查固定 tcp；服务 id 自动生成），带上无害但别指望生效。
+- 服务程序从 `process.env.PORT` 读端口时，**建议在 manifest `env` 显式声明 `PORT`**；本体启动时也会在服务配置缺 `PORT` 且存在探活端口的情况下兜底注入同值 `PORT`（2026-12-24 兼容旧配置）。
 - `port > 0` 时自动配 tcp 探活；不声明或为 0 时只做进程存活检测（**php 形态必填 port**）。**端口不会自动分配**，程序内必须监听该固定端口。
 - 全量解压到 `sdcard/dsplayer/server/{node|php}/`（按 runtime；覆盖式更新），`server.json` 本身不落盘。
 - 服务默认不自启、不保活（`keepAlive` 恒 false；`autoStart` 可经 manifest 声明，缺省 false），用户也可在服务页手动开。
