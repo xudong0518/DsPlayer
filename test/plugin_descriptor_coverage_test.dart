@@ -59,8 +59,10 @@ void main() {
         'py',
         'mpv',
         'ijk',
+        'fs',
         'ffmpeg',
         'qjs',
+        'jar',
         'agent',
       };
       for (final d in registrable) {

@@ -56,8 +56,8 @@ android {
     }
 
     dependencies {
-        val exoplayerVersion = "1.11.0"
-        // androidx.media3 已切换为 FongMi/media fork（release-1.11.0-fongmi 分支，官方 1.11.0 + 82
+        val exoplayerVersion = "1.11.2"
+        // androidx.media3 已切换为 FongMi/media fork（release-1.11.2-fongmi 分支，官方 1.11.2 + 82
         // 纯增量提交：FFmpeg 音/视频软解、DTS 全家/Dolby Vision/AV3A、容器与字幕增强）。
         // 坐标不变，解析由 DsPlayer android/build.gradle.kts allprojects 里的本地 maven repo
         // third_party/media3-fongmi-repo（排 google() 之前）命中 fork 版；CI 构建 workflow 在

@@ -166,6 +166,153 @@ void main() {
     });
   });
 
+  group('合并播放渐进追加（appendTracks）', () {
+    test('顺序模式：追加到队尾，当前曲与 index 不变', () {
+      final q = MusicQueue()..replaceAll([track('a'), track('b')], startIndex: 0);
+      final start = q.appendTracks([track('c'), track('d')]);
+      expect(start, 2);
+      expect(q.tracks.map((t) => t.title), ['a', 'b', 'c', 'd']);
+      expect(q.index, 0);
+      expect(q.current!.title, 'a');
+    });
+
+    test('空输入返回当前长度且不改队列', () {
+      final q = MusicQueue()..replaceAll([track('a')]);
+      expect(q.appendTracks(const []), 1);
+      expect(q.tracks.length, 1);
+    });
+
+    test('随机模式：新下标只接在随机序尾部，不重洗已排顺序、不重播当前曲', () {
+      final q = MusicQueue(random: Random(11))
+        ..replaceAll([track('a'), track('b'), track('c')], startIndex: 1);
+      q.setShuffle(true);
+      // 记录原随机序的前段（从当前曲开始推进若干步）
+      final before = <int>[];
+      var cur = q.index;
+      for (var k = 0; k < 3; k++) {
+        before.add(cur);
+        q.jump(q.nextAfterComplete()!);
+        cur = q.index;
+      }
+      // 回到原当前曲再追加，验证随机序中已有顺序不被重排
+      q.jump(1);
+      final start = q.appendTracks([track('d'), track('e')]);
+      expect(start, 3);
+      expect(q.tracks.length, 5);
+      expect(q.current!.title, 'b');
+      // 随机序覆盖全部 5 首且无重复越界
+      final seen = <int>{q.index};
+      for (var k = 0; k < q.tracks.length - 1; k++) {
+        final n = q.nextAfterComplete();
+        expect(n, isNotNull);
+        expect(n! >= 0 && n < q.tracks.length, isTrue);
+        seen.add(n);
+        q.jump(n);
+      }
+      expect(seen.length, 5);
+      // 原已排随机序的连续推进关系未被打乱：before 序列仍可从当前曲复现
+      q.jump(1);
+      final replay = <int>[];
+      var probe = q.index;
+      for (var k = 0; k < 3; k++) {
+        replay.add(probe);
+        q.jump(q.nextAfterComplete()!);
+        probe = q.index;
+      }
+      expect(replay, before);
+    });
+
+    test('随机态空队列首插自动建立随机序（含 index 0）', () {
+      final q = MusicQueue(shuffle: true, random: Random(5));
+      q.appendTracks([track('a'), track('b')]);
+      expect(q.tracks.length, 2);
+      expect(q.index, 0);
+      final next = q.nextAfterComplete();
+      expect(next, isNotNull);
+      expect(next! >= 0 && next < 2, isTrue);
+    });
+  });
+
+  group('队列编辑（插入/移除，v1.3.9 队列精修）', () {
+    test('空队插入返回 -1（调用方改走整表建队）', () {
+      final q = MusicQueue();
+      expect(q.insertTrack(track('a')), -1);
+      expect(q.tracks, isEmpty);
+    });
+
+    test('append 落队尾且不动当前曲', () {
+      final q = MusicQueue()..replaceAll([track('a'), track('b')], startIndex: 0);
+      final at = q.insertTrack(track('c'));
+      expect(at, 2);
+      expect(q.tracks.map((t) => t.title), ['a', 'b', 'c']);
+      expect(q.index, 0);
+    });
+
+    test('next 插到当前曲之后（顺序模式下一次切歌即命中）', () {
+      final q = MusicQueue(mode: PlayRepeatMode.sequence)
+        ..replaceAll([track('a'), track('b'), track('c')], startIndex: 0);
+      final at = q.insertTrack(track('x'), next: true);
+      expect(at, 1);
+      expect(q.tracks.map((t) => t.title), ['a', 'x', 'b', 'c']);
+      expect(q.nextAfterComplete(), 1);
+    });
+
+    test('随机态插入后随机序仍覆盖全队且不含越界下标', () {
+      final q = MusicQueue(random: Random(3))
+        ..replaceAll([track('a'), track('b'), track('c')], startIndex: 1);
+      q.setShuffle(true);
+      q.insertTrack(track('x'), next: true);
+      final seen = <int>{q.index};
+      for (var k = 0; k < q.tracks.length - 1; k++) {
+        final n = q.nextAfterComplete();
+        expect(n, isNotNull);
+        expect(n! >= 0 && n < q.tracks.length, isTrue);
+        seen.add(n);
+        q.jump(n);
+      }
+      expect(seen.length, q.tracks.length);
+    });
+
+    test('移除当前曲之前的项：index 左移，当前曲不变', () {
+      final q = MusicQueue()..replaceAll([track('a'), track('b'), track('c')], startIndex: 2);
+      final r = q.removeTrackAt(0);
+      expect(r.wasCurrent, isFalse);
+      expect(r.nextIndex, 1);
+      expect(q.current!.title, 'c');
+    });
+
+    test('移除当前曲：停在同一位置（后一首顶上），标记 wasCurrent', () {
+      final q = MusicQueue()..replaceAll([track('a'), track('b'), track('c')], startIndex: 1);
+      final r = q.removeTrackAt(1);
+      expect(r.wasCurrent, isTrue);
+      expect(r.nextIndex, 1);
+      expect(q.current!.title, 'c');
+    });
+
+    test('移除队尾当前曲：index 夹回队尾', () {
+      final q = MusicQueue()..replaceAll([track('a'), track('b')], startIndex: 1);
+      final r = q.removeTrackAt(1);
+      expect(r.nextIndex, 0);
+      expect(q.current!.title, 'a');
+    });
+
+    test('删空返回 nextIndex=null（调用方收队）', () {
+      final q = MusicQueue()..replaceAll([track('a')]);
+      final r = q.removeTrackAt(0);
+      expect(r.wasCurrent, isTrue);
+      expect(r.nextIndex, isNull);
+      expect(q.tracks, isEmpty);
+    });
+
+    test('越界移除不改动队列', () {
+      final q = MusicQueue()..replaceAll([track('a'), track('b')], startIndex: 1);
+      final r = q.removeTrackAt(9);
+      expect(r.wasCurrent, isFalse);
+      expect(r.nextIndex, 1);
+      expect(q.tracks.length, 2);
+    });
+  });
+
   group('出错轨归因定位（indexOfTrack）', () {
     test('对象身份优先命中（起播轮取出的就是队列对象）', () {
       final b = track('b');

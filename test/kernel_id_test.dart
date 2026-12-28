@@ -8,12 +8,14 @@ void main() {
       expect(KernelId.mpv.name, 'mpv');
       expect(KernelId.exo.name, 'exo');
       expect(KernelId.ijk.name, 'ijk');
+      expect(KernelId.fsplayer.name, 'fsplayer');
     });
 
     test('parse：合法值原样还原', () {
       expect(KernelId.parse('mpv'), KernelId.mpv);
       expect(KernelId.parse('exo'), KernelId.exo);
       expect(KernelId.parse('ijk'), KernelId.ijk);
+      expect(KernelId.parse('fsplayer'), KernelId.fsplayer);
     });
 
     test('parse：未知旧值/null 防御性回退平台缺省（VM 测试 = 桌面 = mpv）', () {
@@ -41,6 +43,7 @@ void main() {
       // VM 测试环境 = Windows → exo 通道由 fvp(MDK) 驱动
       expect(KernelId.exo.label, 'MDK');
       expect(KernelId.ijk.label, 'IJK');
+      expect(KernelId.fsplayer.label, 'FSPlayer');
     });
   });
 }

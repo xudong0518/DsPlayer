@@ -1,0 +1,103 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "androidx.media3",
+    "module": "media3-exoplayer-dash",
+    "version": "1.11.2",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "9.1.0"
+    }
+  },
+  "variants": [
+    {
+      "name": "releaseVariantReleaseApiPublication",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-api"
+      },
+      "dependencies": [
+        {
+          "group": "androidx.media3",
+          "module": "media3-exoplayer",
+          "version": {
+            "requires": "1.11.2"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "media3-exoplayer-dash-1.11.2.aar",
+          "url": "media3-exoplayer-dash-1.11.2.aar",
+          "size": 149902,
+          "sha512": "f3ee778e17fb4924286416ab801df3b90620b7e0ce9a9499e756eb6d2cef7e8d6ed82b13e5e23e206203ade6444ebdc345d10ab251f2cc294e537f9d7a56b586",
+          "sha256": "9e247afd204f3396f967d2d674756974593d25dd290253148f9bc3a7fdcf58e0",
+          "sha1": "eaf91f764ce493577c4b4c62ec9ae5e10965f09d",
+          "md5": "00604e470f1300328d5bd9b9cb2dfdff"
+        }
+      ]
+    },
+    {
+      "name": "releaseVariantReleaseRuntimePublication",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-runtime"
+      },
+      "dependencies": [
+        {
+          "group": "androidx.annotation",
+          "module": "annotation",
+          "version": {
+            "requires": "1.6.0"
+          }
+        },
+        {
+          "group": "androidx.media3",
+          "module": "media3-exoplayer",
+          "version": {
+            "requires": "1.11.2"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "media3-exoplayer-dash-1.11.2.aar",
+          "url": "media3-exoplayer-dash-1.11.2.aar",
+          "size": 149902,
+          "sha512": "f3ee778e17fb4924286416ab801df3b90620b7e0ce9a9499e756eb6d2cef7e8d6ed82b13e5e23e206203ade6444ebdc345d10ab251f2cc294e537f9d7a56b586",
+          "sha256": "9e247afd204f3396f967d2d674756974593d25dd290253148f9bc3a7fdcf58e0",
+          "sha1": "eaf91f764ce493577c4b4c62ec9ae5e10965f09d",
+          "md5": "00604e470f1300328d5bd9b9cb2dfdff"
+        }
+      ]
+    },
+    {
+      "name": "releaseVariantReleaseSourcePublication",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "media3-exoplayer-dash-1.11.2-sources.jar",
+          "url": "media3-exoplayer-dash-1.11.2-sources.jar",
+          "size": 101592,
+          "sha512": "6561a6c16986d358613b14a5500d3de71d37a09372d2449ac2230ec95d7eeb45b415f5e5acbc1cbcd56ca5ffa79f6e4f57d1c79377283714f0a2c33e1e3224fb",
+          "sha256": "c8f289b8f07afb26f28283c6ede1529b972410cc344cc33de7ff8a296f3b9d14",
+          "sha1": "8a25fb5bdcc0598a47c5cc6f6d7c749c7e14e25b",
+          "md5": "4113237b831128491c47992e691981ab"
+        }
+      ]
+    }
+  ]
+}

@@ -141,6 +141,61 @@ void main() {
     expect(misplaced, isNull);
   });
 
+  test('dex 载体包（JAR 爬虫引擎）：根 classes*.dex 识别 dexPack，'
+      '优先于包内 lib so 判定', () async {
+    final r = await inspect({
+      'classes.dex': [1],
+      'classes2.dex': [2],
+      'assets/plugin.json': utf8.encode(
+          '{"format":2,"name":"DsPlayer JAR 爬虫引擎","pluginVersion":"1.2.0",'
+          '"kind":"jar-spider","installMode":"import"}'),
+      'lib/arm64-v8a/libquickjs-android-wrapper.so': [3],
+    });
+    expect(r!.kind, PluginImportKind.dexPack);
+    expect(r.meta.version, '1.2.0');
+    expect(r.meta.kind, 'jar-spider');
+    // assets/ 里的 dex 不算根 dex 载体
+    final nested = await inspect({
+      'assets/classes.dex': [1],
+      'lib/arm64-v8a/libmpv.so': [2],
+    });
+    expect(nested!.kind, PluginImportKind.soPack);
+  });
+
+  test('1.3.31：APK 形态 import 包（MPV 内核）不再被误判为 dex 载体',
+      () async {
+    // 市场条目 mpv type=import，但包是标准 APK：包根 classes.dex +
+    // AndroidManifest.xml/resources.arsc/META-INF + lib/arm64-v8a/libmpv.so。
+    // 旧判定只看包根 dex → 装进 plugins/jar/，MPV 内核恒显示未安装。
+    final r = await inspect({
+      'AndroidManifest.xml': [1],
+      'resources.arsc': [2],
+      'META-INF/com/android/build/gradle/app-metadata.properties': [3],
+      'classes.dex': [4],
+      'assets/plugin.json': utf8.encode(
+          '{"name":"DsPlayer MPV 内核","kind":"mpv-kernel",'
+          '"pluginVersion":"1.0.5","component":"mpv",'
+          '"componentVersion":"1.2.6","installMode":"import"}'),
+      'lib/arm64-v8a/libmpv.so': [5],
+      'lib/arm64-v8a/libmedia_kit_native_event_loop.so': [6],
+    });
+    expect(r!.kind, PluginImportKind.soPack);
+    expect(r.soTarget, isNull, reason: 'mpv 包无 quickjs 特征，走默认 mpv 目录');
+    expect(r.meta.version, '1.0.5');
+    // jar 引擎包（非 APK 形态 + jar-spider 身份）仍走 dexPack
+    final jar = await inspect({
+      'classes.dex': [1],
+      'assets/plugin.json': utf8.encode(
+          '{"format":2,"name":"DsPlayer JAR 爬虫引擎","pluginVersion":"1.2.0",'
+          '"kind":"jar-spider","component":"jar","installMode":"import"}'),
+      'lib/arm64-v8a/libquickjs-android-wrapper.so': [2],
+    });
+    expect(jar!.kind, PluginImportKind.dexPack);
+    // 无元数据的旧 dex 载体包（非 APK 形态）保持兼容
+    final legacy = await inspect({'classes.dex': [1], 'lib/arm64-v8a/x.so': [2]});
+    expect(legacy!.kind, PluginImportKind.dexPack);
+  });
+
   test('非 zip 包返回 null（错误统一由 installFromFile 出口抛）', () async {
     expect(await inspectRaw([1, 2, 3], 'zip'), isNull);
   });

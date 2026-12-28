@@ -209,6 +209,99 @@ void main() {
     expect(c.list.map((e) => e.id), [2], reason: '旧响应被代数守卫丢弃');
     expect(c.loading.value, isFalse);
   });
+
+  test('切分类后旧分类在飞的翻页结果被丢弃，不混入新列表', () async {
+    final gate = <int, Completer<void>>{};
+    final c = _LoadMoreRaceController(gate);
+    // 初始第一页（旧分类）
+    final first = c.reload();
+    await Future<void>.delayed(Duration.zero);
+    gate[0]!.complete();
+    await first;
+    expect(c.list.map((e) => e.id), [1, 2]);
+    expect(c.hasNext, isTrue);
+
+    // 发起旧分类翻页（挂起），随后切到新分类
+    final oldMore = c.loadMore();
+    await Future<void>.delayed(Duration.zero);
+    expect(c.loadMoreState.value, 1);
+
+    final reload = c.reload();
+    await Future<void>.delayed(Duration.zero);
+    gate[1]!.complete(); // 旧分类翻页后完成（应丢弃）
+    await oldMore;
+    expect(c.list.map((e) => e.id), [1, 2],
+        reason: '旧分类翻页不得混入当前列表');
+    expect(c.loadMoreState.value, 0,
+        reason: '旧响应不得改写新 reload 已复位的触底态');
+
+    gate[2]!.complete(); // 新分类 reload 完成
+    await reload;
+    expect(c.list.map((e) => e.id), [10, 11]);
+    expect(c.hasNext, isTrue);
+
+    // 新分类翻页正常推进（旧请求已结束不得占着 _loadingMoreSeq）
+    final newMore = c.loadMore();
+    await Future<void>.delayed(Duration.zero);
+    gate[3]!.complete();
+    await newMore;
+    expect(c.list.map((e) => e.id), [10, 11, 12]);
+    expect(c.loadMoreState.value, 0);
+  });
+
+  test('旧分类 reload 后旧翻页失败也不污染新语境', () async {
+    final gate = <int, Completer<void>>{};
+    final c = _LoadMoreRaceController(gate, failCall: 1);
+    final first = c.reload();
+    await Future<void>.delayed(Duration.zero);
+    gate[0]!.complete();
+    await first;
+    final oldMore = c.loadMore();
+    await Future<void>.delayed(Duration.zero);
+    final reload = c.reload();
+    await Future<void>.delayed(Duration.zero);
+    gate[1]!.completeError(StateError('old boom'));
+    await oldMore;
+    expect(c.loadMoreState.value, 0,
+        reason: '旧翻页失败不得把新 reload 语境置成失败态');
+    gate[2]!.complete();
+    await reload;
+    expect(c.list.map((e) => e.id), [10, 11]);
+    expect(c.loadMoreState.value, 0);
+  });
+}
+
+/// 可控每页请求时序：第 1 次 reload=[1,2]（hasNext），第 2 次 reload=[10,11]
+/// 且后续翻页追加 [12]；用 gate[n] 手动控制第 n 次请求的完成时机
+class _LoadMoreRaceController extends PagedController<_Item> {
+  _LoadMoreRaceController(this.gate, {this.failCall});
+
+  final Map<int, Completer<void>> gate;
+  final int? failCall;
+  int _calls = 0;
+  int _gen = 1;
+
+  @override
+  bool get autoFillOnFirstScreen => false;
+
+  @override
+  Future<PagedResult<_Item>> fetchPage(int page) async {
+    final n = _calls++;
+    await gate.putIfAbsent(n, Completer<void>.new).future;
+    if (failCall == n) throw StateError('boom');
+    if (page == 1) {
+      _gen++;
+      return PagedResult(
+        (_gen == 2 ? [1, 2] : [10, 11]).map(_Item.new).toList(),
+        hasNext: true,
+      );
+    }
+    return PagedResult([(_gen == 2 ? 3 : 12)].map(_Item.new).toList(),
+        hasNext: true);
+  }
+
+  @override
+  Object keyOf(_Item item) => item.id;
 }
 
 /// 可控 fetchPage 时序的测试控制器：每次调用挂到 gate[n]，手动 complete

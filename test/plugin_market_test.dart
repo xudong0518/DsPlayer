@@ -641,4 +641,42 @@ void main() {
       }
     });
   });
+
+  group('类别二级细分（2026-12：应用拆为资源 + 应用）', () {
+    MarketEntry entry(Map<String, Object?> extra) => MarketEntry.parse({
+          'id': 'x',
+          'name': 'X',
+          'version': '1.0.0',
+          'url': 'u',
+          ...extra,
+        })!;
+
+    test('显式 res 解析为资源；非法值仍归环境', () {
+      expect(entry({'category': 'res'}).isResCategory, isTrue);
+      expect(entry({'category': 'res'}).displayCategory, kMarketCategoryRes);
+      expect(entry({'category': 'bogus'}).displayCategory, kMarketCategoryEnv);
+      expect(entry({}).displayCategory, kMarketCategoryEnv);
+    });
+
+    test('声明 app 的资源包（source/live）自动归资源，其余 app 仍是应用', () {
+      // 存量索引仍写 category=app：按类型自动归资源，无需市场侧改数据
+      expect(entry({'category': 'app', 'type': 'source'}).isResCategory, isTrue);
+      expect(entry({'category': 'app', 'type': 'live'}).isResCategory, isTrue);
+      // 服务包/整合包/普通组件 = 应用
+      expect(entry({'category': 'app', 'type': 'server'}).displayCategory,
+          kMarketCategoryApp);
+      expect(entry({'category': 'app', 'type': 'import'}).displayCategory,
+          kMarketCategoryApp);
+      // env 条目不受影响（type=source 但声明 env → 仍按显式声明归环境）
+      expect(entry({'category': 'env', 'type': 'source'}).displayCategory,
+          kMarketCategoryEnv);
+    });
+
+    test('资源与应用的分类互斥（计数不重叠）', () {
+      final e = entry({'category': 'app', 'type': 'source'});
+      expect(e.isResCategory && e.isAppCategory, isTrue); // 原始声明仍是 app
+      // 二级细分后 UI 判定：app chip 排除资源包 → 不会重复计数
+      expect(e.isAppCategory && !e.isResCategory, isFalse);
+    });
+  });
 }

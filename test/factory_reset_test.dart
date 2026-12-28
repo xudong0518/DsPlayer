@@ -1,6 +1,7 @@
 import 'package:ds_player/models/common/custom_tab.dart';
 import 'package:ds_player/services/site/site_service.dart' show SiteController;
 import 'package:ds_player/utils/storage.dart';
+import 'package:ds_player/utils/storage_key.dart';
 import 'package:ds_player/utils/storage_pref.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -72,20 +73,20 @@ void main() {
     expect(GStorage.setting.get('customLiveUrl'), 'http://live/txt');
   });
 
-  test('底部导航开关回默认：首页/AI/实验室开，点播/直播/搜索/书架关', () async {
+  test('底部导航开关回默认：全部常驻项默认开（2026-12-17）', () async {
     await GStorage.setting.put('showHomeTab', false);
-    await GStorage.setting.put('showVodTab', true);
-    await GStorage.setting.put('showLiveTab', true);
-    await GStorage.setting.put('showSearchTab', true);
-    await GStorage.setting.put('showShelfTab', true);
+    await GStorage.setting.put('showVodTab', false);
+    await GStorage.setting.put('showLiveTab', false);
+    await GStorage.setting.put('showSearchTab', false);
+    await GStorage.setting.put('showShelfTab', false);
     await GStorage.setting.put('showAgentTab', false);
     await GStorage.setting.put('showLabTab', false);
     await Pref.resetToFactory();
     expect(Pref.showHomeTab, isTrue);
-    expect(Pref.showVodTab, isFalse);
-    expect(Pref.showLiveTab, isFalse);
-    expect(Pref.showSearchTab, isFalse);
-    expect(Pref.showShelfTab, isFalse);
+    expect(Pref.showVodTab, isTrue);
+    expect(Pref.showLiveTab, isTrue);
+    expect(Pref.showSearchTab, isTrue);
+    expect(Pref.showShelfTab, isTrue);
     expect(Pref.showAgentTab, isTrue);
     expect(Pref.showLabTab, isTrue);
   });
@@ -152,5 +153,19 @@ void main() {
     // storage_pref 不 import SiteController（底层工具避免反向依赖），
     // 故用跨实现锚点锁住两边字面值一致
     expect(SiteController.noneProfileId, '__none__');
+  });
+
+  test('重置保留网盘账号 / 源代理订阅 / 朗读音色包（用户配置与数据）', () async {
+    await GStorage.setting.put(SettingBoxKey.panDrives, '[]');
+    await GStorage.setting.put(SettingBoxKey.sourceProxyConfig, '{}');
+    await GStorage.setting.put(SettingBoxKey.ttsVoicePacks, '[]');
+    await GStorage.setting.put(SettingBoxKey.browserAutoSniff, true);
+    await Pref.resetToFactory();
+    expect(GStorage.setting.get(SettingBoxKey.panDrives), '[]');
+    expect(GStorage.setting.get(SettingBoxKey.sourceProxyConfig), '{}');
+    expect(GStorage.setting.get(SettingBoxKey.ttsVoicePacks), '[]');
+    // 自动嗅探属界面偏好，重置回默认关闭
+    expect(GStorage.setting.get(SettingBoxKey.browserAutoSniff), isNull);
+    expect(Pref.browserAutoSniff, isFalse);
   });
 }
