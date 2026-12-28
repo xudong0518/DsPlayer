@@ -1,6 +1,7 @@
 import 'dart:convert' show jsonDecode, jsonEncode;
 import 'dart:io' show Platform;
 
+import 'package:ds_player/models/common/fast_play_backend.dart';
 import 'package:ds_player/models/common/play_repeat_mode.dart';
 import 'package:ds_player/utils/box_backup.dart';
 import 'package:ds_player/utils/site_backup.dart' show SiteBackup;
@@ -21,6 +22,7 @@ import 'package:ds_player/utils/platform_utils.dart';
 import 'package:ds_player/utils/storage.dart';
 import 'package:ds_player/utils/storage_key.dart';
 import 'package:flutter/gestures.dart' show kTouchSlop;
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:hive_ce/hive.dart' show Box;
 import 'package:material_ui/material_ui.dart' show Color, FontWeight, ThemeMode;
 import 'package:ds_player/models/danmaku/danmaku_color_mode.dart'
@@ -136,11 +138,11 @@ abstract final class Pref {
   static set debugTvKb(bool v) =>
       _setting.put(SettingBoxKey.debugTvKb, v);
 
-  /// 书架常驻开关（默认关，2026-10-20 用户拍板：新装默认底栏只显示
-  /// 首页/AI/实验室/我的 四项）：竖屏底栏与横屏 Rail 的书架入口均随
-  /// 开关显隐（同 showHomeTab/showSearchTab 语义）
+  /// 书架常驻开关（默认开，2026-12-17 起底部导航全部常驻项默认开）：
+  /// 竖屏底栏与横屏 Rail 的书架入口均随开关显隐（同 showHomeTab/
+  /// showSearchTab 语义）
   static bool get showShelfTab =>
-      _setting.get(SettingBoxKey.showShelfTab, defaultValue: false);
+      _setting.get(SettingBoxKey.showShelfTab, defaultValue: true);
 
   static set showShelfTab(bool v) =>
       _setting.put(SettingBoxKey.showShelfTab, v);
@@ -501,6 +503,37 @@ abstract final class Pref {
   static bool get showFsScreenshotBtn =>
       _setting.get(SettingBoxKey.showFsScreenshotBtn, defaultValue: true);
 
+  /// 播放屏显 OSD 四角常驻（控制栏隐藏时四角显示标题/分辨率/时间/网速）
+  static bool get osdCornerEnabled =>
+      _setting.get(SettingBoxKey.osdCornerEnabled, defaultValue: false);
+
+  static set osdCornerEnabled(bool v) =>
+      _setting.put(SettingBoxKey.osdCornerEnabled, v);
+
+  /// OSD 四角常驻时长档位（分钟）：1 / 3 / 5，进播起算，超过即自动隐藏
+  static int get osdCornerMinutes =>
+      _setting.get(SettingBoxKey.osdCornerMinutes, defaultValue: 3);
+
+  static set osdCornerMinutes(int v) =>
+      _setting.put(SettingBoxKey.osdCornerMinutes, v);
+
+  /// 本机成长记录开关（关闭后保留已累计数据，只是不再累计）
+  static bool get growthTrackingEnabled =>
+      _setting.get(SettingBoxKey.growthTrackingEnabled, defaultValue: true);
+
+  static set growthTrackingEnabled(bool v) =>
+      _setting.put(SettingBoxKey.growthTrackingEnabled, v);
+
+  /// 本机成长累计快照（JSON 串：前台/后台秒数、分项秒数、活跃日、
+  /// 当日计数；由 GrowthTracker 统一读写）
+  static String get growthStats => _setting.get(
+        SettingBoxKey.growthStats,
+        defaultValue: '',
+      );
+
+  static set growthStats(String v) =>
+      _setting.put(SettingBoxKey.growthStats, v);
+
   static bool get enableShrinkVideoSize =>
       _setting.get(SettingBoxKey.enableShrinkVideoSize, defaultValue: true);
 
@@ -784,9 +817,9 @@ abstract final class Pref {
     } catch (_) {}
   }
 
-  /// 底部导航常驻搜索 tab（默认关：搜索入口在点播区右上角）
+  /// 底部导航常驻搜索 tab（默认开，2026-12-17 起底部导航全部常驻项默认开）
   static bool get showSearchTab =>
-      _setting.get(SettingBoxKey.showSearchTab, defaultValue: false);
+      _setting.get(SettingBoxKey.showSearchTab, defaultValue: true);
 
   static set showSearchTab(bool v) =>
       _setting.put(SettingBoxKey.showSearchTab, v);
@@ -804,25 +837,51 @@ abstract final class Pref {
 
   static set showAgentTab(bool v) => _setting.put(SettingBoxKey.showAgentTab, v);
 
-  /// 底部导航常驻实验室 tab（默认开，2026-10-20 用户拍板：新装默认底栏
-  /// = 首页/AI/实验室/我的）
+  /// 底部导航常驻实验室 tab（默认开，2026-10-20 用户拍板）
   static bool get showLabTab =>
       _setting.get(SettingBoxKey.showLabTab, defaultValue: true);
 
   static set showLabTab(bool v) => _setting.put(SettingBoxKey.showLabTab, v);
 
-  /// 底部导航常驻点播 tab（默认关，2026-10-20 用户拍板：点播/电视从
-  /// 「恒显固定项」降为可关项，新装默认只显示 首页/AI/实验室/我的）
+  /// 底部导航常驻点播 tab（默认开，2026-12-17 起底部导航全部常驻项默认开：
+  /// 点播/电视从可关项回归默认显示，用户仍可在设置-外观里自行关闭）
   static bool get showVodTab =>
-      _setting.get(SettingBoxKey.showVodTab, defaultValue: false);
+      _setting.get(SettingBoxKey.showVodTab, defaultValue: true);
 
   static set showVodTab(bool v) => _setting.put(SettingBoxKey.showVodTab, v);
 
-  /// 底部导航常驻电视 tab（默认关，同上）
+  /// 底部导航常驻电视 tab（默认开，同上）
   static bool get showLiveTab =>
-      _setting.get(SettingBoxKey.showLiveTab, defaultValue: false);
+      _setting.get(SettingBoxKey.showLiveTab, defaultValue: true);
 
   static set showLiveTab(bool v) => _setting.put(SettingBoxKey.showLiveTab, v);
+
+  /// 底部导航常驻开关「一次性全开」迁移（2026-12-17）
+  ///
+  /// 背景：这些开关的 defaultValue 已全部改为 true，但改默认值对**已装机**
+  /// 用户无效（旧版本把 false 显式写进了 setting box）。这里用独立标记
+  /// [SettingBoxKey.navAllTabsMigrated] 做一次性补偿：
+  ///   · 标记不存在 → 把七个常驻开关显式写 true，再落标记；
+  ///   · 标记已存在 → no-op（用户后来手动关掉的项不被覆盖）。
+  ///
+  /// 全程 try/catch：迁移失败只打 `[pref] …` 日志，绝不阻断启动。
+  /// 门面只增不改——旧 getter/setter 签名与语义均未变。
+  static Future<void> migrateNavTabsAllOn() async {
+    try {
+      if (_setting.get(SettingBoxKey.navAllTabsMigrated) == true) return;
+      await _setting.put(SettingBoxKey.showHomeTab, true);
+      await _setting.put(SettingBoxKey.showVodTab, true);
+      await _setting.put(SettingBoxKey.showLiveTab, true);
+      await _setting.put(SettingBoxKey.showSearchTab, true);
+      await _setting.put(SettingBoxKey.showShelfTab, true);
+      await _setting.put(SettingBoxKey.showAgentTab, true);
+      await _setting.put(SettingBoxKey.showLabTab, true);
+      await _setting.put(SettingBoxKey.navAllTabsMigrated, true);
+      debugPrint('[pref] 底部导航常驻开关一次性全开已完成');
+    } catch (e) {
+      debugPrint('[pref] migrateNavTabsAllOn 失败: $e');
+    }
+  }
 
   /// 自定义底部导航标签页配置（docs/ui/CUSTOM-NAV-TAB-DESIGN.md §2.1）
   static List<CustomTabConfig> get customTabs =>
@@ -1176,18 +1235,14 @@ abstract final class Pref {
   static bool get pluginIjkEnabled =>
       _setting.get(SettingBoxKey.pluginIjkEnabled, defaultValue: true);
 
+  /// FS 内核（FSPlayer）插件启用开关（停用后内核选择回退 Exo），默认开
+  static bool get pluginFsEnabled =>
+      _setting.get(SettingBoxKey.pluginFsEnabled, defaultValue: true);
+
   /// FFmpeg 软解插件开关（停用后 Exo 不加载 ffmpeg so，硬解不支持的格式
   /// 不再软解兜底），默认开
   static bool get pluginFfmpegEnabled =>
       _setting.get(SettingBoxKey.pluginFfmpegEnabled, defaultValue: true);
-
-  /// 童锁（docs/ui/CHILD-LOCK-DESIGN.md）：**默认开**——新装/清数据首启即遇锁，
-  /// 第一次解开进软件后可自行关闭（关锁需先过验证）
-  static bool get childLockEnabled =>
-      _setting.get(SettingBoxKey.childLockEnabled, defaultValue: true);
-
-  static set childLockEnabled(bool v) =>
-      _setting.put(SettingBoxKey.childLockEnabled, v);
 
   /// Python 爬虫插件启用开关（停用后 py 源入口置灰、引擎不绑定），默认开
   static bool get pyPluginEnabled =>
@@ -1223,6 +1278,12 @@ abstract final class Pref {
       _setting.get(SettingBoxKey.qjsPluginEnabled, defaultValue: true);
 
   static set qjsPluginEnabled(bool v) => _setting.put(SettingBoxKey.qjsPluginEnabled, v);
+
+  /// JAR 爬虫引擎启停（关闭后 csp_ 源调用被拒，源条目与已下载 jar 保留）
+  static bool get jarPluginEnabled =>
+      _setting.get(SettingBoxKey.jarPluginEnabled, defaultValue: true);
+
+  static set jarPluginEnabled(bool v) => _setting.put(SettingBoxKey.jarPluginEnabled, v);
 
   /// 沙盒内软件包源偏好（SandboxAptMirror.name；缺省 'huawei'=华为云——
   /// 2026-10-17 用户真机实证清华对 apk fetch 拒绝、华为云跑通后拍板默认）
@@ -1465,6 +1526,14 @@ abstract final class Pref {
   static Future<void> setLabSniffForeground(bool v) =>
       _setting.put(SettingBoxKey.labSniffForeground, v);
 
+  /// 首页浏览器自动嗅探：true=访问网页时注入嗅探钩子并亮数字红点
+  /// （v1.3.10 对照；默认关，实验室卡片开关双写）
+  static bool get browserAutoSniff =>
+      _setting.get(SettingBoxKey.browserAutoSniff, defaultValue: false);
+
+  static Future<void> setBrowserAutoSniff(bool v) =>
+      _setting.put(SettingBoxKey.browserAutoSniff, v);
+
   static bool get proxyPlayEnabled =>
       _setting.get(SettingBoxKey.proxyPlayEnabled, defaultValue: false);
 
@@ -1472,9 +1541,36 @@ abstract final class Pref {
   static bool get m3u8FixAd =>
       _setting.get(SettingBoxKey.m3u8FixAd, defaultValue: false);
 
-  /// 极速播放（2026-10-17）：默认关；依赖 mediaProxy 插件（health 探活）
+  /// 极速播放（2026-10-17）：默认关；内置代理或外部 mediaProxy 插件
   static bool get fastPlay =>
       _setting.get(SettingBoxKey.fastPlay, defaultValue: false);
+
+  /// 极速播放后端：默认内置应用代理（无需插件）
+  static FastPlayBackend get fastPlayBackend => FastPlayBackend.parse(
+        _setting.get(SettingBoxKey.fastPlayBackend),
+      );
+
+  static set fastPlayBackend(FastPlayBackend v) =>
+      _setting.put(SettingBoxKey.fastPlayBackend, v.storageValue);
+
+  /// 极速播放全局默认并发数（1–16，默认 4）：设置页滑条维护，
+  /// 播放面板本次调整的初始值取这里
+  static int get fastPlayThread {
+    final v = _setting.get(SettingBoxKey.fastPlayThread, defaultValue: 4);
+    return (v is num ? v.toInt() : 4).clamp(1, 16);
+  }
+
+  static set fastPlayThread(int v) =>
+      _setting.put(SettingBoxKey.fastPlayThread, v.clamp(1, 16));
+
+  /// 极速播放全局默认分块大小 MB（1–64，默认 8；仅内置代理生效）
+  static int get fastPlayChunkMb {
+    final v = _setting.get(SettingBoxKey.fastPlayChunkMb, defaultValue: 8);
+    return (v is num ? v.toInt() : 8).clamp(1, 64);
+  }
+
+  static set fastPlayChunkMb(int v) =>
+      _setting.put(SettingBoxKey.fastPlayChunkMb, v.clamp(1, 64));
 
   /// 本地源限速档位（LocalSourceLimit.index；缺省 0=性能优先）
   static int get localSourceLimit =>
@@ -1903,7 +1999,7 @@ abstract final class Pref {
   //
   // 重置（= UI 状态，恢复到默认）：
   //   · 全部外观/主题/背景/配色/密度/加载动画
-  //   · 底部导航开关（首页/AI/实验室回默认开，点播/电视/搜索/书架回默认关）
+  //   · 底部导航开关全部回默认开（2026-12-17 起常驻项默认全开）
   //   · 自定义 tab 的 enabled 全置 false（配置保留，用户随时可再开）
   //   · 首页源模式回 browser、起始网址清空
   //   · 「当前启用的接口」回「不使用接口」（`__none__`）——配置都在，
@@ -1939,6 +2035,10 @@ abstract final class Pref {
     SettingBoxKey.webviewAuthMap, // WebView Basic Auth 凭证
     SettingBoxKey.orphanSitesCleaned, // 孤儿源清理已执行标记（重置后重跑无意义）
     SettingBoxKey.disclaimerAckVersion, // 免责条款接受状态（法律状态，非设置）
+    // 网盘账号 / 源代理订阅 / 朗读音色包（用户配置与数据，出厂重置保留）
+    SettingBoxKey.panDrives,
+    SettingBoxKey.sourceProxyConfig,
+    SettingBoxKey.ttsVoicePacks,
     // 匿名统计状态（非设置）：保留上报时间戳/访客标识，防恢复出厂后重复
     // 上报与 UV 虚增（与浏览器清站点数据时的 cookie 语义对齐）
     SettingBoxKey.statLastReportMs,
