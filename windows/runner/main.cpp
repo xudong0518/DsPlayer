@@ -46,9 +46,9 @@ void ActivateExistingInstance() {
     // 活实例持锁但无窗口（异常形态）：给用户可感知的出口，勿静默退出
     ::MessageBoxW(
         nullptr,
-        L"DsPlayer Open 已在运行但没有窗口（进程可能异常）。\n"
+        L"DsPlayer 已在运行但没有窗口（进程可能异常）。\n"
         L"请打开任务管理器结束 ds_player.exe 后重试。",
-        L"DsPlayer Open", MB_OK | MB_ICONINFORMATION);
+        L"DsPlayer", MB_OK | MB_ICONINFORMATION);
     return;
   }
   // 前台锁兜底组合拳（SetForegroundWindow 单打在焦点被占用时会静默失败，
@@ -109,7 +109,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
   // 窗口标题 = 产品名（与 android:label / Constants.appName 同口径）
-  if (!window.Create(L"DsPlayer Open", origin, size)) {
+  if (!window.Create(L"DsPlayer", origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);
