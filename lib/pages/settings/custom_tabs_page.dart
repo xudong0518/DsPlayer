@@ -6,6 +6,7 @@ import 'package:ds_player/common/widgets/confirm.dart';
 import 'package:ds_player/common/widgets/clearable_text_field.dart';
 import 'package:ds_player/pages/common/focus/ds_focus_box.dart';
 import 'package:ds_player/pages/common/focus/ds_focusable.dart';
+import 'package:ds_player/pages/common/focus/page_first_focus.dart';
 import 'package:ds_player/common/widgets/pill_button.dart';
 import 'package:ds_player/common/widgets/source_icon.dart';
 import 'package:ds_player/pages/shell/shell_page.dart';
@@ -91,7 +92,10 @@ class _CustomTabsPageState extends State<CustomTabsPage> {
       appBar: AppBar(title: const Text('自定义标签页')),
       body: SafeArea(
         top: false,
-        child: Column(
+        // 页级首焦：进页落首卡控件（空态落底部「添加标签页」）。
+        // 注：ReorderableListView 拖拽排序 TV 无等价通道（存量限制）
+        child: PageFirstFocus(
+          child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Padding(
@@ -144,6 +148,7 @@ class _CustomTabsPageState extends State<CustomTabsPage> {
               ),
             ),
           ],
+          ),
         ),
       ),
     );

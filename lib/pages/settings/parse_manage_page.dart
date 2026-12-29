@@ -9,6 +9,7 @@ import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ds_player/common/widgets/clearable_text_field.dart';
 import 'package:ds_player/pages/common/focus/ds_focusable.dart';
+import 'package:ds_player/pages/common/focus/page_first_focus.dart';
 import 'package:ds_player/pages/common/focus/tv_menu_anchor.dart';
 import 'package:ds_player/utils/platform_utils.dart';
 import 'package:ds_player/utils/wide_layout.dart';
@@ -66,7 +67,10 @@ class ParseManagePage extends StatelessWidget {
       // 否则滚动到尾条时 URL 被导航栏遮挡显示不全
       body: SafeArea(
         top: false,
-        child: ListView(
+        // 页级首焦：进页落首个解析器条目（空态无条目时不抢，
+        // 方向键首按走 SDK 默认落 AppBar 添加钮）
+        child: PageFirstFocus(
+          child: ListView(
         children: [
           // 上半区：我的解析器（可编辑）
           Obx(() {
@@ -182,6 +186,7 @@ class ParseManagePage extends StatelessWidget {
           }),
           const SizedBox(height: 24),
         ],
+          ),
         ),
       ),
       ),

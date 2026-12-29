@@ -6,6 +6,7 @@ import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ds_player/common/widgets/clearable_text_field.dart';
 import 'package:ds_player/common/widgets/dialog_actions.dart';
+import 'package:ds_player/pages/common/focus/page_first_focus.dart';
 import 'package:ds_player/utils/wide_layout.dart';
 
 /// 站点自定义嗅探规则（docs/t4/SNIFFER-DESIGN.md §三）：
@@ -31,7 +32,9 @@ class _SniffRulesPageState extends State<SniffRulesPage> {
       appBar: AppBar(title: const Text('站点嗅探规则')),
       body: Obx(() {
         final sites = SiteController.to.sites;
-        return ListView(
+        // 页级首焦：进页落首个可聚焦项（添加全局规则钮/首条规则）
+        return PageFirstFocus(
+          child: ListView(
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
@@ -115,6 +118,7 @@ class _SniffRulesPageState extends State<SniffRulesPage> {
                   onTap: () => _editRules(context, s),
                 ),
           ],
+          ),
         );
       }),
     );

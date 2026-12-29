@@ -10,6 +10,7 @@ import 'package:ds_player/common/density.dart';
 import 'package:ds_player/common/widgets/app_sheet.dart';
 import 'package:ds_player/common/widgets/clearable_text_field.dart';
 import 'package:ds_player/common/widgets/dialog_actions.dart';
+import 'package:ds_player/pages/common/focus/page_first_focus.dart';
 import 'package:ds_player/pages/settings/pan/pan_builtin_tab.dart';
 import 'package:ds_player/services/automation/ui_actions.dart';
 import 'package:ds_player/services/pan/pan_drive.dart';
@@ -235,15 +236,17 @@ class _PanManagePageState extends State<PanManagePage>
       ),
       // 未安装服务时直接给自建页：不建 TabBarView，也不构建
       // PanBuiltinTab（驱动需用户确认后从市场安装，见一键修复入口）。
+      // 页级首焦：进页/切页签落该页首个可聚焦项（内置=工具条首钮，
+      // 自建=首账号卡控件/空态添加钮；active 门防预构建抢焦）
       body: hasBuiltin
           ? TabBarView(
               controller: _tab,
-              children: const [
-                PanBuiltinTab(),
-                _SelfBuiltTab(),
+              children: [
+                PageFirstFocus(active: _tab.index == 0, child: const PanBuiltinTab()),
+                PageFirstFocus(active: _tab.index == 1, child: const _SelfBuiltTab()),
               ],
             )
-          : const _SelfBuiltTab(),
+          : const PageFirstFocus(child: _SelfBuiltTab()),
     );
   }
 }
