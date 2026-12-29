@@ -267,6 +267,8 @@ void main() {
         'setSensitiveGrant',
         'createShortcut',
         'openSource',
+        'spiderCall',
+        'playbackReport',
       ]);
     });
 
