@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert' show jsonDecode, jsonEncode;
 import 'dart:io' show Platform;
 
 import 'package:flutter/services.dart'
@@ -11,6 +10,7 @@ import 'package:ds_player/services/plugin_center.dart' show PluginCenter;
 import 'package:ds_player/utils/extension/num_ext.dart' show toIntOrNull;
 import 'package:ds_player/utils/json_utils.dart';
 import 'package:ds_player/utils/storage_pref.dart';
+import 'package:ds_player/utils/text_sanitize.dart';
 
 /// JAR 爬虫源客户端（市场条目 `jar`，TVBox 生态 csp 源）。
 ///
@@ -93,7 +93,7 @@ class JarSpiderClient {
     Map<String, String> ext = const {},
   }) async {
     // 插件 parseExt 吃 JSON 对象串（键值均为字符串），空表传空串即可
-    final extJson = ext.isEmpty ? '' : jsonEncode(ext);
+    final extJson = ext.isEmpty ? '' : JsonUtils.encode(ext);
     final json = await _invokeMap(
       'category',
       [tid, '$pg', 'true', extJson],
@@ -152,7 +152,8 @@ class JarSpiderClient {
     final data = await _call('action', [action]);
     if (data == null || data.isEmpty) return null;
     final parsed = JsonUtils.parse(data);
-    return parsed ?? data;
+    // 原文回退同样消毒：jar 文本可能带孤立代理（存量/截断 emoji）
+    return parsed ?? sanitizeLoneSurrogates(data);
   }
 
   /// 本地网关 /proxy 转发：插件 `Proxy.proxy(params)` 五元组
@@ -220,8 +221,11 @@ class JarSpiderClient {
     await _ensure();
     final data = await _callRaw('call', {
       'method': method,
-      'args': args,
-      'siteKey': site.key,
+      // args 入 MethodChannel 前消毒：tid/vodId/keyword/flag 可能来自
+      // Hive 存量（消毒上线前写入），codec utf8 编码孤立代理直接抛
+      // UTF-16 错且 home/category 前后反复刷（2026-12-29 真机残留）
+      'args': [for (final a in args) sanitizeLoneSurrogates(a)],
+      'siteKey': sanitizeLoneSurrogates(site.key),
     });
     return data?.toString();
   }
@@ -322,12 +326,16 @@ class JarSpiderClient {
     }
   }
 
-  /// 宿主回传可能是 JSON 字符串（主进程桥协议）或 Map，统一解码
+  /// 宿主回传可能是 JSON 字符串（主进程桥协议）或 Map，统一解码。
+  /// 两形态都过消毒：此前直连 jsonDecode 且 Map 形态原样返回，是
+  /// UTF-16 残留旁路（2026-12-29 真机 home 前后仍刷）。
   static Object? _decodeResponse(Object resp) {
-    if (resp is! String) return resp;
+    if (resp is! String) return sanitizeDecoded(resp);
     if (resp.isEmpty) return null;
     try {
-      return jsonDecode(resp);
+      final v = JsonUtils.parse(resp);
+      if (v == null) throw const FormatException('空响应');
+      return v;
     } catch (e) {
       throw JarSpiderException(
         'JAR 引擎返回解析失败：$e',
