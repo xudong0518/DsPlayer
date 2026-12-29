@@ -272,8 +272,8 @@ jobs:
             gh release upload "$TAG" pack/dist/* --clobber
           else
             if [ -f "$notes" ]; then
-              gh release create "$TAG" pack/dist/* --title "DsPlayer Open $TAG" --notes-file "$notes"
+              gh release create "$TAG" pack/dist/* --title "DsPlayer $TAG" --notes-file "$notes"
             else
-              gh release create "$TAG" pack/dist/* --title "DsPlayer Open $TAG" --generate-notes
+              gh release create "$TAG" pack/dist/* --title "DsPlayer $TAG" --generate-notes
             fi
           fi
