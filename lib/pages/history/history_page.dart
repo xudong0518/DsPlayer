@@ -145,7 +145,13 @@ class _HistoryPageState extends State<HistoryPage> with ScopeArgsMixin {
             );
             void open() {
               if (site == null) {
-                SmartDialog.showToast('原源已删除，无法打开');
+                // VPM 站源随模块停用/卸载撤销：条目保留，启用模块后可打开
+                // （播放地址多为模块本地流，停用后失效，不硬开）
+                final isVpm = item['site'] is Map &&
+                    item['site']['sourceType']?.toString() == 'vpm';
+                SmartDialog.showToast(
+                  isVpm ? '所属模块已停用或卸载，启用后可打开' : '原源已删除，无法打开',
+                );
                 return;
               }
               Get.toNamed(
