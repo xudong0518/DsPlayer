@@ -20,7 +20,8 @@ import 'package:ds_player/services/t4/parser_service.dart';
 import 'package:ds_player/utils/storage_pref.dart';
 import 'package:ds_player/utils/local_path.dart' show isLocalOrLoopbackUrl;
 import 'package:ds_player/services/t4/parse_manager.dart';
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:ds_player/utils/text_sanitize.dart';
+import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 
 /// push:// 无可用 push_agent / 解析失败的明确报错（docs/t4/PUSH-PROTOCOL.md）
 class PushAgentMissingException implements Exception {
@@ -62,14 +63,22 @@ class PlayResolver {
     String flag = '',
     int panEpisodeIndex = 0,
     String panEpisodeName = '',
+    bool pushFallbackDone = false,
   }) async {
     final sw = Stopwatch()..start();
+    // 点集入口必留一行（脱敏形态）：上一轮真机日志整段无 play 行，
+    // 入口只走 debugPrint 且被级别下限挡掉，无法判型。
+    LogBus.instance.log(LogLevel.info, 'play',
+        '${client.site.name} · 解析入口 flag=$flag · 集地址形态 '
+        '${PanPlayFirst.describeShape(playUrl)}'
+        '${pushFallbackDone ? ' · push兜底后' : ''}');
     try {
       final result = await _resolveInner(
         playUrl: playUrl,
         flag: flag,
         panEpisodeIndex: panEpisodeIndex,
         panEpisodeName: panEpisodeName,
+        pushFallbackDone: pushFallbackDone,
       );
       // 自定义阅读协议识别收口在出口（含 push 递归、画质分支之后），
       // detail_controller 只按 PlayType 分派，不做前缀判断
@@ -118,6 +127,7 @@ class PlayResolver {
     String flag = '',
     int panEpisodeIndex = 0,
     String panEpisodeName = '',
+    bool pushFallbackDone = false,
   }) async {
     // 内置网盘优先（用户 2026-12-27）：源给的地址本身是可接管分享时，
     // 该家已登录 + 接管开关开启才由本机 pan-driver 出直链；未登录/开关
@@ -216,6 +226,51 @@ class PlayResolver {
     // 单曲封面（pic，cover 为别名）。字符串外形态（对象等）忽略不崩
     final lrc = _stringOf(json['lrc']) ?? '';
     final pic = _stringOf(json['pic']) ?? _stringOf(json['cover']) ?? '';
+
+    // 源 playerContent 返回空地址（2026-12-29 真机两轮：配置中心未
+    // 登录夸克，jar 只 toast「请到配置中心登录夸夸云盘」、url 为空）：
+    // 此前靠详情页嗅探分支包 push:// 兜底，但结果形态（jx/parse/
+    // qualities）不进嗅探分支时兜底根本不触发，界面只剩「未获取到
+    // 有效播放地址」。收口到 resolver：空地址直接拿集地址走
+    // push_agent detail（分享可能在 push 返回线路里），只兜底一次
+    // 防递归环；仍拿不到分享则留引导并明确报错。
+    final rawUrlValue = json['url'] ?? json['play_url'];
+    final hasQualities =
+        (rawUrlValue is List && _parseQualities(rawUrlValue).isNotEmpty) ||
+            (json['urls'] is List &&
+                _parseQualities(json['urls'] as List).isNotEmpty);
+    LogBus.instance.log(LogLevel.info, 'play',
+        '${client.site.name} · playerContent jx=$jx parse=$parse · '
+        'url形态 ${PanPlayFirst.describeShape(url)}'
+        '${hasQualities ? ' · 有画质表' : ''}');
+    if (!pushFallbackDone &&
+        !playUrl.startsWith('push://') &&
+        playUrl.trim().isNotEmpty &&
+        !hasQualities &&
+        (url.trim().isEmpty || rawUrlValue is List)) {
+      LogBus.instance.log(LogLevel.warn, 'play',
+          '${client.site.name} · playerContent 空地址，集地址走 push_agent 兜底');
+      try {
+        final pushed = await resolvePush(
+          'push://$playUrl',
+          panEpisodeIndex: panEpisodeIndex,
+          panEpisodeName: panEpisodeName,
+        );
+        if (pushed != null && isUsableResult(pushed)) {
+          return applyPlayRewrites(pushed, client.site.api);
+        }
+        LogBus.instance.log(LogLevel.warn, 'play',
+            '${client.site.name} · push 兜底结果不可用 '
+            'type=${pushed?.type} url形态 '
+            '${PanPlayFirst.describeShape(pushed?.url ?? '')}');
+      } on PushAgentMissingException {
+        panPlayFirst.noteShareUnresolved();
+        rethrow;
+      }
+      panPlayFirst.noteShareUnresolved();
+      throw const PushAgentMissingException(
+          '源未返回播放地址，推送兜底也未返回分享链接');
+    }
 
     if (jx == 1) {
       // jx 解析：url 为待解析页/接口
@@ -520,11 +575,27 @@ class PlayResolver {
     final agent = pushAgentFinder != null
         ? pushAgentFinder!()
         : SiteController.to.pushAgent;
+    LogBus.instance.log(LogLevel.info, 'play',
+        'push 兜底 · content形态 ${PanPlayFirst.describeShape(content)} · '
+        'push_agent=${agent?.key ?? '无'}');
     if (agent == null) {
       throw const PushAgentMissingException();
     }
     final agentClient = T4Client(agent);
     final vod = await agentClient.detail(content);
+    final lineCount = vod?.lines.length ?? 0;
+    final epCount = (vod?.lines ?? const <T4PlayLine>[])
+        .fold<int>(0, (a, l) => a + l.episodes.length);
+    T4Episode? firstEp;
+    for (final l in vod?.lines ?? const <T4PlayLine>[]) {
+      if (l.episodes.isNotEmpty) {
+        firstEp = l.episodes.first;
+        break;
+      }
+    }
+    LogBus.instance.log(LogLevel.info, 'play',
+        'push detail 返回 · 线路$lineCount 集$epCount · 首集形态 '
+        '${PanPlayFirst.describeShape(firstEp?.url ?? '')}');
     // push_agent 返回的任一集地址是网盘分享 → 先问内置网盘（分享可能
     // 不在第一线路第一集，如多线路里只有一条是网盘线）。
     for (final line in vod?.lines ?? const <T4PlayLine>[]) {
@@ -576,6 +647,7 @@ class PlayResolver {
       playUrl: firstUrl,
       panEpisodeIndex: panEpisodeIndex,
       panEpisodeName: panEpisodeName,
+      pushFallbackDone: true,
     );
   }
 
@@ -699,8 +771,8 @@ class PlayResolver {
   static List<T4Quality> _parseQualities(List raw) {
     final result = <T4Quality>[];
     for (var i = 0; i + 1 < raw.length; i += 2) {
-      final name = raw[i]?.toString() ?? '';
-      final url = raw[i + 1]?.toString() ?? '';
+      final name = sanitizeLoneSurrogates(raw[i]?.toString() ?? '');
+      final url = sanitizeLoneSurrogates(raw[i + 1]?.toString() ?? '');
       if (url.isNotEmpty) {
         result.add(T4Quality(name: name, url: url));
       }
@@ -743,7 +815,18 @@ class PlayResolver {
     return -1;
   }
 
-  static String? _stringOf(dynamic v) => v?.toString();
+  static String? _stringOf(dynamic v) =>
+      v == null ? null : sanitizeLoneSurrogates(v.toString());
+
+  /// 结果是否真能播/能继续解析（空 url 的 direct/parse/sniff 均不可用）
+  @visibleForTesting
+  static bool isUsableResult(T4PlayResult r) => switch (r.type) {
+        PlayType.direct =>
+          r.url.trim().isNotEmpty || r.qualities.any((q) => q.url.isNotEmpty),
+        PlayType.parse => (r.parseUrl ?? '').trim().isNotEmpty,
+        PlayType.sniff => r.url.trim().isNotEmpty,
+        PlayType.novel || PlayType.pics => r.url.trim().isNotEmpty,
+      };
 }
 
 /// 直链探测结果：可用性 + HLS 格式判定（判不出为 null，内核回落既有推断）

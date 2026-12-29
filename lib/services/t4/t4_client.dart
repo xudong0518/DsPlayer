@@ -1,5 +1,6 @@
 import 'package:ds_player/utils/extension/num_ext.dart' show toIntOrNull;
 import 'package:ds_player/utils/json_utils.dart';
+import 'package:ds_player/utils/text_sanitize.dart';
 import 'dart:convert' show base64Encode, jsonEncode, utf8;
 
 import 'package:ds_player/http/init.dart';
@@ -139,10 +140,12 @@ class T4Client {
         return null;
       }
     }
-    final map = res is Map<String, dynamic>
-        ? res
-        : res is Map
-            ? Map<String, dynamic>.from(res)
+    // dio 自动解码 Map 旁路 JsonUtils.parse：孤立代理递归消毒后再用
+    final cleaned = res is Map ? sanitizeDecoded(res) : res;
+    final map = cleaned is Map<String, dynamic>
+        ? cleaned
+        : cleaned is Map
+            ? Map<String, dynamic>.from(cleaned)
             : null;
     if (map == null) {
       _lastBody = res.toString();
