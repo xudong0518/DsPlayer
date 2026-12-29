@@ -26,6 +26,8 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 import 'package:ds_player/common/widgets/clearable_text_field.dart';
+import 'package:ds_player/pages/common/focus/ds_focus_box.dart';
+import 'package:ds_player/pages/common/focus/ds_focus_scope.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -54,6 +56,13 @@ class _ShelfPageState extends State<ShelfPage> {
   bool _searching = false;
   final _searchCtrl = TextEditingController();
 
+  /// AppBar 图标行焦点节点表（搜索/布局/导入/存储/下载/清空?，
+  /// 最多 6 个）：左右显式逐格+可见焦点框——此前裸 IconButton
+  /// 无框且几何遍历，左移无落点即被内容区跨栏通知送回左导航
+  /// （与点播顶栏同病，2026-12-29 同口径修复）
+  final List<FocusNode> _headerNodes =
+      List.generate(6, (i) => FocusNode(debugLabel: 'shelfHeader$i'));
+
   static const _kindLabels = ['全部', '小说', '漫画'];
   static const _sourceLabels = ['全部', '离线', '在线', '本地导入'];
 
@@ -77,6 +86,9 @@ class _ShelfPageState extends State<ShelfPage> {
   void dispose() {
     UiActions.unbindOwner('shelf');
     _searchCtrl.dispose();
+    for (final n in _headerNodes) {
+      n.dispose();
+    }
     super.dispose();
   }
 
@@ -215,6 +227,58 @@ class _ShelfPageState extends State<ShelfPage> {
 
   // ===== 列表构建 =====
 
+  /// AppBar 图标行：可见项先组表再按下标绑节点逐格移焦
+  /// （清空钮条件显隐不串位）；首个再左跨栏回左导航
+  List<Widget> _headerActions(NovelDownloadService service) {
+    final items = <(IconData, String, VoidCallback)>[
+      (
+        _searching ? Icons.search_off : Icons.search,
+        '搜索',
+        _toggleSearch,
+      ),
+      (Icons.grid_view_outlined, '布局', _pickLayout),
+      (Icons.upload_file_outlined, '导入本地txt', _importLocal),
+      (Icons.storage_outlined, '存储统计', _showStorageStat),
+      (
+        Icons.download_outlined,
+        '下载管理',
+        () => Get.toNamed(Routes.downloads),
+      ),
+      // 本方法在 actions 的 Obx 内调用，读 items 注册依赖，
+      // 清空钮随书架条目增删显隐（旧口径不变）
+      if (service.items.isNotEmpty)
+        (Icons.delete_outline, '清空书架', _clearAll),
+    ];
+    return [
+      for (var i = 0; i < items.length; i++)
+        DsFocusBox(
+          onActivate: items[i].$3,
+          borderRadius: 6,
+          focusNode: _headerNodes[i],
+          onDirection: (dir) {
+            if (dir == TraversalDirection.left) {
+              if (i > 0) {
+                _headerNodes[i - 1].requestFocus();
+              } else {
+                DsFocusBoundary.notifyIfAtBoundary(_headerNodes[i], dir);
+              }
+              return true;
+            }
+            if (dir == TraversalDirection.right && i < items.length - 1) {
+              _headerNodes[i + 1].requestFocus();
+              return true;
+            }
+            return false;
+          },
+          child: IconButton(
+            icon: Icon(items[i].$1, size: 20),
+            tooltip: items[i].$2,
+            onPressed: items[i].$3,
+          ),
+        ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final service = NovelDownloadService.to;
@@ -234,41 +298,11 @@ class _ShelfPageState extends State<ShelfPage> {
               )
             : const Text('书架'),
         actions: [
-          IconButton(
-            icon: Icon(_searching ? Icons.search_off : Icons.search, size: 20),
-            tooltip: '搜索',
-            onPressed: _toggleSearch,
-          ),
-          IconButton(
-            icon: const Icon(Icons.grid_view_outlined, size: 20),
-            tooltip: '布局',
-            onPressed: _pickLayout,
-          ),
-          IconButton(
-            icon: const Icon(Icons.upload_file_outlined, size: 20),
-            tooltip: '导入本地txt',
-            onPressed: _importLocal,
-          ),
-          IconButton(
-            icon: const Icon(Icons.storage_outlined, size: 20),
-            tooltip: '存储统计',
-            onPressed: _showStorageStat,
-          ),
-          IconButton(
-            icon: const Icon(Icons.download_outlined),
-            tooltip: '下载管理',
-            onPressed: () => Get.toNamed(Routes.downloads),
-          ),
           Obx(
-            () =>
-                // ignore: invalid_use_of_protected_member
-                service.items.value.isNotEmpty
-                ? IconButton(
-                    icon: const Icon(Icons.delete_outline, size: 20),
-                    tooltip: '清空书架',
-                    onPressed: _clearAll,
-                  )
-                : const SizedBox.shrink(),
+            () => Row(
+              mainAxisSize: MainAxisSize.min,
+              children: _headerActions(service),
+            ),
           ),
         ],
       ),
