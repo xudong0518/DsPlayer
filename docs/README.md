@@ -330,6 +330,7 @@
 | [docs/changelog/v0.4.2.md](changelog/v0.4.2.md) | v0.4.2 版本档案 | 版本档案 |
 | [docs/changelog/v0.4.3.md](changelog/v0.4.3.md) | v0.4.3 版本档案 | 版本档案 |
 | [docs/changelog/v0.4.5.md](changelog/v0.4.5.md) | v0.4.5 版本档案 | 版本档案 |
+| [docs/changelog/v1.3.43.md](changelog/v1.3.43.md) | v1.3.43 版本档案（TV 焦点跨栏修复） | 版本档案 |
 | [docs/changelog/v1.3.42.md](changelog/v1.3.42.md) | v1.3.42 版本档案（源码覆盖更新 + 本机二进制补齐入库） | 版本档案 |
 | [docs/changelog/v1.3.40.md](changelog/v1.3.40.md) | v1.3.40 版本档案（源配置中心动作条目可用：点功能卡弹「哔哩登录」菜单，不再「获取详情失败」） | 版本档案 |
 | [docs/changelog/v1.3.39.md](changelog/v1.3.39.md) | v1.3.39 版本档案（卸载网盘驱动服务后，网盘管理只剩「自建网盘」） | 版本档案 |
