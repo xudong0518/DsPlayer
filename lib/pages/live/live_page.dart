@@ -24,6 +24,7 @@ import 'package:ds_player/services/t4/live_profiles.dart';
 import 'package:ds_player/services/t4/live_service.dart';
 import 'package:ds_player/services/automation/ui_actions.dart';
 import 'package:ds_player/pages/live/widgets/live_settings_sheet.dart';
+import 'package:ds_player/pages/live/widgets/live_digit_tune.dart';
 import 'package:ds_player/pages/live/widgets/live_epg_sheet.dart';
 import 'package:ds_player/pages/sniff/sniff_runner.dart';
 import 'package:ds_player/services/t4/play_resolver.dart'
@@ -695,7 +696,24 @@ class LiveController extends GetxController {
     final cur = currentChannel.value;
     final idx = cur == null ? -1 : all.indexOf(cur);
     final next = all.elementAtOrNull(idx + delta);
-    if (next != null) switchChannel(next);
+    if (next != null) {
+      _syncGroupTo(next);
+      switchChannel(next);
+    }
+  }
+
+  /// 数字选台（全表序号，口径见 live_digit_tune.dart）：跳到 flatChannels
+  /// 第 index 个并把分组列同步到该台所在组，列表定位随之跟随
+  void tuneToFlatIndex(int index) {
+    final ch = flatChannels.elementAtOrNull(index);
+    if (ch == null) return;
+    _syncGroupTo(ch);
+    switchChannel(ch);
+  }
+
+  void _syncGroupTo(LiveChannel ch) {
+    final gi = groups.indexWhere((g) => g.channels.contains(ch));
+    if (gi >= 0) groupIndex.value = gi;
   }
 
   Iterable<LiveChannel> get flatChannels sync* {
@@ -737,11 +755,20 @@ class LivePage extends StatefulWidget {
 class _LivePageState extends State<LivePage> {
   late final LiveController c = Get.put(LiveController());
 
+  /// P1 频道列表定位（滚动+焦点落当前台，见 live_digit_tune.dart）
+  final _locator = LiveChannelLocator();
+  late final Worker _shellWorker;
+
   @override
   void initState() {
     super.initState();
     // 电视页自动化 id（2026-10-16 EPG 批次新增设置入口；弹窗内部 id 见
     // live_settings_sheet 的 live_settings.* scope）
+    // 回电视 tab 时下一次列表定位同时落焦点（IndexedStack 常驻不重建）
+    final shell = Get.find<ShellController>();
+    _shellWorker = ever<int>(shell.index, (i) {
+      if (i == shell.liveTabIndex) _locator.requestFocusOnNextLocate();
+    });
     UiActions.bindScope('live', {
       'live.settings': () => showLiveSettingsSheet(context),
       'live.epg': () {
@@ -756,6 +783,8 @@ class _LivePageState extends State<LivePage> {
 
   @override
   void dispose() {
+    _shellWorker.dispose();
+    _locator.dispose();
     UiActions.unbindOwner('live');
     super.dispose();
   }
@@ -765,7 +794,13 @@ class _LivePageState extends State<LivePage> {
     final isDesktop =
         MediaQuery.sizeOf(context).width > Bp.tablet || isLandscapeUiForm;
     // 无 AppBar；SafeArea 避开状态栏，播放器与点播页一致从状态栏下方开始
-    return Scaffold(
+    // P2 数字选台宿主（tvLike && 直播内核存活才吃数字键，触摸零影响）
+    return LiveDigitTuneHost(
+      enabled: () => PlatformUtils.tvLike && c.player != null,
+      channelCount: () => c.flatChannels.length,
+      onTune: c.tuneToFlatIndex,
+      onInvalid: (n) => SmartDialog.showToast('频道 $n 不存在'),
+      child: Scaffold(
       // 背景图启用时页底透明透出壳子背景层（AppBackground）
       backgroundColor: AppBackground.scaffoldColor,
       body: SafeArea(
@@ -793,6 +828,7 @@ class _LivePageState extends State<LivePage> {
             child: isDesktop ? _desktop(context) : _mobile(context),
           );
         }),
+      ),
       ),
     );
   }
@@ -1280,6 +1316,9 @@ class _LivePageState extends State<LivePage> {
       // 重建（itemBuilder 里的 Rx 读取不注册依赖，选中态会停在旧台）
       final current = c.currentChannel.value;
       final gi = c.groupIndex.value;
+      // 读壳 tab 下标：回电视 tab 时列表重建触发 P1 定位落焦
+      final shell = Get.find<ShellController>();
+      final onLiveTab = shell.index.value == shell.liveTabIndex;
       final channels = gi == -1
           ? [
               for (final f in c.favChannels)
@@ -1290,12 +1329,24 @@ class _LivePageState extends State<LivePage> {
         return Center(
             child: Text('该分组暂无频道', style: TextStyle(color: cs.outline)));
       }
+      // P1 定位：当前台在本组下标（不在本组/无当前台落首个，定位器内处理）；
+      // 全屏/弹层在上层时不抢焦（ModalRoute.isCurrent 把关）
+      final selectedIndex = current == null
+          ? -1
+          : channels.indexWhere((ch) =>
+              ch.name == current.name && ch.currentUrl == current.currentUrl);
+      _locator.maybeLocate(
+          selectedIndex: selectedIndex, itemCount: channels.length);
+      final pageCurrent =
+          onLiveTab && (ModalRoute.of(context)?.isCurrent ?? false);
+      final locateTarget = selectedIndex >= 0 ? selectedIndex : 0;
       // 全局序号（对齐参考布局：频道行首数字跨组连续）
       var before = 0;
       for (var g = 0; g < gi; g++) {
         before += c.groups[g].channels.length;
       }
       return ListView.separated(
+        controller: _locator.scroll,
         padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
         itemCount: channels.length,
         separatorBuilder: (_, _) => const SizedBox(height: 6),
@@ -1306,8 +1357,16 @@ class _LivePageState extends State<LivePage> {
           final no = gi == -1 ? i + 1 : before + i + 1;
           // TV 遥控（2026-09-27）：统一焦点视觉 + OK 切台
           return DsFocusable(
+            // epoch key：回 tab 时目标行 remount 触发 autofocus 落焦当前台
+            key: i == locateTarget
+                ? ValueKey('liveLocate-${_locator.epoch}')
+                : null,
             showBadge: false,
             borderRadius: 10,
+            autofocus: i == locateTarget &&
+                pageCurrent &&
+                _locator.focusArmed &&
+                PlatformUtils.tvLike,
             onActivate: () => c.switchChannel(ch),
             child: Material(
             color:
