@@ -178,7 +178,7 @@ void main() {
     final focusable = src('lib/pages/common/focus/ds_focusable.dart');
     final paged = src('lib/common/widgets/paged_vod_scroll_view.dart');
     final vod = src('lib/pages/vod/vod_page.dart');
-    expect(scope, contains('[DSDEBUG] dirKey'));
+    expect(scope, contains('[dirKey]'));
     expect(scope, contains('dsDirKeyLog'));
     expect(scope, contains('class DsDirectionalGeometry'));
     expect(focusable, contains('addEarlyKeyEventHandler(_earlyDirectionKey)'));
