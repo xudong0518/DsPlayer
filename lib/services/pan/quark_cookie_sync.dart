@@ -31,10 +31,21 @@
 /// 安全口径：只写主人自己在壳子登录的 cookie；不读 jar 的任何凭据
 /// （仅比对目标文件现有内容决定是否重写）；cookie 原文绝不进日志，
 /// 诊断行只记结果形态。
+///
+/// 开关门控（方案 A，2026-12-29 主人拍板）：复用网盘管理里夸克
+/// 「接管」开关控制同步——开 = 接管解析 + 同步登录态给接口（能播）；
+/// 关 = 都不做：停同步并删掉我们同步写的文件，jar 自己弹
+/// 「请到配置中心登录夸夸云盘」。归属判据：写文件时在同目录落
+/// marker（内容为 cookie 的 sha256 指纹，不含原文）；关时 marker
+/// 指纹与文件内容一致才删。旧版（无 marker）已写文件靠内容与壳子
+/// 当前 cookie 逐字比对认领后删除；两者都判不出（jar 配置中心
+/// 原生登录）宁可不删，避免误删主人自己在源里登的登录态。
 library;
 
+import 'dart:convert' show utf8;
 import 'dart:io' show Directory, File, Platform;
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:ds_player/services/log/log_bus.dart';
 import 'package:ds_player/services/log/log_level.dart';
 import 'package:ds_player/services/pan/pan_store.dart';
@@ -61,6 +72,12 @@ enum QuarkCookieSyncResult {
   /// 非 Android（jar 仅安卓宿主）且未注入目录，跳过
   skippedNonAndroid,
 
+  /// 夸克接管开关关闭：跳过同步（无已同步文件可删）
+  skippedTakeoverOff,
+
+  /// 接管开关关闭但目标文件判不出是我们写的（jar 原生登录），保留不删
+  keptNativeLogin,
+
   /// IO 异常（已吞，绝不阻断登录/播放）
   failed,
 }
@@ -68,6 +85,14 @@ enum QuarkCookieSyncResult {
 abstract final class QuarkCookieSync {
   /// jar 期望的相对路径（`<getFilesDir>/aowu/quark.cookie`）
   static const String relativePath = 'aowu/quark.cookie';
+
+  /// 归属 marker 相对路径：内容 `sha256:<hex>`，是我们写的文件的
+  /// 指纹（不含 cookie 原文）；jar 不读此文件，无副作用。
+  static const String markerRelativePath =
+      'aowu/quark.cookie.dsplayer-sync';
+
+  static String _fingerprint(String cookie) =>
+      'sha256:${sha256.convert(utf8.encode(cookie))}';
 
   /// 诊断行去重：同一结果形态连续出现只记首条（点集兜底每次都跑，
   /// 不能刷日志）；形态变化才再记。
@@ -168,7 +193,8 @@ abstract final class QuarkCookieSync {
     return s;
   }
 
-  /// 从 PanStore 现读夸克账号并同步（启动已登录 / 点集播放前兜底）。
+  /// 从 PanStore 现读夸克账号并同步（启动已登录 / 点集播放前兜底 /
+  /// 接管开关切换）。接管开关在 [sync] 内现读门控。
   static Future<QuarkCookieSyncResult> syncFromStore({
     Directory? baseDir,
   }) {
@@ -189,11 +215,18 @@ abstract final class QuarkCookieSync {
   /// - 已登录但无 `__puus`：不写不删（见枚举说明）；
   /// - [baseDir] 注入点（单测用临时目录）；为空时 Android 走
   ///   `getApplicationSupportDirectory()`（= getFilesDir），
-  ///   非 Android 跳过。
+  ///   非 Android 跳过；
+  /// - 接管开关门控（方案 A）：[takeoverOn] 为空时现读
+  ///   `PanStore.rawTakeover('quark')`（单测可注入）。关且非登出
+  ///   清理时不写，并删掉我们同步写的文件（marker 指纹一致，或
+  ///   内容与壳子当前 cookie 逐字一致的旧版文件）；判不出归属的
+  ///   保留（jar 原生登录）。登出清理（[clearWhenNoAccount]）
+  ///   不受开关门控，照常删文件与 marker。
   static Future<QuarkCookieSyncResult> sync({
     required PanAccount? account,
     Directory? baseDir,
     bool clearWhenNoAccount = false,
+    bool? takeoverOn,
   }) async {
     try {
       final base = baseDir ??
@@ -202,6 +235,32 @@ abstract final class QuarkCookieSync {
               : null);
       if (base == null) return QuarkCookieSyncResult.skippedNonAndroid;
       final file = File('${base.path}/$relativePath');
+      final marker = File('${base.path}/$markerRelativePath');
+
+      final gateOn = takeoverOn ?? PanStore.instance.rawTakeover('quark');
+      if (!gateOn && !clearWhenNoAccount) {
+        if (!await file.exists()) {
+          if (await marker.exists()) await marker.delete();
+          return _diag(QuarkCookieSyncResult.skippedTakeoverOff,
+              '夸克接管开关已关闭，跳过 cookie 同步 jar 登录门');
+        }
+        final existing = (await file.readAsString()).trim();
+        final markerText = await marker.exists()
+            ? (await marker.readAsString()).trim()
+            : '';
+        final ours = markerText == _fingerprint(existing) ||
+            (account != null &&
+                !account.invalid &&
+                extractQuarkCookie(account) == existing);
+        if (!ours) {
+          return _diag(QuarkCookieSyncResult.keptNativeLogin,
+              '夸克接管开关已关闭，jar 登录门文件非壳子同步所写，保留不动');
+        }
+        await file.delete();
+        if (await marker.exists()) await marker.delete();
+        return _diag(QuarkCookieSyncResult.cleared,
+            '夸克接管开关已关闭，已删除同步的 jar 登录门 cookie 文件');
+      }
 
       if (account == null && !clearWhenNoAccount) {
         return _diag(QuarkCookieSyncResult.keptNoAccount,
@@ -210,9 +269,11 @@ abstract final class QuarkCookieSync {
       if (account == null || account.invalid || !account.hasCredential) {
         if (await file.exists()) {
           await file.delete();
+          if (await marker.exists()) await marker.delete();
           return _diag(QuarkCookieSyncResult.cleared,
               '壳子夸克已登出/失效，已清理 jar 登录门 cookie 文件');
         }
+        if (await marker.exists()) await marker.delete();
         return QuarkCookieSyncResult.unchanged;
       }
       final cookie = extractQuarkCookie(account);
@@ -223,12 +284,22 @@ abstract final class QuarkCookieSync {
       }
       if (await file.exists()) {
         final existing = (await file.readAsString()).trim();
-        if (existing == cookie) return QuarkCookieSyncResult.unchanged;
+        if (existing == cookie) {
+          // 旧版无 marker 文件认领：补落指纹，关开关时才能判归属删除
+          final markerText = await marker.exists()
+              ? (await marker.readAsString()).trim()
+              : '';
+          if (markerText != _fingerprint(cookie)) {
+            await marker.writeAsString(_fingerprint(cookie), flush: true);
+          }
+          return QuarkCookieSyncResult.unchanged;
+        }
       }
       await file.parent.create(recursive: true);
       final tmp = File('${file.path}.tmp');
       await tmp.writeAsString(cookie, flush: true);
       await tmp.rename(file.path);
+      await marker.writeAsString(_fingerprint(cookie), flush: true);
       return _diag(QuarkCookieSyncResult.written,
           '壳子夸克 cookie 已同步 jar 登录门（aowu/quark.cookie）');
     } catch (_) {

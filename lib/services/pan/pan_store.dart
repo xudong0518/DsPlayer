@@ -238,6 +238,12 @@ class PanStore {
     takeover[providerKey] = on;
     takeover.refresh();
     _persistTakeover();
+    // 方案 A（2026-12-29 主人拍板）：夸克接管开关同时管 cookie
+    // 同步——关→删已同步的 jar 登录门文件（jar 自己弹登录提示），
+    // 开→立即同步一次（已登录才写）。同步内部现读开关门控。
+    if (providerKey == 'quark') {
+      unawaited(QuarkCookieSync.syncFromStore());
+    }
   }
 
   /// 一键全部开启/关闭（对照版「可一键全部开启或关闭」）
@@ -248,6 +254,8 @@ class PanStore {
     }
     takeover.refresh();
     _persistTakeover();
+    // 一键全开/全关同样触发夸克 cookie 同步门控（见 setTakeover）
+    unawaited(QuarkCookieSync.syncFromStore());
   }
 
   void _persistAccounts() {
