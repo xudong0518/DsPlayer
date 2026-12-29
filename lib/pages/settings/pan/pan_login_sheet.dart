@@ -27,6 +27,7 @@ import 'package:ds_player/services/pan/pan_driver_guard.dart';
 import 'package:ds_player/services/pan/pan_login_diag.dart';
 import 'package:ds_player/services/pan/pan_provider.dart';
 import 'package:ds_player/services/pan/pan_store.dart';
+import 'package:ds_player/pages/common/focus/page_first_focus.dart';
 import 'package:ds_player/utils/app_background.dart';
 import 'package:ds_player/utils/app_colors.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -65,7 +66,8 @@ Future<void> showPanLoginDialog(BuildContext context, PanProvider provider) asyn
           ),
           child: AppBackground.glassDialog(
             dialogContext,
-            _PanLoginDialog(provider: provider),
+            // 弹层首焦：打开落首个登录方式/输入项（tvLike 门在组件内）
+            PageFirstFocus(child: _PanLoginDialog(provider: provider)),
           ),
         ),
       );
