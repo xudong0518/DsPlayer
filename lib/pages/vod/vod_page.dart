@@ -71,6 +71,11 @@ class _VodPageState extends State<VodPage> {
   final List<FocusNode> _headerNodes =
       List.generate(7, (i) => FocusNode(debugLabel: 'vodHeader$i'));
 
+  /// 站源名焦点节点：右显式进顶栏图标首项、左显式跨栏回左导航
+  /// （2026-12-29 #13 回归：站源名右移走几何落点不可靠，一步后
+  /// 卡住；与顶栏图标同表逐格链：站源名 ↔ 图标行 ↔ 左导航）
+  final FocusNode _siteNode = FocusNode(debugLabel: 'vodSite');
+
   /// 文件浏览器式源共享态（docs/ui/FOLDER-UI-REDESIGN.md §4.2：
   /// 排序会话级，视图持久化在 Pref；源间共享一个偏好键）
   final FileBrowseState _browse = FileBrowseState();
@@ -109,6 +114,7 @@ class _VodPageState extends State<VodPage> {
     for (final n in _headerNodes) {
       n.dispose();
     }
+    _siteNode.dispose();
     filterDisplayNotifier.removeListener(_onFilterDisplayChanged);
     UiActions.unbindOwner('${_scopeId}_cats');
     UiActions.unbindOwner('${_scopeId}_filter');
@@ -347,6 +353,18 @@ class _VodPageState extends State<VodPage> {
                 // DsFocusBox：源名入口裸 InkWell 焦点态补焦点色描边
                 DsFocusBox(
                   onActivate: _pickSite,
+                  focusNode: _siteNode,
+                  onDirection: (dir) {
+                    if (dir == TraversalDirection.right) {
+                      _headerNodes[0].requestFocus();
+                      return true;
+                    }
+                    if (dir == TraversalDirection.left) {
+                      DsFocusBoundary.notifyIfAtBoundary(_siteNode, dir);
+                      return true;
+                    }
+                    return false;
+                  },
                   borderRadius: 4,
                   child: InkWell(
                     onTap: _pickSite,
@@ -532,7 +550,8 @@ class _VodPageState extends State<VodPage> {
           if (index > 0) {
             _headerNodes[index - 1].requestFocus();
           } else {
-            DsFocusBoundary.notifyIfAtBoundary(_headerNodes[index], dir);
+            // 首图标再左回站源名（逐格链），站源名再左才跨栏
+            _siteNode.requestFocus();
           }
           return true;
         }
