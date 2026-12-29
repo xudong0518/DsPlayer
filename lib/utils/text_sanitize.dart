@@ -87,3 +87,26 @@ String safeTruncate(String s, int max) {
   if (_isHighSurrogate(s.codeUnitAt(end - 1))) end--;
   return s.substring(0, end);
 }
+
+/// 代理安全省略截断（UI 标题/简介/站点名等）：超 [max] 个 code unit
+/// 时安全截断并加省略号；先消毒存量孤立代理。裸
+/// `substring(0, n)` 会把 emoji 代理对切半，渲染/编码随即抛
+/// UTF-16 错（2026-12-29 真机残留来源之一），UI 截断一律走这里。
+String safeEllipsis(String s, int max) {
+  final clean = sanitizeLoneSurrogates(s);
+  if (clean.length <= max) return clean;
+  return '${safeTruncate(clean, max)}…';
+}
+
+/// 代理安全首字（头像字母/首字徽标）：emoji 开头取完整代理对，
+/// 不切出孤立高代理。
+String safeFirstChar(String s) {
+  final clean = sanitizeLoneSurrogates(s);
+  if (clean.isEmpty) return '';
+  if (clean.length >= 2 &&
+      _isHighSurrogate(clean.codeUnitAt(0)) &&
+      _isLowSurrogate(clean.codeUnitAt(1))) {
+    return clean.substring(0, 2);
+  }
+  return clean.substring(0, 1);
+}

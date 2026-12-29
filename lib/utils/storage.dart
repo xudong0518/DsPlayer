@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:ds_player/utils/path_utils.dart' show appSupportDirPath;
 import 'package:ds_player/utils/storage_key.dart';
+import 'package:ds_player/utils/text_sanitize.dart';
 import 'package:hive_ce/hive.dart';
 import 'package:path/path.dart' as path;
 
@@ -237,12 +238,16 @@ abstract final class GStorage {
   static List<String> getSearchHistory() {
     final list = historyWord.get(LocalCacheKey.searchHistory);
     if (list is List) {
-      return list.whereType<String>().toList();
+      // 存量搜索词读回消毒（消毒上线前写入）
+      return [
+        for (final e in list.whereType<String>()) sanitizeLoneSurrogates(e)
+      ];
     }
     return [];
   }
 
-  static void addSearchHistory(String keyword) {
+  static void addSearchHistory(String rawKeyword) {
+    final keyword = sanitizeLoneSurrogates(rawKeyword);
     if (keyword.trim().isEmpty) return;
     final list = getSearchHistory()
       ..remove(keyword)
@@ -253,8 +258,9 @@ abstract final class GStorage {
     historyWord.put(LocalCacheKey.searchHistory, list);
   }
 
-  static void removeSearchHistory(String keyword) {
-    final list = getSearchHistory()..remove(keyword);
+  static void removeSearchHistory(String rawKeyword) {
+    final list = getSearchHistory()
+      ..remove(sanitizeLoneSurrogates(rawKeyword));
     historyWord.put(LocalCacheKey.searchHistory, list);
   }
 
