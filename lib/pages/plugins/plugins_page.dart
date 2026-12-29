@@ -226,7 +226,13 @@ class _PluginsPageState extends State<PluginsPage>
                 ),
               ),
               const SizedBox(width: 8),
-              IconButton(
+              DsFocusBox(
+                borderRadius: 20,
+                onActivate: () => setState(() {
+                  _pluginSearchOpen = !_pluginSearchOpen;
+                  if (!_pluginSearchOpen) _pluginKw = '';
+                }),
+                child: IconButton(
                 tooltip: _pluginSearchOpen ? '收起搜索' : '搜索插件',
                 visualDensity: VisualDensity.compact,
                 onPressed: () => setState(() {
@@ -238,9 +244,16 @@ class _PluginsPageState extends State<PluginsPage>
                   size: 18,
                   color: cs.onPrimaryContainer,
                 ),
+                ),
               ),
               if (Pref.pinnedPlugins.isNotEmpty)
-                TextButton.icon(
+                DsFocusBox(
+                  borderRadius: 8,
+                  onActivate: () {
+                    Pref.pinnedPlugins = [];
+                    setState(() {});
+                  },
+                  child: TextButton.icon(
                   onPressed: () {
                     Pref.pinnedPlugins = [];
                     setState(() {});
@@ -249,7 +262,9 @@ class _PluginsPageState extends State<PluginsPage>
                     foregroundColor: cs.onPrimaryContainer,
                   ),
                   icon: const Icon(Icons.push_pin_outlined, size: 16),
-                  label: const Text('清空置顶', style: TextStyle(fontSize: 13)),
+                    label:
+                        const Text('清空置顶', style: TextStyle(fontSize: 13)),
+                  ),
                 ),
             ],
           ),
@@ -842,7 +857,12 @@ class _PluginsPageState extends State<PluginsPage>
 
   /// tab 内容首焦包装（active 门防预构建抢焦，tvLike 门在组件内）
   Widget _tabFocus(int i, Widget child) =>
-      PageFirstFocus(active: _tabIndex == i, child: child);
+      PageFirstFocus(active: _tabIndex == i,
+        // 列表顶再按上回 TabBar/AppBar 工具图标（body 独立 scope
+        // 与顶栏不互通，2026-12-29 真机：焦点停右上盾牌进不了列表）
+        escapeToOutside: true,
+        child: child,
+      );
 
   @override
   Widget build(BuildContext context) {
