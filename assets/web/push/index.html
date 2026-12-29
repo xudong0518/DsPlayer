@@ -168,7 +168,7 @@ textarea { resize: vertical; min-height: 76px; }
       <input id="cfgName" placeholder="接口名称（可选）">
       <input id="cfgUrl" placeholder="接口地址，如 https://…/api.php/provide/vod">
       <button class="go" data-do="setting">填到电视的添加接口表单</button>
-      <div class="note">电视端会打开「手动添加源」表单并自动填入名称与地址，确认后保存即可。</div>
+      <div class="note">提交后电视端会弹出添加接口表单并自动填入，在电视上确认后添加并启用。</div>
     </div>
   </div>
 
@@ -187,8 +187,10 @@ textarea { resize: vertical; min-height: 76px; }
 <div class="toast" id="toast"></div>
 
 <script>
-// ?tab=N 直达面板（FongMi 同款参数名）
-const tabParam = new URLSearchParams(location.search).get('tab');
+// ?tab=N 直达面板（FongMi 同款参数名）；?tok= 扫码添加接口一次性令牌
+const qs = new URLSearchParams(location.search);
+const tabParam = qs.get('tab');
+const qrTok = qs.get('tok');
 const TABS = document.querySelectorAll('.tabs button');
 const PANELS = document.querySelectorAll('.panel');
 function selectTab(i) {
@@ -212,6 +214,7 @@ async function doAction(kv) {
     const res = await fetch('/action', { method: 'POST', body });
     const data = await res.json().catch(() => ({}));
     if (res.status === 409) { toast('电视端没有焦点输入框，请先在电视上点开一个'); return false; }
+    if (res.status === 403) { toast('二维码已过期，请在电视上刷新后重新扫码'); return false; }
     if (res.status === 501) { toast('电视端暂不支持该操作'); return false; }
     if (res.status === 202) { toast('电视端尚未就绪，请稍后再试'); return false; }
     if (!res.ok) { toast('推送失败：' + (data.msg || res.status)); return false; }
@@ -243,6 +246,7 @@ document.querySelectorAll('.go').forEach(btn => {
       const text = document.getElementById('cfgUrl').value.trim();
       if (!text) return toast('请填写接口地址');
       kv = { do: 'setting', name: document.getElementById('cfgName').value.trim(), text };
+      if (qrTok) kv.tok = qrTok;
       okText = '已发送到电视';
     }
     if (await doAction(kv)) {
