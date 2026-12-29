@@ -1,4 +1,5 @@
 import 'package:ds_player/services/log/log_level.dart';
+import 'package:ds_player/utils/text_sanitize.dart';
 
 /// 单条日志记录（不可变）。[detail] 与 [message] 分离：列表行只渲染
 /// message（单行省略），detail（堆栈/响应体）默认折叠懒展开，防大堆栈
@@ -40,7 +41,8 @@ class LogRecord {
     final remain = max - used;
     if (text.length <= remain) return text;
     final keep = remain < 0 ? 0 : remain;
-    return '${text.substring(0, keep)}\n…[界面截断 ${text.length - keep} 字符，复制/导出可见全文]';
+    final clipped = safeTruncate(text, keep);
+    return '$clipped\n…[界面截断 ${text.length - clipped.length} 字符，复制/导出可见全文]';
   }
 
   /// 单行文本（复制/导出用）：`10:28:31.412 E T4Client 请求失败…`

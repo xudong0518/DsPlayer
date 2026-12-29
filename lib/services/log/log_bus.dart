@@ -14,6 +14,7 @@ import 'package:ds_player/services/log/file_error_sink.dart';
 import 'package:ds_player/services/log/log_level.dart';
 import 'package:ds_player/services/log/log_record.dart';
 import 'package:ds_player/services/log/log_settings.dart';
+import 'package:ds_player/utils/text_sanitize.dart';
 
 /// 日志汇聚层单例（docs/infra/LOGGER-DESIGN.md §3.4）：环形缓冲 + 每帧合批广播 +
 /// 脱敏管道 + 前缀归一。采集源：debugPrint 接管（零调用点改动）/ 显式
@@ -116,11 +117,11 @@ class LogBus {
     final level = _inferLevel(rawRest);
     if (!collecting && level != LogLevel.error) return;
     final rest = redact(_trunc(rawRest, messageMax + detailMax));
-    final message = rest.length > messageMax
-        ? rest.substring(0, messageMax)
-        : rest;
+    // 代理安全切分：切口不落在 emoji 代理对中间（孤立代理会让导出
+    // utf8.encode 抛 UTF-16 错，2026-12-29 真机日志）
+    final message = safeTruncate(rest, messageMax);
     final detail =
-        rest.length > messageMax ? rest.substring(messageMax) : null;
+        rest.length > messageMax ? rest.substring(message.length) : null;
     // E 级恒落盘（docs/infra/LOGGER-DESIGN.md §5.4）：不受悬浮日志开关
     // 影响——release 关窗场景事后取错误日志正是该通道的存在意义。代价是
     // 开关关闭时每条 debugPrint 仍走归一+推断的纯字符串管道（微秒级）。
@@ -274,7 +275,7 @@ class LogBus {
   /// 单条截断：超出上限截断并标记丢弃量（防巨型响应体撑爆缓冲）
   static String _trunc(String s, int max) => s.length <= max
       ? s
-      : '${s.substring(0, max)}…[截断 ${s.length - max} 字符]';
+      : '${safeTruncate(s, max)}…[截断 ${s.length - max} 字符]';
 
   /// 已知前缀 → 规范 tag（§1.1 十种并存前缀收敛）；未知 [xxx] 取小写；
   /// 无前缀兜底 app。不改调用点，汇聚层归一。
