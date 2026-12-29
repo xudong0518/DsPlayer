@@ -11,3 +11,5 @@ GeneratedPluginRegistrant.java
 key.properties
 **/*.keystore
 **/*.jks
+# 例外：仓库内固定测试 keystore（CI 测试签名固定、产物可覆盖安装；正式签名走 Secret，不入库）
+!/debug.keystore
