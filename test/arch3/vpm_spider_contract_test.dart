@@ -45,7 +45,7 @@ void main() {
           id: 'org.jmwpower.duojudrama',
           name: '多聚短剧',
           enabled: enabled,
-          sources: const [
+          sources: [
             VpmSourceInfo(
               moduleId: 'org.jmwpower.duojudrama',
               instanceId: 'main',
@@ -76,7 +76,7 @@ void main() {
     });
 
     test('模块更新同 key 热替换 api', () {
-      final updated = const VpmModuleInfo(
+      const updated = VpmModuleInfo(
         id: 'org.jmwpower.duojudrama',
         enabled: true,
         sources: const [

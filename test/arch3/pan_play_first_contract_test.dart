@@ -110,7 +110,7 @@ void main() {
       expect(s, contains('if (!_resolver.shouldTakeover(link)) {'));
       expect(s, contains('内置网盘未接管'));
       // 真机日志可判定「网盘没生效」是没识别到还是没登录
-      expect(s, contains('内置网盘跳过 · 推送内容未识别为网盘分享'));
+      expect(s, contains('内置网盘跳过 · 未识别为网盘分享'));
       expect(s, contains('未登录 / 接管开关关闭 / 适配未接入'));
       // 只读层：不写凭据、不删改文件、不动 push_agent
       expect(s, isNot(contains('saveLogin')));
@@ -384,6 +384,62 @@ void main() {
       expect(safeTruncate('ab🔥cd', 3), 'ab');
       expect(safeTruncate('ab🔥cd', 4), 'ab🔥');
       expect(safeTruncate('abc', 10), 'abc');
+    });
+
+    test('模型层消毒旁路数据（dio Map/桥/存量读回）', () {
+      final vod = T4Vod.fromJson({
+        'vod_id': 'id\uD83D',
+        'vod_name': '短剧\uD83D┃推荐',
+        'vod_play_from': '主线\uD83D',
+        'vod_play_url': '第1集\uD83D\$ep_001',
+      });
+      expect(vod.vodName, '短剧\uFFFD┃推荐');
+      expect(vod.lines.single.name, '主线\uFFFD');
+      expect(vod.lines.single.episodes.single.url, 'ep_001');
+      expect(() => utf8.encode(vod.vodName), returnsNormally);
+      final site = T4Site.fromJson({'key': 'Hgdh', 'name': '🔥\uD83D短剧'});
+      expect(site.name, '🔥\uFFFD短剧');
+    });
+
+    test('JsonUtils encode/parseStrict 消毒', () {
+      expect(JsonUtils.encode({'name': 'a\uD83Db'}), contains('a\uFFFDb'));
+      final v = JsonUtils.parseStrict(r'{"name":"a\ud83db"}') as Map;
+      expect(v['name'], 'a\uFFFDb');
+    });
+
+    test('空地址结果不可用判定（push 兜底触发口径）', () {
+      expect(
+          PlayResolver.isUsableResult(
+              const T4PlayResult(type: PlayType.direct)),
+          isFalse);
+      expect(
+          PlayResolver.isUsableResult(const T4PlayResult(
+              type: PlayType.parse, parseUrl: '')),
+          isFalse);
+      expect(
+          PlayResolver.isUsableResult(const T4PlayResult(
+              type: PlayType.direct, url: 'https://cdn.example/a.m3u8')),
+          isTrue);
+    });
+
+    test('分享未到壳子时留引导（未登录口径）', () {
+      PanStore.instance.accounts.clear();
+      final first = PanPlayFirst(resolver: PanResolver.instance);
+      first.noteShareUnresolved();
+      final g = first.takeGuidance();
+      expect(g?.message, contains('未返回网盘分享链接'));
+      expect(g?.message, contains('未登录'));
+    });
+
+    test('源码契约：空地址 push 兜底与诊断日志收口 resolver', () {
+      final r = _src(_resolver);
+      expect(r, contains('playerContent 空地址，集地址走 push_agent 兜底'));
+      expect(r, contains('pushFallbackDone: true'));
+      expect(r, contains('解析入口 flag='));
+      expect(r, contains('push detail 返回'));
+      final c = _src(_controller);
+      expect(c, contains('播放链最终失败'));
+      expect(c, contains('点集 line='));
     });
   });
 }
