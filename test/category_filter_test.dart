@@ -129,7 +129,7 @@ void main() {
       T4Category(typeId: '1', name: 'A'),
       T4Category(typeId: '2', name: 'B'),
     ]);
-    c.filters.add(const T4FilterGroup(key: 'year', name: '年份', options: []));
+    c.filters.add(T4FilterGroup(key: 'year', name: '年份', options: []));
     c.filterSelection['year'] = '2024';
     c.recommendHidden.value = true;
     c.list.add(T4Vod(vodId: 'x', vodName: 'x'));
