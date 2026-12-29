@@ -340,6 +340,10 @@ class _ShellPageState extends State<ShellPage> {
   /// Rail 按右进内容区（记忆/首项），内容区最左再按左回 Rail 当前项
   /// （DsFocusBoundary 边界通知）；返回键分层保留为另一条通道
   final _railScope = FocusScopeNode();
+
+  /// Rail 键层节点（白名单标签，DsFocusable 让行判定认此标签）
+  final _railKeyNode =
+      FocusNode(canRequestFocus: false, debugLabel: 'dsRailKey');
   final _contentScope = FocusScopeNode();
 
   /// Rail 项焦点节点表（nav id → 节点）：返回键从内容区回 Rail 时落
@@ -473,7 +477,9 @@ class _ShellPageState extends State<ShellPage> {
         moveFocusWrapInScope(_railScope, forward: true);
         return KeyEventResult.handled;
       case LogicalKeyboardKey.arrowRight:
-        focusScopeMemoryOrFirst(_contentScope);
+        final entered = focusScopeMemoryOrFirst(_contentScope);
+        dsDirKeyLog('right rail -> content entered=$entered '
+            'focus=${FocusManager.instance.primaryFocus?.debugLabel}');
         return KeyEventResult.handled;
       default:
         return KeyEventResult.ignored;
@@ -486,6 +492,7 @@ class _ShellPageState extends State<ShellPage> {
     UiActions.unbindOwner('ui');
     _customTabsWorker?.dispose();
     _railScope.dispose();
+    _railKeyNode.dispose();
     _contentScope.dispose();
     for (final n in _railNodes.values) {
       n.dispose();
@@ -703,6 +710,8 @@ class _ShellPageState extends State<ShellPage> {
                   // fallback 消费，scope 级 Actions 收不到边界事件（真机实锤，
                   // 与播放器控制栏 onKeyEvent 同构方案）
                   Focus(
+                    // 白名单键层标签（DsFocusable 让行判定认此标签）
+                    focusNode: _railKeyNode,
                     onKeyEvent: _onRailKey,
                     child: DsFocusScope(
                       node: _railScope,
