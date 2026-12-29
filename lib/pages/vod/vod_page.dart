@@ -7,6 +7,7 @@ import 'package:ds_player/models/t4/t4.dart';
 import 'package:ds_player/pages/shared/category_chips_bar.dart';
 import 'package:ds_player/pages/shared/category_swipe.dart';
 import 'package:ds_player/pages/common/focus/ds_focus_box.dart';
+import 'package:ds_player/pages/common/focus/ds_focus_scope.dart';
 import 'package:ds_player/pages/shared/filter_bar.dart';
 import 'package:ds_player/pages/shared/filter_panel.dart';
 import 'package:ds_player/pages/shared/site_picker_sheet.dart';
@@ -61,6 +62,15 @@ class _VodPageState extends State<VodPage> {
   /// 网格首卡焦点节点（基座消费：切分类/进页抢焦，生命周期归本页）
   final FocusNode _vodGridFirstNode = FocusNode(debugLabel: 'vodGridFirst');
 
+  /// 顶栏图标行焦点节点表（筛选?+布局/搜索/动作/推送?/收藏/历史，
+  /// 最多 7 个）：左右键显式逐格移焦，不走几何遍历——顶栏按钮此前
+  /// 无 onDirection、无早期拦截，方向键走 SDK 几何遍历（内容 scope
+  /// 含保活各 tab+chips+网格候选），左移几何无落点即触发内容区
+  /// 只接左的跨栏通知、直达左导航（2026-12-29 真机：右移逐格正常、
+  /// 左移每次跳最左列）。首个再左显式跨栏，上下放行几何进 chips/网格
+  final List<FocusNode> _headerNodes =
+      List.generate(7, (i) => FocusNode(debugLabel: 'vodHeader$i'));
+
   /// 文件浏览器式源共享态（docs/ui/FOLDER-UI-REDESIGN.md §4.2：
   /// 排序会话级，视图持久化在 Pref；源间共享一个偏好键）
   final FileBrowseState _browse = FileBrowseState();
@@ -96,6 +106,9 @@ class _VodPageState extends State<VodPage> {
   @override
   void dispose() {
     _vodGridFirstNode.dispose();
+    for (final n in _headerNodes) {
+      n.dispose();
+    }
     filterDisplayNotifier.removeListener(_onFilterDisplayChanged);
     UiActions.unbindOwner('${_scopeId}_cats');
     UiActions.unbindOwner('${_scopeId}_filter');
@@ -416,61 +429,47 @@ class _VodPageState extends State<VodPage> {
 
   Widget _headerActions(BuildContext context) {
     return Obx(() {
+      // 先组装可见项表再按下标绑节点：筛选/推送条件显隐时逐格序
+      // 始终与渲染序一致（节点表按位复用，焦点不串位）
+      final items = <(IconData, String, VoidCallback)>[
+        // TV/横屏筛选列常驻左栏，「筛选」按钮不再需要（弹层也已停用）；
+        // 方案 2（常驻筛选行）下组行常驻可见，按钮同样退场（入口互斥）
+        if (controller.filters.isNotEmpty &&
+            !isLandscapeUiForm &&
+            filterDisplayNotifier.value == FilterDisplay.sheet)
+          (
+            Icons.filter_alt,
+            '筛选',
+            () => showFilterSheet(
+              context,
+              groups: controller.filters,
+              selection: controller.filterSelection,
+              onSelect: controller.setFilter,
+              onReset: controller.resetFilters,
+            ),
+          ),
+        (Icons.grid_view_outlined, '布局', _pickCardLayout),
+        (
+          Icons.search,
+          '搜索',
+          () => _navDebored(() => Get.toNamed(Routes.search)),
+        ),
+        // 全局动作入口（内置动作 + 各源 more.actions 聚合）
+        (Icons.bolt_outlined, '动作', () => showGlobalActions(context)),
+        // 推送入口（docs/ui/VOD-PUSH-ENTRY-DESIGN.md）：仅配置了 push_agent
+        // 源时显示。必须先读 sites.length 注册 Obx 依赖——firstWhereOrNull
+        // 迭代 RxList 不注册（AGENTS Obx 坑①），装载完成后永不重建
+        if (SiteController.to.sites.isNotEmpty &&
+            SiteController.to.pushAgent != null)
+          (Icons.send_outlined, '推送', () => showPushSheet(context)),
+        (Icons.favorite_border, '收藏', () => _navDebored(_openFavorite)),
+        (Icons.history, '历史', () => _navDebored(_openHistory)),
+      ];
       return Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // TV/横屏筛选列常驻左栏，「筛选」按钮不再需要（弹层也已停用）；
-          // 方案 2（常驻筛选行）下组行常驻可见，按钮同样退场（入口互斥）
-          if (controller.filters.isNotEmpty &&
-              !isLandscapeUiForm &&
-              filterDisplayNotifier.value == FilterDisplay.sheet)
-            _headerBtn(
-              Icons.filter_alt,
-              '筛选',
-              () => showFilterSheet(
-                context,
-                groups: controller.filters,
-                selection: controller.filterSelection,
-                onSelect: controller.setFilter,
-                onReset: controller.resetFilters,
-              ),
-            ),
-          _headerBtn(
-            Icons.grid_view_outlined,
-            '布局',
-            _pickCardLayout,
-          ),
-          _headerBtn(
-            Icons.search,
-            '搜索',
-            () => _navDebored(() => Get.toNamed(Routes.search)),
-          ),
-          // 全局动作入口（内置动作 + 各源 more.actions 聚合）
-          _headerBtn(
-            Icons.bolt_outlined,
-            '动作',
-            () => showGlobalActions(context),
-          ),
-          // 推送入口（docs/ui/VOD-PUSH-ENTRY-DESIGN.md）：仅配置了 push_agent
-          // 源时显示。必须先读 sites.length 注册 Obx 依赖——firstWhereOrNull
-          // 迭代 RxList 不注册（AGENTS Obx 坑①），装载完成后永不重建
-          if (SiteController.to.sites.isNotEmpty &&
-              SiteController.to.pushAgent != null)
-            _headerBtn(
-              Icons.send_outlined,
-              '推送',
-              () => showPushSheet(context),
-            ),
-          _headerBtn(
-            Icons.favorite_border,
-            '收藏',
-            () => _navDebored(_openFavorite),
-          ),
-          _headerBtn(
-            Icons.history,
-            '历史',
-            () => _navDebored(_openHistory),
-          ),
+          for (var i = 0; i < items.length; i++)
+            _headerBtn(items[i].$1, items[i].$2, items[i].$3, i, items.length),
         ],
       );
     });
@@ -512,12 +511,37 @@ class _VodPageState extends State<VodPage> {
     SmartDialog.showToast('已切换「${picked.label}」布局');
   }
 
-  Widget _headerBtn(IconData icon, String tooltip, VoidCallback onTap) {
+  Widget _headerBtn(
+    IconData icon,
+    String tooltip,
+    VoidCallback onTap,
+    int index,
+    int total,
+  ) {
     // DsFocusBox：裸 IconButton 无焦点描边（只有 26% 底衬，浅背景不可辨
-    // ——2026-09-27 用户实锤），TV 补焦点色描边+光晕+OK 激活
+    // ——2026-09-27 用户实锤），TV 补焦点色描边+光晕+OK 激活；
+    // 左右显式逐格（见 _headerNodes），首个再左跨栏回左导航，
+    // 末个再右/上下不消费放行几何（下进分类 chips/网格对位）
     return DsFocusBox(
       onActivate: onTap,
       borderRadius: 6,
+      focusNode: _headerNodes[index],
+      onDirection: (dir) {
+        debugPrint('[DSDEBUG] vodHeader dir=$dir index=$index/$total');
+        if (dir == TraversalDirection.left) {
+          if (index > 0) {
+            _headerNodes[index - 1].requestFocus();
+          } else {
+            DsFocusBoundary.notifyIfAtBoundary(_headerNodes[index], dir);
+          }
+          return true;
+        }
+        if (dir == TraversalDirection.right && index < total - 1) {
+          _headerNodes[index + 1].requestFocus();
+          return true;
+        }
+        return false;
+      },
       child: IconButton(
         tooltip: tooltip,
         // 紧凑布局：-4 水平密度 + 28 最小宽 + shrinkWrap，去 M3 默认
