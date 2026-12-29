@@ -221,11 +221,12 @@ class _ClearableTextFieldState extends State<ClearableTextField> {
       onSubmitted: widget.onSubmitted,
     );
     if (!_tvTakeover) return field;
-    // TV 接管态：**上下键强制转焦点遍历**（源管理添加接口弹窗实锤：
-    // 多行地址字段的光标上下移动会把焦点焊死在输入框内，到不了下一
-    // 字段/按钮——TV 接管下 readOnly 光标移动本无意义）。左右键留给
-    // 光标（有值时移动查看）。DirectionalFocusAction 从本 context 向上
-    // 解析，走 SDK 几何焦点移动。
+    // TV 接管态：**四方向键全部强制转焦点遍历**（源管理添加接口弹窗
+    // 实锤上下键光标移动焊死焦点；2026-12-29 选择片源弹层实锤左右键
+    // 同理：readOnly 下 EditableText 仍消费左右键移光标，搜索栏按右
+    // 到不了同行刷新/布局按钮。TV 接管下编辑走 OK 自绘键盘 sheet，
+    // 光标移动无意义，四键一律移焦）。DirectionalFocusAction 从本
+    // context 向上解析，走 SDK 几何焦点移动。
     // **包装自身不可焦**（canRequestFocus: false，同网格滚动键节点模式）：
     // 它只是事件拦截层——可焦的话会成为与 EditableText/suffix 图标钮
     // 并列的遍历候选，方向键落点飘移到包装节点上，OK 走不到 Shortcuts
@@ -237,15 +238,15 @@ class _ClearableTextFieldState extends State<ClearableTextField> {
         if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
           return KeyEventResult.ignored;
         }
-        final up = TvKeys.isUp(event.logicalKey);
-        final down = TvKeys.isDown(event.logicalKey);
-        if (!up && !down) return KeyEventResult.ignored;
-        Actions.invoke(
-          node.context!,
-          DirectionalFocusIntent(
-            up ? TraversalDirection.up : TraversalDirection.down,
-          ),
-        );
+        final dir = switch (event.logicalKey) {
+          _ when TvKeys.isUp(event.logicalKey) => TraversalDirection.up,
+          _ when TvKeys.isDown(event.logicalKey) => TraversalDirection.down,
+          _ when TvKeys.isLeft(event.logicalKey) => TraversalDirection.left,
+          _ when TvKeys.isRight(event.logicalKey) => TraversalDirection.right,
+          _ => null,
+        };
+        if (dir == null) return KeyEventResult.ignored;
+        Actions.invoke(node.context!, DirectionalFocusIntent(dir));
         return KeyEventResult.handled;
       },
       // OK 三键（select/enter/gameButtonA，盒子差异三键同义）→ 自绘键盘
