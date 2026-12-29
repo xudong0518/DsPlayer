@@ -616,7 +616,7 @@ class _SiteManageTabState extends State<SiteManageTab> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     // 授权门（2026-10-20 用户拍板）：源管理页**整页都是影视功能**——
-    // 接口配置（点播）、首页源、电视源、手动源、接口源、源检测。
+    // 接口配置（点播）、电视源、首页源、浏览器、手动源、接口源、源检测。
     // 未授权时整页不构建任何列表，只给一个未授权说明，
     // 不给「看得见但点不了」的入口。
     // 例外：浏览器是未授权用户唯一可用的首页形态（中立门面），其设置组
@@ -794,71 +794,7 @@ class _SiteManageTabState extends State<SiteManageTab> {
           );
         }),
         const Divider(height: 24),
-        // 首页内容源（2026-10-20 用户需求）：三选一——浏览器（默认）/
-        // 跟随点播源 / 自定义源。
-        //
-        // 授权门：未授权时**只有浏览器一项可见**（另两项依赖影视源，
-        // 连选项都不渲染；见 ProCatalog.homeSourceModes）
-        _groupTitle(context, '首页源'),
-        Card(
-          margin: const EdgeInsets.only(bottom: 6),
-          child: Obx(() {
-            final mode = _homeModeEffective;
-            final home = site.homeSite;
-            final fixed = (site.homeSiteKey.value ?? '').isNotEmpty;
-            return Column(
-              children: [
-                for (final m in ProCatalog.homeSourceModes)
-                  RadioListTile<String>(
-                    dense: true,
-                    value: m,
-                    // ignore: deprecated_member_use
-                    groupValue: mode,
-                    title: Text(_modeTitle(m), style: const TextStyle(fontSize: 13)),
-                    subtitle: Text(
-                      _modeSubtitle(m, home: home, fixed: fixed),
-                      style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
-                    ),
-                    // ignore: deprecated_member_use
-                    onChanged: _setHomeMode,
-                  ),
-                // 自定义模式：点选具体源（仅在自定义模式下出现）
-                if (mode == ProCatalog.homeSourceModeCustom)
-                  ListTile(
-                    dense: true,
-                    leading: const Icon(Icons.playlist_add_check, size: 18),
-                    title: const Text('选择自定义源', style: TextStyle(fontSize: 13)),
-                    subtitle: Text(
-                      home == null
-                          ? '未配置源'
-                          : '当前：${home.name}',
-                      style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
-                    ),
-                    trailing: const Icon(Icons.chevron_right, size: 18),
-                    onTap: () async {
-                      final picked = await showSitePicker(
-                        context,
-                        applyCurrent: false,
-                        title: '选择首页源',
-                      );
-                      if (picked == null) return;
-                      site.setHomeSiteKey(picked.key);
-                      SmartDialog.showToast('首页源已切换为「${picked.name}」');
-                    },
-                  ),
-              ],
-            );
-          }),
-        ),
-        const SizedBox(height: 8),
-        const Divider(height: 8),
-        // 浏览器设置（HOME-BROWSER-DESIGN §七「浏览器设置」）：
-        // 搜索引擎 / 桌面版默认 / 下载前询问 / 起始页 / 清除数据入口。
-        // 未授权用户同样可用（浏览器是中立门面，不进 Pro 门）。
-        _groupTitle(context, '浏览器'),
-        _browserSettingsCard(context),
-        const SizedBox(height: 8),
-        const Divider(height: 8),
+        // 电视源组上移至首页源之前（2026-12-30 主人截图需求）
         _groupTitle(context, '电视源'),
         Card(
           margin: const EdgeInsets.only(bottom: 6),
@@ -991,6 +927,71 @@ class _SiteManageTabState extends State<SiteManageTab> {
             onTap: _addLiveProfile,
           ),
         ),
+        const SizedBox(height: 8),
+        const Divider(height: 8),
+        // 首页内容源（2026-10-20 用户需求）：三选一——浏览器（默认）/
+        // 跟随点播源 / 自定义源。
+        //
+        // 授权门：未授权时**只有浏览器一项可见**（另两项依赖影视源，
+        // 连选项都不渲染；见 ProCatalog.homeSourceModes）
+        _groupTitle(context, '首页源'),
+        Card(
+          margin: const EdgeInsets.only(bottom: 6),
+          child: Obx(() {
+            final mode = _homeModeEffective;
+            final home = site.homeSite;
+            final fixed = (site.homeSiteKey.value ?? '').isNotEmpty;
+            return Column(
+              children: [
+                for (final m in ProCatalog.homeSourceModes)
+                  RadioListTile<String>(
+                    dense: true,
+                    value: m,
+                    // ignore: deprecated_member_use
+                    groupValue: mode,
+                    title: Text(_modeTitle(m), style: const TextStyle(fontSize: 13)),
+                    subtitle: Text(
+                      _modeSubtitle(m, home: home, fixed: fixed),
+                      style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+                    ),
+                    // ignore: deprecated_member_use
+                    onChanged: _setHomeMode,
+                  ),
+                // 自定义模式：点选具体源（仅在自定义模式下出现）
+                if (mode == ProCatalog.homeSourceModeCustom)
+                  ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.playlist_add_check, size: 18),
+                    title: const Text('选择自定义源', style: TextStyle(fontSize: 13)),
+                    subtitle: Text(
+                      home == null
+                          ? '未配置源'
+                          : '当前：${home.name}',
+                      style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+                    ),
+                    trailing: const Icon(Icons.chevron_right, size: 18),
+                    onTap: () async {
+                      final picked = await showSitePicker(
+                        context,
+                        applyCurrent: false,
+                        title: '选择首页源',
+                      );
+                      if (picked == null) return;
+                      site.setHomeSiteKey(picked.key);
+                      SmartDialog.showToast('首页源已切换为「${picked.name}」');
+                    },
+                  ),
+              ],
+            );
+          }),
+        ),
+        const SizedBox(height: 8),
+        const Divider(height: 8),
+        // 浏览器设置（HOME-BROWSER-DESIGN §七「浏览器设置」）：
+        // 搜索引擎 / 桌面版默认 / 下载前询问 / 起始页 / 清除数据入口。
+        // 未授权用户同样可用（浏览器是中立门面，不进 Pro 门）。
+        _groupTitle(context, '浏览器'),
+        _browserSettingsCard(context),
         // 手动源区块（docs/ui/SITE-MANUAL-SPLIT-DESIGN.md §四）：条目常驻 +
         // 测活/编辑/删除就地操作，不再依赖下方接口源列表。
         // 操作按钮在列表上方（2026-09-20 用户拍板：源多了滚到底才够得着），
