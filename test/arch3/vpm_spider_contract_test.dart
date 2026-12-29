@@ -191,4 +191,32 @@ void main() {
       expect(back.api, site.api);
     });
   });
+
+  group('真机修复：打开站源与模块页播放', () {
+    test('打开站源退回壳再切点播且必有 toast', () {
+      final tab = _src('lib/pages/plugins/widgets/vpm_modules_tab.dart');
+      expect(tab, contains('Get.until((route) => route.isFirst)'));
+      expect(tab, contains('已切换到站源'));
+      expect(tab, contains('打开站源失败'));
+    });
+
+    test('host.play/openDetail 不再抛未实现，转发 Dart', () {
+      final host = _src(
+        'android/app/src/main/java/com/dsplayer/ds_player/vpm/VpmPageHost.java',
+      );
+      expect(host, contains('dispatchPlay'));
+      expect(host, contains('dispatchOpenDetail'));
+      expect(host, isNot(contains('throw unsupported("播放业务映射")')));
+      expect(host, isNot(contains('throw unsupported("详情页业务映射")')));
+      final bridge = _src(
+        'android/app/src/main/java/com/dsplayer/ds_player/vpm/VpmHostBridge.java',
+      );
+      expect(bridge, contains('"playRequest"'));
+      expect(bridge, contains('"openDetailRequest"'));
+      final incoming = _src('lib/services/vpm_plugin/vpm_incoming_service.dart');
+      expect(incoming, contains('VpmBridgeContract.playRequest'));
+      expect(incoming, contains('VpmBridgeContract.openDetailRequest'));
+      expect(incoming, contains('presetEpisodes: true'));
+    });
+  });
 }
