@@ -4,6 +4,7 @@ import 'package:collection/collection.dart' show IterableExtension;
 import 'package:ds_player/common/widgets/app_sheet.dart' show showAppSheet;
 import 'package:ds_player/common/widgets/confirm.dart';
 import 'package:ds_player/common/widgets/clearable_text_field.dart';
+import 'package:ds_player/pages/common/focus/ds_focus_box.dart';
 import 'package:ds_player/pages/plugins/widgets/plugin_card.dart';
 import 'package:ds_player/pages/plugins/widgets/vpm_import_flow.dart';
 import 'package:ds_player/pages/shell/shell_page.dart' show ShellController;
@@ -393,26 +394,37 @@ class _VpmModulesTabState extends State<VpmModulesTab> {
                   ),
                 ),
               ),
-              IconButton(
-                tooltip: '刷新模块列表',
-                visualDensity: VisualDensity.compact,
-                onPressed: loading ? null : _refresh,
-                icon: loading
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Icon(
-                        Icons.refresh,
-                        size: 18,
-                        color: cs.onPrimaryContainer,
-                      ),
+              // TV 焦点可见框（2026-12-29 真机：横幅刷新钮只能下移、
+              // 上不到顶部——裸按钮焦点落点弱且逃逸落点不可见；
+              // DsFocusBox 原子化 + 描边光晕 + OK 激活，触摸不变）
+              DsFocusBox(
+                borderRadius: 10,
+                onActivate: loading ? null : _refresh,
+                child: IconButton(
+                  tooltip: '刷新模块列表',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: loading ? null : _refresh,
+                  icon: loading
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Icon(
+                          Icons.refresh,
+                          size: 18,
+                          color: cs.onPrimaryContainer,
+                        ),
+                ),
               ),
-              FilledButton.icon(
-                onPressed: _import,
-                icon: const Icon(Icons.add, size: 16),
-                label: const Text('导入模块', style: TextStyle(fontSize: 13)),
+              DsFocusBox(
+                borderRadius: 10,
+                onActivate: _import,
+                child: FilledButton.icon(
+                  onPressed: _import,
+                  icon: const Icon(Icons.add, size: 16),
+                  label: const Text('导入模块', style: TextStyle(fontSize: 13)),
+                ),
               ),
             ],
           ),
