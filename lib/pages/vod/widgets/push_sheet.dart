@@ -13,6 +13,7 @@ import 'package:ds_player/services/pan/pan_resolver.dart';
 import 'package:ds_player/services/pan/pan_share.dart';
 import 'package:ds_player/services/site/site_service.dart';
 import 'package:ds_player/utils/app_colors.dart';
+import 'package:ds_player/utils/text_sanitize.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ds_player/common/widgets/clearable_text_field.dart';
 import 'package:ds_player/common/widgets/dialog_actions.dart';
@@ -131,7 +132,7 @@ bool pushContentViaAgent(String raw) {
   }
   final content = lines.first;
   SmartDialog.showToast(
-      '正在推送：${content.length > 40 ? '${content.substring(0, 40)}…' : content}');
+      '正在推送：${safeEllipsis(content, 40)}');
   Get.toNamed(
     Routes.detail,
     arguments: DetailArgs(
