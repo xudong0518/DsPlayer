@@ -360,7 +360,7 @@ class _HomePageState extends State<HomePage> {
           final hasRec = !controller.recommendHidden.value;
           final skeleton = classes.isEmpty && controller.loading.value;
           final tabs = [
-            if (hasRec) const T4Category(typeId: '', name: '推荐'),
+            if (hasRec) T4Category(typeId: '', name: '推荐'),
             ...classes,
           ];
           final selectedIdx = controller.chipIndexOf(cat);
@@ -502,7 +502,7 @@ class _HomePageState extends State<HomePage> {
   void _swipeCategory(bool next) {
     final hasRec = !controller.recommendHidden.value;
     final tabs = [
-      if (hasRec) const T4Category(typeId: '', name: '推荐'),
+      if (hasRec) T4Category(typeId: '', name: '推荐'),
       ...controller.classes,
     ];
     final target = categorySwipeTargetIndex(
@@ -610,7 +610,7 @@ class _HomePageState extends State<HomePage> {
     final sel = controller.selectedCat.value;
     final hasRec = !controller.recommendHidden.value;
     final tabs = [
-      if (hasRec) const T4Category(typeId: '', name: '推荐'),
+      if (hasRec) T4Category(typeId: '', name: '推荐'),
       ...classes,
     ];
     final current = controller.chipIndexOf(sel);
