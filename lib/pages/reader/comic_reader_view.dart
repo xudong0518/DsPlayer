@@ -90,7 +90,7 @@ class _ComicReaderViewState extends State<ComicReaderView>
   bool _chromeBackSwallow = false;
 
   /// TV 焦点锚点（autofocus 进页即持焦点，遥控器 OK 可呼出工具栏）
-  final _comicFocus = FocusNode();
+  final _comicFocus = FocusNode(debugLabel: 'comicReaderKeys');
 
   /// chrome 焦点移交种子（升级稿 §8.2，与小说版同款）：OK 唤出 chrome
   /// 时焦点落顶栏首个可见按钮，方向键自然落入 SDK 默认遍历
