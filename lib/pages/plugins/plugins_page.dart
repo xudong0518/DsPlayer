@@ -7,6 +7,7 @@ import 'package:collection/collection.dart';
 import 'package:ds_player/common/widgets/confirm.dart';
 import 'package:ds_player/common/widgets/dialog_actions.dart';
 import 'package:ds_player/pages/common/focus/ds_focus_box.dart';
+import 'package:ds_player/pages/common/focus/page_first_focus.dart';
 import 'package:ds_player/common/widgets/spin_loading_view.dart';
 import 'package:ds_player/pages/plugins/widgets/binary_sheets.dart';
 import 'package:ds_player/pages/plugins/widgets/market_tab.dart';
@@ -124,7 +125,9 @@ class _PluginsPageState extends State<PluginsPage>
   /// 当前 tab（0=插件 1=服务 2=进程 3=市场 4=模块）：AppBar actions 与 FAB 按归属
   /// 拆分（PLUGIN-CENTER-UNIFY 原型：插件=授权管理/SAF/重检测，服务=本地网关，
   /// 进程=端口清理，市场=刷新市场；添加类入口统一右下角 FAB）
-  int _tabIndex = 0;
+  // 初始值与路由 arguments 的初始 tab 对齐（此前恒 0：直达市场/模块
+  // 时 AppBar actions/FAB 与首焦 active 都错位到插件 tab）
+  late int _tabIndex = _initialTab;
 
   /// 插件 tab 搜索词（2026-10-13 三 tab 统一搜索）。搜索框默认收起，
   /// 横幅放大镜按钮唤出（2026-10-13 用户拍板）
@@ -837,6 +840,10 @@ class _PluginsPageState extends State<PluginsPage>
     );
   }
 
+  /// tab 内容首焦包装（active 门防预构建抢焦，tvLike 门在组件内）
+  Widget _tabFocus(int i, Widget child) =>
+      PageFirstFocus(active: _tabIndex == i, child: child);
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -1043,13 +1050,15 @@ class _PluginsPageState extends State<PluginsPage>
         ),
         _ => null,
       },
+      // 页级首焦（_tabFocus）：进页/切 tab 落该 tab 首个可聚焦项；
+      // 弹层关闭回焦由 ModalRoute.restoreFocus 恢复原卡（市场记忆）
       body: TabBarView(
         controller: _tabController,
         children: [
           // —— Tab 1：插件（Android 渲染集见 _androidBody；桌面渲染集见
           // _desktopBody——PC-PLUGIN-DESIGN §4.2：QJS 内置卡 + 运行时
           // 三槽位常驻 + binary/agent/fjs 动态卡，APK 形态卡不渲染）——
-          Column(
+          _tabFocus(0, Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
@@ -1062,15 +1071,15 @@ class _PluginsPageState extends State<PluginsPage>
                     : _desktopBody(context),
               ),
             ],
-          ),
+          )),
           // —— Tab 2：服务（用户自定义进程服务）——
-          ServicesTab(focusServiceId: _focusSvcId),
+          _tabFocus(1, ServicesTab(focusServiceId: _focusSvcId)),
           // —— Tab 3：进程（本应用进程/端口总览；端口清理复用本页动作）——
-          ProcessTab(onPortCleanup: () => _portCleanup(context)),
+          _tabFocus(2, ProcessTab(onPortCleanup: () => _portCleanup(context))),
           // —— Tab 4：市场（PC-PLUGIN-DESIGN §4.3：桌面与 Android 同构）——
-          const MarketTab(),
+          _tabFocus(3, const MarketTab()),
           // —— Tab 5：模块（VPM .vpm 包，仅 Android；桌面诚实提示）——
-          const VpmModulesTab(),
+          _tabFocus(4, const VpmModulesTab()),
         ],
       ),
     );
