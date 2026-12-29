@@ -329,7 +329,7 @@ class _KernelControlLayerState extends State<KernelControlLayer> {
   /// 播放器内键位（仅全屏宿主；设计稿 §七 播放器列 + FongMi 两段式路由）：
   /// - 内嵌实例：一切放行——页面焦点语义优先（选集格/播放器小窗 DsFocusable）
   /// - OK：焦点在控制层控件上=激活该项；否则显示时=播放/暂停、隐藏时=唤出
-  /// - ↑↓：切上一/下一集（电视宿主传入切台回调同通道）
+  /// - ↑↓：上=隐藏控制栏、下=显示并落焦；直播沉浸态例外=上/下一台
   /// - ←→：显示时短按移焦点（不同时 seek）；长按=预览累计、松键一次提交；
   ///   隐藏时短按=直接 seek 一步（TvLongPressStepper 自计时）
   /// - MENU：三点面板；媒体播放/暂停/快进快退键直达对应语义
@@ -378,13 +378,37 @@ class _KernelControlLayerState extends State<KernelControlLayer> {
     if (TvKeys.isUp(key) || TvKeys.isDown(key)) {
       // 用户拍板（对齐主流 TV/FongMi）：**上=隐藏控制栏（回沉浸态），
       // 下=显示控制栏并落焦首按钮**。可见态再按「下」=焦点重新落首按钮
-      // （回「首页」）。切集走控制栏按钮或选集面板
+      // （回「首页」）。切集走控制栏按钮或选集面板。
+      // 例外（2026-12-29 直播 P2）：直播场景沉浸态（控制栏隐藏）上下=
+      // 上一/下一台（电视遥控惯例）；控制栏可见时仍走显隐口径，菜单键
+      // 仍可达设置面板。点播上下语义不变
       if (isDown) {
-        if (TvKeys.isUp(key)) {
+        if (!visible && widget.scene == PlayerScene.live) {
+          if (TvKeys.isUp(key)) {
+            widget.onPrev?.call();
+          } else {
+            widget.onNext?.call();
+          }
+        } else if (TvKeys.isUp(key)) {
           if (visible) k.controls = false;
         } else {
           k.controls = true;
           _onControlsVisibility(true);
+        }
+      }
+      return .handled;
+    }
+    if (TvKeys.isChannelUp(key) ||
+        TvKeys.isChannelDown(key) ||
+        TvKeys.isMediaNext(key) ||
+        TvKeys.isMediaPrevious(key)) {
+      // 换台/媒体曲目键（2026-12-29）：直播=上/下一台，点播=上/下一集，
+      // 与控制栏显隐无关直达宿主回调
+      if (isDown) {
+        if (TvKeys.isChannelUp(key) || TvKeys.isMediaPrevious(key)) {
+          widget.onPrev?.call();
+        } else {
+          widget.onNext?.call();
         }
       }
       return .handled;
