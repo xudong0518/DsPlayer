@@ -424,6 +424,7 @@ void main() {
 
     test('分享未到壳子时留引导（未登录口径）', () {
       PanStore.instance.accounts.clear();
+      PanStore.instance.takeover.clear();
       final first = PanPlayFirst(resolver: PanResolver.instance);
       first.noteShareUnresolved();
       final g = first.takeGuidance();
@@ -440,6 +441,81 @@ void main() {
       final c = _src(_controller);
       expect(c, contains('播放链最终失败'));
       expect(c, contains('点集 line='));
+    });
+  });
+
+  group('接管关引导静默（2026-12-29 主人：关时别弹别跳）', () {
+    setUp(() {
+      PanStore.instance.accounts.clear();
+      PanStore.instance.takeover.clear();
+    });
+
+    PanPlayFirst fresh() => PanPlayFirst(resolver: PanResolver.instance);
+
+    test('已登录 + 接管关：分享未到壳子不留引导（只剩 jar 提示）', () {
+      PanStore.instance.saveLogin('quark', credentials: {'cookie': 'c'});
+      PanStore.instance.setTakeover('quark', false);
+      final first = fresh();
+      first.noteShareUnresolved();
+      expect(first.takeGuidance(), isNull);
+    });
+
+    test('已登录 + 接管开：分享未到壳子引导照旧', () {
+      PanStore.instance.saveLogin('quark', credentials: {'cookie': 'c'});
+      PanStore.instance.setTakeover('quark', true);
+      final first = fresh();
+      first.noteShareUnresolved();
+      expect(first.takeGuidance()?.message, contains('无从接管'));
+    });
+
+    test('未登录：接管开引导照旧，接管关静默', () {
+      final on = fresh();
+      on.noteShareUnresolved();
+      expect(on.takeGuidance()?.message, contains('未登录'));
+      PanStore.instance.setTakeover('quark', false);
+      final off = fresh();
+      off.noteShareUnresolved();
+      expect(off.takeGuidance(), isNull);
+    });
+
+    test('登录失效：接管开引导照旧，接管关静默', () {
+      PanStore.instance.saveLogin('quark', credentials: {'cookie': 'c'});
+      PanStore.instance.setInvalid('quark', true);
+      PanStore.instance.setTakeover('quark', true);
+      final on = fresh();
+      on.noteShareUnresolved();
+      expect(on.takeGuidance()?.message, contains('已失效'));
+      PanStore.instance.setTakeover('quark', false);
+      final off = fresh();
+      off.noteShareUnresolved();
+      expect(off.takeGuidance(), isNull);
+    });
+
+    test('识别到分享 + 已登录 + 接管关：回退源且不留引导', () async {
+      PanStore.instance.saveLogin('quark', credentials: {'cookie': 'c'});
+      PanStore.instance.setTakeover('quark', false);
+      final first = fresh();
+      expect(await first.resolve('https://pan.quark.cn/s/abc123'), isNull);
+      expect(first.takeGuidance(), isNull);
+    });
+
+    test('接管关清掉先前残留引导，防过期误跳', () {
+      final first = fresh();
+      first.noteShareUnresolved();
+      PanStore.instance.setTakeover('quark', false);
+      first.noteShareUnresolved();
+      expect(first.takeGuidance(), isNull);
+    });
+
+    test('源码契约：引导唯一出口按 rawTakeover 门控', () {
+      final s = _src(_panFirst);
+      expect(s, contains('if (!PanStore.instance.rawTakeover(providerKey)) {'));
+      expect(s, contains('内置网盘引导跳过'));
+      expect(s, contains('壳子不弹引导不跳网盘管理'));
+      // 三处引导出口都带 providerKey 进同一门控
+      expect("_setGuidance('quark', '夸克网盘',".allMatches(s).length, 3);
+      expect('_setGuidance(link.provider.key,'.allMatches(s).length, 1);
+      expect('_setGuidance(\n          link.provider.key,'.allMatches(s).length, 1);
     });
   });
 }
