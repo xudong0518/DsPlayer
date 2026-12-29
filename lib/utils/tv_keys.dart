@@ -68,7 +68,7 @@ abstract final class TvKeys {
 
   /// 数字键（主键盘 digit0-9 + 小键盘 numpad0-9）：直播数字选台用。
   /// 全仓此前无数字键占用（2026-12-29 核对），与其它功能无冲突
-  static const Map<LogicalKeyboardKey, int> _digits = {
+  static final Map<LogicalKeyboardKey, int> _digits = {
     LogicalKeyboardKey.digit0: 0,
     LogicalKeyboardKey.digit1: 1,
     LogicalKeyboardKey.digit2: 2,
