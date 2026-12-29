@@ -277,6 +277,11 @@ Future<void> _bootstrap() async {
   filterCollapsedNotifier.addListener(
     () => Pref.filterCollapsed = filterCollapsedNotifier.value,
   );
+  // 强制 TV 模式镜像回填（实验室页开关，Pref.forceTvMode）：必须在
+  // GStorage.init 后（Pref 可读）、initFormFactor/applyUiFormOrientation/
+  // runApp 前——isTv 汇口与界面模式 auto 解析、焦点高亮策略首帧即按
+  // 强制值走，开关开后重启生效。运行中切换由 Pref setter 双写即时生效
+  PlatformUtils.applyForceTvMode(Pref.forceTvMode);
   // 底部导航常驻开关一次性全开（2026-12-17）：默认值已全改 true，但旧装机
   // 的 false 已显式落盘——此迁移按标记只跑一次，必须在 ShellController 构建
   // （ShellPage 首帧读 Pref.xxxTab.obs）之前完成，否则底栏首帧仍是旧配置。
