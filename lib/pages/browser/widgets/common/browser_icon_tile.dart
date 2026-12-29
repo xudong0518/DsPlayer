@@ -2,6 +2,7 @@
 library;
 
 import 'package:ds_player/common/density.dart';
+import 'package:ds_player/utils/text_sanitize.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 站点/书签/历史/标签卡共用的图标块：有 favicon 用图片，否则首字母块。
@@ -29,7 +30,7 @@ class BrowserIconTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final letter = title.trim().isEmpty ? '?' : title.trim().substring(0, 1);
+    final letter = title.trim().isEmpty ? '?' : safeFirstChar(title.trim());
     final bg = highlighted
         ? cs.primary.withValues(alpha: 0.16)
         : cs.onSurface.withValues(alpha: 0.06);
