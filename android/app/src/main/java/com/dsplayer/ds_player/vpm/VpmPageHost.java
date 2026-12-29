@@ -5,8 +5,9 @@
  * permissions（回调绑定页面存活期）、request（后台执行+主线程回调+
  * 销毁丢弃）、image（HTTP/文件图加载）、widgets、工具栏操作区、
  * edgeToEdge 安全区、systemBars。
- * 第一期未接（抛 UnsupportedOperationException 或返回 false，且
- * supports() 不声明）：openDetail/play/openContent（详情与播放业务映射）、
+ * 第二期已接：openDetail/play/openContent 转发 Dart 宿主详情播放。
+ * 仍未接（抛 UnsupportedOperationException 或返回 false，且
+ * supports() 不声明）：
  * vpn、slots、navigation、events listen、catalog 相关 showDialog/
  * showCategories/showFilters、桌面快捷方式。 */
 package com.dsplayer.ds_player.vpm;
@@ -156,12 +157,53 @@ final class VpmPageHost implements PageHost {
 
     @Override
     public void openDetail(String sourceKey, String mediaId, String title, String poster) {
-        throw unsupported("详情页业务映射");
+        if (mediaId == null || mediaId.isEmpty()) {
+            message("打开详情失败：媒体 id 为空");
+            return;
+        }
+        VpmHostBridge.dispatchOpenDetail(runtime.record.id, instanceId,
+                sourceKey == null ? "" : sourceKey, mediaId,
+                title == null ? "" : title, poster == null ? "" : poster);
+        bringHostToFront();
+    }
+
+    @Override
+    public void openContent(org.json.JSONObject item) {
+        if (item == null) {
+            message("打开详情失败：内容为空");
+            return;
+        }
+        openDetail(item.optString("site"), item.optString("id"),
+                item.optString("title"), item.optString("poster"));
     }
 
     @Override
     public void play(String url, String title) {
-        throw unsupported("播放业务映射");
+        // 真机实证旧版抛 UnsupportedOperationException 被模块吞掉，
+        // 选集点了没反应。现转发 Dart 宿主播放，失败给可见提示。
+        if (url == null || url.isEmpty()) {
+            message("播放失败：播放地址为空");
+            return;
+        }
+        VpmHostBridge.dispatchPlay(runtime.record.id, instanceId, url,
+                title == null ? "" : title);
+        bringHostToFront();
+    }
+
+    /** 把宿主主任务拉到前台（模块页独立 taskAffinity，保留不销毁，
+     *  返回键/最近任务可回模块页继续选集）。 */
+    private void bringHostToFront() {
+        try {
+            Intent intent = new Intent();
+            intent.setClassName(activity.getPackageName(),
+                    "com.dsplayer.ds_player.MainActivity");
+            intent.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                    | Intent.FLAG_ACTIVITY_NEW_TASK);
+            activity.startActivity(intent);
+        } catch (Throwable e) {
+            runtime.environment.log(runtime.record.id, "拉起宿主前台失败：" + e);
+            message("已请求宿主播放，请切回 DsPlayer 主界面");
+        }
     }
 
     @Override

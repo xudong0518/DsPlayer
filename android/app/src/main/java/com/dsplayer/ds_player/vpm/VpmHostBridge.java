@@ -53,6 +53,8 @@ public final class VpmHostBridge {
     private static BinaryMessenger messenger;
     private static boolean dartReady;
     private static Map<String, Object> pendingOpened;
+    private static Map<String, Object> pendingPlay;
+    private static Map<String, Object> pendingDetail;
 
     private VpmHostBridge() {}
 
@@ -67,6 +69,12 @@ public final class VpmHostBridge {
                                 Map<String, Object> pending = pendingOpened;
                                 pendingOpened = null;
                                 if (pending != null) invokeOpened(pending);
+                                Map<String, Object> play = pendingPlay;
+                                pendingPlay = null;
+                                if (play != null) invokeDart("playRequest", play);
+                                Map<String, Object> detail = pendingDetail;
+                                pendingDetail = null;
+                                if (detail != null) invokeDart("openDetailRequest", detail);
                                 result.success(ok());
                                 return;
                             }
@@ -106,7 +114,42 @@ public final class VpmHostBridge {
     }
 
     private static void invokeOpened(Map<String, Object> payload) {
-        new MethodChannel(messenger, CHANNEL).invokeMethod("openedVpm", payload);
+        invokeDart("openedVpm", payload);
+    }
+
+    private static void invokeDart(String method, Map<String, Object> payload) {
+        new MethodChannel(messenger, CHANNEL).invokeMethod(method, payload);
+    }
+
+    /** 模块页 host.play：转发 Dart 进宿主详情播放（dlv:// 集串由
+     *  站源 Spider playerContent 解析，http 直链直播）。Dart 未就绪暂存。 */
+    public static void dispatchPlay(String moduleId, String instanceId,
+            String url, String title) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("moduleId", moduleId);
+        payload.put("instanceId", instanceId);
+        payload.put("url", url);
+        payload.put("title", title);
+        MAIN.post(() -> {
+            if (dartReady && messenger != null) invokeDart("playRequest", payload);
+            else pendingPlay = payload;
+        });
+    }
+
+    /** 模块页 host.openDetail：转发 Dart 按站源 key 进原生详情链。 */
+    public static void dispatchOpenDetail(String moduleId, String instanceId,
+            String sourceKey, String mediaId, String title, String poster) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("moduleId", moduleId);
+        payload.put("instanceId", instanceId);
+        payload.put("sourceKey", sourceKey);
+        payload.put("mediaId", mediaId);
+        payload.put("title", title);
+        payload.put("poster", poster);
+        MAIN.post(() -> {
+            if (dartReady && messenger != null) invokeDart("openDetailRequest", payload);
+            else pendingDetail = payload;
+        });
     }
 
     private static Map<String, Object> dispatch(VpmHost host, MethodCall call)
