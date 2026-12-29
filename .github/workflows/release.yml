@@ -3,8 +3,9 @@
 # 回归门禁（analyze/test）在 windows job——测试套件是 Windows 原生（QJS 桥/平台语义用例），
 # OS 时区经 Set-TimeZone 钉 +08:00（EPG 时区用例按开发机口径；勿用 TZ 环境变量，CRT 不认 IANA 名）。
 # build/symbols*（混淆符号映射表）只留在 runner，绝不进 artifact / Release（RELEASE.md 铁律）。
-# 依赖一次性配置：仓库 Secret ANDROID_DEBUG_KEYSTORE_B64（维护者 debug.keystore 的 Base64，
-# 保证 CI 产物与存量用户已装版本签名一致，可覆盖升级）。
+# 签名优先级：仓库 Secret ANDROID_DEBUG_KEYSTORE_B64（维护者 debug.keystore 的 Base64，
+# 正式发版用，保证与存量用户已装版本签名一致）→ 仓库内固定测试 keystore
+# （android/debug.keystore，测试期签名固定、产物可互相覆盖安装）→ 都没有才随机生成一次性。
 name: Release
 
 on:
@@ -71,11 +72,14 @@ jobs:
           KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
         run: |
           mkdir -p ~/.android
-          if [ -z "$KEYSTORE_B64" ]; then
-            echo "::warning::缺 Secret ANDROID_DEBUG_KEYSTORE_B64，生成一次性测试 debug keystore（签名与存量版本不一致，仅供测试，不可覆盖升级）"
-            keytool -genkeypair -v -keystore ~/.android/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Android Debug,O=Android,C=US"
-          else
+          if [ -n "$KEYSTORE_B64" ]; then
             printf '%s' "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+          elif [ -f android/debug.keystore ]; then
+            echo "用仓库内固定测试 keystore（android/debug.keystore，签名固定可覆盖安装；正式发版配 Secret 后自动优先）"
+            cp android/debug.keystore ~/.android/debug.keystore
+          else
+            echo "::warning::缺 Secret ANDROID_DEBUG_KEYSTORE_B64 且仓库无固定测试 keystore，生成一次性测试 debug keystore（签名与存量版本不一致，仅供测试，不可覆盖升级）"
+            keytool -genkeypair -v -keystore ~/.android/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Android Debug,O=Android,C=US"
           fi
           # AGP 9.x 的 debug keystore 走 XDG 规范：$XDG_CONFIG_HOME/.android
           # （默认 ~/.config/.android，2026-12-01 CI find 实证）——旧路径
