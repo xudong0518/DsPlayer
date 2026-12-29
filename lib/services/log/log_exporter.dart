@@ -64,7 +64,8 @@ abstract final class LogExporter {
     b
       ..writeln(
           '源: ${site ?? '-'} · 路由: ${Get.currentRoute} · 时间: ${DateTime.now()}')
-      ..writeln('--- 日志（${bus.totalCount} 条，丢弃 ${bus.dropped} 条） ---');
+      ..writeln('--- 日志（${bus.totalCount} 条，丢弃 ${bus.dropped} 条，'
+          '同类错误节流 ${bus.suppressedErrors} 条） ---');
     for (final r in bus.snapshot()) {
       b.writeln(r.oneLine());
     }

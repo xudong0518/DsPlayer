@@ -31,6 +31,24 @@ class LogBus {
 
   final ListQueue<LogRecord> _buf = ListQueue();
   int _capacity = 3000;
+
+  /// 缓冲内 error 条数（错误单独限额淘汰用，见 [_push]）
+  int _errorCount = 0;
+
+  /// 同类 error 去重/节流表：key=tag+消息首行 → 首发时刻/被压计数。
+  /// 2026-12-29 真机：UTF-16 同一异常每帧刷一条堆栈，80 条导出里
+  /// play 形态行被挤没。窗口内同消息只记首条，计数在窗口过期后
+  /// 以一条汇总行补记（缓冲 + 错误落盘各一份）。
+  final Map<String, _DedupEntry> _dedup = {};
+
+  /// 被节流压掉的 error 累计（导出头部明示，清空归零）
+  int suppressedErrors = 0;
+
+  /// 同类 error 节流窗口
+  static const errorDedupWindow = Duration(seconds: 30);
+
+  /// 堆栈 detail 保留行数（头 30 + 尾 10，中间折叠标记）
+  static const stackMaxLines = 40;
   int _seq = 0;
   int _traceCounter = 0;
 
@@ -116,7 +134,11 @@ class LogBus {
     final (tag, rawRest) = normalizePrefix(raw);
     final level = _inferLevel(rawRest);
     if (!collecting && level != LogLevel.error) return;
-    final rest = redact(_trunc(sanitizeLoneSurrogates(rawRest), messageMax + detailMax));
+    _flushExpiredSummaries();
+    if (_isDuplicateError(level, tag, rawRest)) return;
+    final rest = redact(_trunc(
+        truncateStack(sanitizeLoneSurrogates(rawRest)),
+        messageMax + detailMax));
     // 代理安全切分：切口不落在 emoji 代理对中间（孤立代理会让导出
     // utf8.encode 抛 UTF-16 错，2026-12-29 真机日志）
     final message = safeTruncate(rest, messageMax);
@@ -141,6 +163,11 @@ class LogBus {
 
   /// 显式分级 API（异常捕获/审计用）
   void log(LogLevel level, String tag, String message, {String? detail}) {
+    _flushExpiredSummaries();
+    if (_isDuplicateError(level, tag, message)) return;
+    if (detail != null && level == LogLevel.error) {
+      detail = truncateStack(detail);
+    }
     if (level == LogLevel.error) {
       // crash 通道同步直写（2026-09-23 回归审查）：硬崩溃（native/OOM）
       // 前 200ms 合批窗口内的日志往往是唯一线索，异步写必丢
@@ -171,12 +198,25 @@ class LogBus {
 
   void _push(LogLevel level, String tag, String message,
       {String? detail, bool countUnread = true}) {
-    if (!collecting) return;
-    if (level.index < _levelFloor) return;
+    // play 形态行保底采集（2026-12-29 真机两轮日志无 play 行无法
+    // 判型）：不受悬浮日志开关/暂停/级别下限影响，量小（点集一次
+    // 数行）且已脱敏形态化，保证导出必有 play 行。
+    final isPlay = tag == 'play';
+    if (!collecting && !isPlay) return;
+    if (level.index < _levelFloor && !isPlay) return;
+    // 错误单独限额：error 最多占缓冲一半，超额先淘汰最旧 error，
+    // 不挤 info/warn（play 形态行）；缓冲满时同样优先淘汰 error。
+    if (level == LogLevel.error && _errorCount >= _capacity ~/ 2) {
+      _evictOldestError();
+    }
     if (_buf.length >= _capacity) {
-      _buf.removeFirst();
+      if (!_evictOldestError()) {
+        final first = _buf.removeFirst();
+        if (first.level == LogLevel.error) _errorCount--;
+      }
       dropped++;
     }
+    if (level == LogLevel.error) _errorCount++;
     _buf.add(LogRecord(
       seq: ++_seq,
       time: DateTime.now(),
@@ -216,6 +256,9 @@ class LogBus {
 
   void clear() {
     _buf.clear();
+    _errorCount = 0;
+    _dedup.clear();
+    suppressedErrors = 0;
     dropped = 0;
     unreadWE = 0;
     unreadError = 0;
@@ -231,7 +274,8 @@ class LogBus {
   void setCapacity(int n) {
     _capacity = n;
     while (_buf.length > _capacity) {
-      _buf.removeFirst();
+      final first = _buf.removeFirst();
+      if (first.level == LogLevel.error) _errorCount--;
       dropped++;
     }
     _dirty = true;
@@ -262,6 +306,81 @@ class LogBus {
       _dirty = false;
       _revision.value++;
     }
+  }
+
+  // ============ 同类 error 去重/节流 + 堆栈截断 ============
+
+  bool _evictOldestError() {
+    for (final r in _buf) {
+      if (r.level == LogLevel.error) {
+        _buf.remove(r);
+        _errorCount--;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// 同 tag + 同消息首行在窗口内重复 → 压掉并计数（只管 error；
+  /// info/warn 形态行不节流）。首条照常入缓冲/落盘。
+  bool _isDuplicateError(LogLevel level, String tag, String message) {
+    if (level != LogLevel.error) return false;
+    final firstLine = message.split('\n').first.trim();
+    final key = '$tag|${safeTruncate(firstLine, 200)}';
+    final now = DateTime.now();
+    final entry = _dedup[key];
+    if (entry != null &&
+        now.difference(entry.firstAt) < errorDedupWindow) {
+      entry.suppressed++;
+      suppressedErrors++;
+      return true;
+    }
+    if (_dedup.length >= 64) _dedup.remove(_dedup.keys.first);
+    _dedup[key] = _DedupEntry(now, tag, firstLine);
+    return false;
+  }
+
+  /// 窗口过期且有被压计数 → 补一条汇总行（缓冲 + 错误落盘），
+  /// 计数不丢；无过期项时零开销短路。
+  void _flushExpiredSummaries() {
+    if (_dedup.isEmpty) return;
+    final now = DateTime.now();
+    final expired = [
+      for (final e in _dedup.entries)
+        if (now.difference(e.value.firstAt) >= errorDedupWindow) e,
+    ];
+    for (final e in expired) {
+      _dedup.remove(e.key);
+      final n = e.value.suppressed;
+      if (n <= 0) continue;
+      final msg = '同类错误 ${errorDedupWindow.inSeconds}s 内重复 $n 次已节流 · '
+          '${safeTruncate(e.value.sample, 120)}';
+      FileErrorSink.write(LogRecord(
+        seq: 0,
+        time: now,
+        level: LogLevel.error,
+        tag: e.value.tag,
+        message: sanitizeLoneSurrogates(msg),
+      ));
+      _push(LogLevel.error, e.value.tag, msg, countUnread: false);
+    }
+  }
+
+  static final _stackLineRe = RegExp(r'^#\d+\s', multiLine: true);
+
+  /// 堆栈行数截断：仅对堆栈形态文本（`#0 ...` 帧行）生效，保留
+  /// 头 30 + 尾 10 行，中间折叠计数；普通长文本（响应体）不动。
+  static String truncateStack(String text, {int maxLines = stackMaxLines}) {
+    if (!_stackLineRe.hasMatch(text)) return text;
+    final lines = text.split('\n');
+    if (lines.length <= maxLines) return text;
+    final head = maxLines * 3 ~/ 4;
+    final tail = maxLines - head;
+    return [
+      ...lines.take(head),
+      '…[堆栈折叠 ${lines.length - maxLines} 行]…',
+      ...lines.skip(lines.length - tail),
+    ].join('\n');
   }
 
   // ============ 管道纯函数（单测覆盖） ============
@@ -345,6 +464,15 @@ class LogBus {
       return 0;
     }
   }
+}
+
+class _DedupEntry {
+  _DedupEntry(this.firstAt, this.tag, this.sample);
+
+  final DateTime firstAt;
+  final String tag;
+  final String sample;
+  int suppressed = 0;
 }
 
 /// 带监听计数的 ValueNotifier（hasListeners 是保护成员，外部读取不合法）
