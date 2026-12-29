@@ -86,10 +86,11 @@ class SourceProfile {
     'lastRefresh': lastRefresh,
   };
 
+  // Hive 存量读回消毒（profile 名可能带截断 emoji 的孤立代理）
   factory SourceProfile.fromMap(Map map) => SourceProfile(
-    id: map['id']?.toString() ?? '',
-    name: map['name']?.toString() ?? '',
-    url: map['url']?.toString() ?? '',
+    id: sanitizeLoneSurrogates(map['id']?.toString() ?? ''),
+    name: sanitizeLoneSurrogates(map['name']?.toString() ?? ''),
+    url: sanitizeLoneSurrogates(map['url']?.toString() ?? ''),
     enabled: map['enabled'] == true,
     lastRefresh: map['lastRefresh'] is int ? map['lastRefresh'] as int : 0,
   );
