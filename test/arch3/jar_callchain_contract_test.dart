@@ -65,7 +65,8 @@ void main() {
       expect(s, contains("rawExt.startsWith('./') || rawExt.startsWith('../')"));
       expect(s, contains("sourceType = 'jar'"));
       final t = _src(_t4);
-      expect(t, contains("ext is Map ? jsonEncode(ext) : ext?.toString() ?? ''"));
+      // UTF-16 消毒口径：Map 走 JsonUtils.encode（内含消毒），字符串走 _clean
+      expect(t, contains('ext: ext is Map ? JsonUtils.encode(ext) : _clean(ext),'));
       expect(t, contains("bool get isJar => sourceType == 'jar';"));
       expect(t, contains("'api': api"));
       expect(t, contains("'ext': ext"));
