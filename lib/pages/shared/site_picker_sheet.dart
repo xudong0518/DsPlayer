@@ -2,6 +2,7 @@ import 'package:ds_player/common/density.dart';
 import 'package:ds_player/models/t4/t4.dart';
 import 'package:ds_player/common/widgets/app_sheet.dart';
 import 'package:ds_player/pages/shared/site_actions_sheet.dart';
+import 'package:ds_player/pages/common/focus/ds_focus_box.dart';
 import 'package:ds_player/pages/common/focus/ds_focusable.dart';
 import 'package:ds_player/common/widgets/pill_button.dart';
 import 'package:ds_player/pages/shared/site_layout_sheet.dart';
@@ -574,29 +575,41 @@ class _SitePickerSheetState extends State<_SitePickerSheet>
                 // 刷新 + 布局盒子两个按钮（刷新在前：先有数据再看形态，
                 // docs/ui/SITE-PICKER-UPGRADE-DESIGN.md §2.3；40×40 规格见 §2.5）
                 const SizedBox(width: 4),
-                IconButton(
-                  tooltip: '刷新源列表',
-                  onPressed: _refreshing ? null : _doRefresh,
-                  constraints: const BoxConstraints(
-                    minWidth: 40,
-                    minHeight: 40,
-                  ),
-                  padding: EdgeInsets.zero,
-                  icon: RotationTransition(
-                    turns: _refreshSpin,
-                    child: const Icon(Icons.refresh_rounded, size: 22),
+                // TV 焦点可见框（2026-12-29 真机：搜索框按右到不了
+                // 刷新/网格钮——裸 IconButton 焦点 overlay 极弱且与
+                // 框内节点同 rect 竞争；DsFocusBox 原子化唯一落点
+                // + 描边光晕 + OK 激活，触摸 onPressed 不变）
+                DsFocusBox(
+                  borderRadius: 10,
+                  onActivate: _refreshing ? null : _doRefresh,
+                  child: IconButton(
+                    tooltip: '刷新源列表',
+                    onPressed: _refreshing ? null : _doRefresh,
+                    constraints: const BoxConstraints(
+                      minWidth: 40,
+                      minHeight: 40,
+                    ),
+                    padding: EdgeInsets.zero,
+                    icon: RotationTransition(
+                      turns: _refreshSpin,
+                      child: const Icon(Icons.refresh_rounded, size: 22),
+                    ),
                   ),
                 ),
-                IconButton(
-                  tooltip: '布局',
-                  // 固定「格子」隐喻图标，不随当前布局变化（同点播页布局按钮语义）
-                  constraints: const BoxConstraints(
-                    minWidth: 40,
-                    minHeight: 40,
+                DsFocusBox(
+                  borderRadius: 10,
+                  onActivate: _openLayoutPicker,
+                  child: IconButton(
+                    tooltip: '布局',
+                    // 固定「格子」隐喻图标，不随当前布局变化（同点播页布局按钮语义）
+                    constraints: const BoxConstraints(
+                      minWidth: 40,
+                      minHeight: 40,
+                    ),
+                    padding: EdgeInsets.zero,
+                    icon: const Icon(Icons.grid_view_outlined, size: 22),
+                    onPressed: _openLayoutPicker,
                   ),
-                  padding: EdgeInsets.zero,
-                  icon: const Icon(Icons.grid_view_outlined, size: 22),
-                  onPressed: _openLayoutPicker,
                 ),
               ],
             ),
