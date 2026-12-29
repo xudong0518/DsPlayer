@@ -301,7 +301,7 @@ abstract final class DsDirectionalGeometry {
 /// 限同路由+视口内防相邻页/下层路由截胡）。返回是否已移焦/接管；
 /// false = 行边/首末行停住（调用方 handled 不放行 SDK 几何乱跳）
 /// 方向键诊断日志（2026-12-29 主人要求：按键此前无日志可导出）：
-/// [DSDEBUG] dirKey 方向 当前节点标识/rect → 落点标识/rect 或无落点
+/// [dirKey] 方向 当前节点标识/rect → 落点标识/rect 或无落点
 /// 原因。只记节点 debugLabel/控件类型与几何，不含用户内容；
 /// 同键 800ms 内节流防长按刷屏
 String _dsNodeId(FocusNode? n) {
@@ -327,7 +327,7 @@ void dsDirKeyLog(String msg) {
   }
   _dsDirLogLast = msg;
   _dsDirLogAt = now;
-  debugPrint('[DSDEBUG] dirKey $msg');
+  debugPrint('[dirKey] $msg');
 }
 
 bool dsDirectionalMove(

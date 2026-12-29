@@ -240,25 +240,46 @@ class _DsFocusableState extends State<DsFocusable> {
     return KeyEventResult.handled;
   }
 
-  /// 祖先是否有自有键层（Focus.onKeyEvent 非空）：有则方向语义归
-  /// 祖先（Rail 循环/跨栏记忆、播放器显隐/seek 等），本层不抢
+  /// 自有键层白名单（debugLabel）：只有显式标记的键层才让行
+  /// （Rail 循环/跨栏、设置侧栏、播放器控制栏、阅读器 chrome）。
+  /// 2026-12-29 #14 真机：此前「任意祖先 Focus.onKeyEvent 都让行」，
+  /// 壳内五页（点播/电视/搜索/实验室/我的）内容项祖先链上的框架/
+  /// 滚动类 Focus 误判为自有键层，右/下键全被让行吞掉、只有 Rail
+  /// 上下能动；插件中心走 PageFirstFocus 行序不经本判定故正常。
+  /// 改白名单制：未知祖先键层一律不让行，本层最近邻逐格。
+  static const _keyLayerLabels = <String>{
+    'dsRailKey',
+    'dsSettingsTabsKey',
+    'tvPlayerKeys',
+    'novelReaderKeys',
+    'novelChromeTop',
+    'novelChromeBottom',
+    'comicReaderKeys',
+    'comicChromeTop',
+    'comicChromeBottom',
+  };
+
   bool _hasAncestorKeyLayer(TraversalDirection dir) {
     var found = false;
     context.visitAncestorElements((e) {
       final w = e.widget;
       if (w is Focus && w.onKeyEvent != null) {
+        final label = w.focusNode?.debugLabel;
         // 滚动区键层（PagedVodScrollView）只管上下翻页/对位，
-        // 左右让行给它只会落进 Scrollable Shortcuts 被 ScrollIntent
-        // 截胡（海报网格右移一步后卡住，#13 回归）：左右不让行，
-        // 本层最近邻逐格；上下仍让行保翻页语义
-        final isScrollKey = w.focusNode?.debugLabel == 'dsScrollKey';
-        if (isScrollKey &&
-            (dir == TraversalDirection.left ||
-                dir == TraversalDirection.right)) {
+        // 左右不让行（#13 回归）；上下仍让行保翻页语义
+        if (label == 'dsScrollKey') {
+          if (dir == TraversalDirection.up ||
+              dir == TraversalDirection.down) {
+            found = true;
+            return false;
+          }
           return true;
         }
-        found = true;
-        return false;
+        if (label != null && _keyLayerLabels.contains(label)) {
+          found = true;
+          return false;
+        }
+        // 未知祖先键层不让行（见上 #14 实锤），继续向上找白名单
       }
       return true;
     });
