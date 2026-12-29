@@ -950,6 +950,7 @@ class _ProfilePageState extends State<ProfilePage> {
           borderRadius: 14,
           focusNode: _quickNodes[index],
           onDirection: (dir) {
+            debugPrint('[DSDEBUG] profileQuick dir=$dir index=$index');
             if (dir == TraversalDirection.left && index > 0) {
               _quickNodes[index - 1].requestFocus();
               return true;
