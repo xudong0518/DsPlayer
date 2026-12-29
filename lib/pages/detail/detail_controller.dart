@@ -48,6 +48,7 @@ import 'package:ds_player/services/site/detail_source_queue.dart';
 import 'package:ds_player/services/gateway/local_gateway.dart'
     show clearDrpy3SegCache;
 import 'package:ds_player/services/music/music_controller.dart';
+import 'package:ds_player/services/pan/pan_play_first.dart';
 import 'package:ds_player/services/site/local_source_limits.dart';
 import 'package:ds_player/services/py_plugin/py_plugin_manager.dart';
 import 'package:ds_player/services/music/music_track.dart' show musicAudioExtOf;
@@ -1271,10 +1272,16 @@ class DetailController extends GetxController {
           _switchToNextLineOrToast();
           return;
         } else if (!result.url.startsWith('http')) {
-          // co@ 等非 http 标识嗅探失败 → 经 push_agent 兜底一次（docs/t4/PUSH-PROTOCOL.md）
+          // co@ 等非 http 标识嗅探失败 → 经 push_agent 兜底一次（docs/t4/PUSH-PROTOCOL.md）。
+          // 源 ac=play 返回空 url 时（2026-12-29 真机：配置中心未登录，
+          // jar 只 toast 不给地址）改用集地址本身兜底——集地址可能是
+          // 分享链接/编码串，push_agent 与内置网盘识别都还有机会；
+          // 包空串 push:// 只会白跑一趟 detail。
           try {
+            final pushContent =
+                result.url.isNotEmpty ? result.url : playUrl;
             final pushed = await resolver.resolvePush(
-              'push://${result.url}',
+              'push://$pushContent',
               panEpisodeIndex: episode,
               panEpisodeName: ep.name,
             );
@@ -1283,9 +1290,18 @@ class DetailController extends GetxController {
             }
           } on PushAgentMissingException catch (e) {
             resolving.value = false;
-            SmartDialog.showToast(e.message == '该源使用了推送协议，请在接口中提供 push_agent 源'
-                ? '暂不支持该链接'
-                : e.message);
+            // 识别到网盘分享但内置网盘没接管成（未登录/驱动未装/开关
+            // 关）：明说原因 + 跳网盘管理，不只剩源的配置中心提示
+            final guidance = PanPlayFirst.instance.takeGuidance();
+            if (guidance != null) {
+              SmartDialog.showToast(guidance.message);
+              Get.toNamed(Routes.panManage);
+            } else {
+              SmartDialog.showToast(
+                  e.message == '该源使用了推送协议，请在接口中提供 push_agent 源'
+                      ? '暂不支持该链接'
+                      : e.message);
+            }
             return;
           } catch (_) {
             resolving.value = false;
