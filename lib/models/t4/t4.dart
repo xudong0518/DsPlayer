@@ -338,23 +338,41 @@ class T4Vod {
   final String playUrl;
   final String vodTag;
 
+  // 构造即消毒（2026-12-30 v1.3.44 真机 UTF-16 残留）：fromJson
+  // 已 _clean，但直构造旁路（action/folder/history/favorite/shelf/
+  // pan/cms/web 桥十余处）把源侧孤立代理原样带入，渲染/编码每帧
+  // 抛 well-formed UTF-16。收口在模型构造，调用点零改动。
   T4Vod({
-    required this.vodId,
-    required this.vodName,
-    this.vodPic = '',
-    this.vodRemarks = '',
-    this.content = '',
-    this.year = '',
-    this.area = '',
-    this.lang = '',
-    this.actor = '',
-    this.director = '',
-    this.vodClass = '',
-    this.score = '',
-    this.playFrom = '',
-    this.playUrl = '',
-    this.vodTag = '',
-  });
+    required String vodId,
+    required String vodName,
+    String vodPic = '',
+    String vodRemarks = '',
+    String content = '',
+    String year = '',
+    String area = '',
+    String lang = '',
+    String actor = '',
+    String director = '',
+    String vodClass = '',
+    String score = '',
+    String playFrom = '',
+    String playUrl = '',
+    String vodTag = '',
+  })  : vodId = sanitizeLoneSurrogates(vodId),
+        vodName = sanitizeLoneSurrogates(vodName),
+        vodPic = sanitizeLoneSurrogates(vodPic),
+        vodRemarks = sanitizeLoneSurrogates(vodRemarks),
+        content = sanitizeLoneSurrogates(content),
+        year = sanitizeLoneSurrogates(year),
+        area = sanitizeLoneSurrogates(area),
+        lang = sanitizeLoneSurrogates(lang),
+        actor = sanitizeLoneSurrogates(actor),
+        director = sanitizeLoneSurrogates(director),
+        vodClass = sanitizeLoneSurrogates(vodClass),
+        score = sanitizeLoneSurrogates(score),
+        playFrom = sanitizeLoneSurrogates(playFrom),
+        playUrl = sanitizeLoneSurrogates(playUrl),
+        vodTag = sanitizeLoneSurrogates(vodTag);
 
   factory T4Vod.fromJson(dynamic raw) {
     final json = raw is Map ? raw : const <String, dynamic>{};
