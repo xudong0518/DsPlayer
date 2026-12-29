@@ -4,6 +4,7 @@ import 'package:ds_player/utils/storage_pref.dart';
 
 import 'package:ds_player/services/log/log_bus.dart';
 import 'package:ds_player/services/log/log_level.dart';
+import 'package:ds_player/utils/text_sanitize.dart';
 
 /// 操作审计轨（docs/infra/LOGGER-DESIGN.md §3.5）：与运行日志同管道、A 级别。
 /// 原则：只记事实不记内容（记「切到了哪个源」不记 URL/用户输入）、
@@ -63,6 +64,6 @@ abstract final class Audit {
   static String _brief(String s) {
     final i = s.indexOf('\n');
     final first = i < 0 ? s : s.substring(0, i);
-    return first.length > 120 ? first.substring(0, 120) : first;
+    return safeTruncate(sanitizeLoneSurrogates(first), 120);
   }
 }

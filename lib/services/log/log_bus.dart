@@ -116,7 +116,7 @@ class LogBus {
     final (tag, rawRest) = normalizePrefix(raw);
     final level = _inferLevel(rawRest);
     if (!collecting && level != LogLevel.error) return;
-    final rest = redact(_trunc(rawRest, messageMax + detailMax));
+    final rest = redact(_trunc(sanitizeLoneSurrogates(rawRest), messageMax + detailMax));
     // 代理安全切分：切口不落在 emoji 代理对中间（孤立代理会让导出
     // utf8.encode 抛 UTF-16 错，2026-12-29 真机日志）
     final message = safeTruncate(rest, messageMax);
@@ -151,9 +151,9 @@ class LogBus {
         seq: 0,
         time: DateTime.now(),
         level: level,
-        tag: tag,
-        message: message,
-        detail: detail,
+        tag: sanitizeLoneSurrogates(tag),
+        message: sanitizeLoneSurrogates(message),
+        detail: detail == null ? null : sanitizeLoneSurrogates(detail),
       ));
     }
     _push(level, tag, message, detail: detail);
@@ -181,11 +181,11 @@ class LogBus {
       seq: ++_seq,
       time: DateTime.now(),
       level: level,
-      tag: tag,
-      message: _trunc(message, messageMax),
+      tag: sanitizeLoneSurrogates(tag),
+      message: _trunc(sanitizeLoneSurrogates(message), messageMax),
       detail: detail == null || detail.isEmpty
           ? null
-          : _trunc(detail, detailMax),
+          : _trunc(sanitizeLoneSurrogates(detail), detailMax),
       traceId: currentTrace,
     ));
     if (countUnread && (level == LogLevel.warn || level == LogLevel.error)) {

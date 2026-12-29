@@ -47,12 +47,14 @@ class LogRecord {
 
   /// 单行文本（复制/导出用）：`10:28:31.412 E T4Client 请求失败…`
   String oneLine() {
-    final b = StringBuffer('${formatTime(time)} ${level.label} $tag $message');
+    final b = StringBuffer(
+        '${formatTime(time)} ${level.label} ${sanitizeLoneSurrogates(tag)} '
+        '${sanitizeLoneSurrogates(message)}');
     final d = detail;
     if (d != null && d.isNotEmpty) {
       b
         ..write('\n')
-        ..write(d);
+        ..write(sanitizeLoneSurrogates(d));
     }
     return b.toString();
   }
