@@ -4,7 +4,8 @@
  * - 只主动加载声明 lifecycle 的启用模块；其余模块在打开页面时才 attach。
  * - 生命周期回调串行派发（全局锁），单模块异常隔离并自动停用该模块，
  *   不连累宿主与其他模块；仓库锁不跨模块代码执行（Registry 自带同步）。
- * - 内容实例（ModuleSource）只落注册表，未映射 DsPlayer 站源业务（第二期）。
+ * - 内容实例（ModuleSource）落注册表并映射 DsPlayer 站源业务（第二期）：
+ *   Dart 侧派生站源列表，spiderCall 经 engine().create() 的 Spider 执行。
  * - 退出清算走 shutdown()，由 PluginShutdown 在 MainActivity.onDestroy 调用。 */
 package com.dsplayer.ds_player.vpm;
 
@@ -21,7 +22,11 @@ import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
 import com.fongmi.vodplus.module.ModuleEntry;
+import com.fongmi.vodplus.module.CrawlerEngine;
 import com.fongmi.vodplus.module.ModuleSource;
+import com.fongmi.vodplus.module.PlaybackSession;
+import com.fongmi.vodplus.module.SourceRequest;
+import com.github.catvod.crawler.Spider;
 import com.fongmi.vodplus.module.NativeLibraries;
 import java.io.File;
 import java.text.SimpleDateFormat;
@@ -33,7 +38,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.HashMap;
 import java.util.concurrent.ConcurrentHashMap;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 public final class VpmHost {
     private static volatile VpmHost instance;
@@ -47,6 +55,10 @@ public final class VpmHost {
     private final Map<String, Runtime> runtimes = new ConcurrentHashMap<>();
     private final Map<String, Deque<String>> logs = new ConcurrentHashMap<>();
     private final Map<String, Map<String, ModuleSource>> sources = new ConcurrentHashMap<>();
+    /** 站源 Spider 缓存（key=moduleId:instanceId），停用/卸载/清数据时销毁。 */
+    private final Map<String, Spider> spiders = new ConcurrentHashMap<>();
+    /** 播放会话缓存（key=moduleId:instanceId:itemId），STOP 后移除。 */
+    private final Map<String, PlaybackSession> playbackSessions = new ConcurrentHashMap<>();
     private int startedActivities;
     private volatile boolean foreground;
     private boolean callbacksRegistered;
@@ -297,6 +309,7 @@ public final class VpmHost {
             closeRuntimeLocked(id, true);
             registry.uninstall(id);
             sources.remove(id);
+            destroySpiders(id);
             appendLog(id, "已卸载（模块数据保留）");
         }
     }
@@ -308,6 +321,7 @@ public final class VpmHost {
             if (record == null) throw new VpmException("notFound", "模块未安装：" + id);
             closeRuntimeLocked(id, false);
             sources.remove(id);
+            destroySpiders(id);
             registry.clearData(id);
             appendLog(id, "已清除模块数据与缓存（配置保留）");
         }
@@ -412,6 +426,7 @@ public final class VpmHost {
             runtime.error = String.valueOf(e);
             invalidateTasks(runtime);
             sources.remove(record.id);
+                destroySpiders(record.id);
             appendLog(record.id, "启用失败，已自动停用：" + e);
             try {
                 registry.setEnabled(record.id, false);
@@ -432,6 +447,7 @@ public final class VpmHost {
         // 先使旧任务/会话失效，再派发 onDisable（协议顺序）。
         if (runtime != null) invalidateTasks(runtime);
         sources.remove(id);
+            destroySpiders(id);
         if (runtime == null) return;
         if (runtime.manifest.lifecycle && runtime.enabledInProcess)
             guard(runtime, () -> runtime.entry.onDisable());
@@ -587,6 +603,247 @@ public final class VpmHost {
         return map == null ? new ArrayList<>() : new ArrayList<>(map.values());
     }
 
+    // ================= 站源业务映射（第二期） =================
+
+    private void destroySpiders(String moduleId) {
+        for (String key : new ArrayList<>(spiders.keySet())) {
+            if (key.startsWith(moduleId + ":")) {
+                Spider spider = spiders.remove(key);
+                if (spider != null) {
+                    try { spider.destroy(); } catch (Throwable ignored) {}
+                }
+            }
+        }
+        for (String key : new ArrayList<>(playbackSessions.keySet()))
+            if (key.startsWith(moduleId + ":")) playbackSessions.remove(key);
+    }
+
+    private void destroyAllSpiders() {
+        for (Spider spider : spiders.values()) {
+            try { spider.destroy(); } catch (Throwable ignored) {}
+        }
+        spiders.clear();
+        playbackSessions.clear();
+    }
+
+    /** 取（或建）站源 Spider：确保模块已加载启用、站源已注册、engine 可用。
+     *  建 Spider 在 lifecycleLock 内，业务调用在锁外（调用方线程池）。 */
+    private Spider spiderFor(String id, String instanceId) throws Exception {
+        String cacheKey = id + ":" + instanceId;
+        Spider cached = spiders.get(cacheKey);
+        if (cached != null) return cached;
+        synchronized (lifecycleLock) {
+            cached = spiders.get(cacheKey);
+            if (cached != null) return cached;
+            VpmRegistry.Record record = registry.get(id);
+            if (record == null) throw new VpmException("notFound", "模块未安装：" + id);
+            if (!record.enabled) throw new VpmException("disabled", "模块已停用：" + record.name);
+            Runtime runtime = ensureLoadedLocked(record);
+            if (record.lifecycle && !runtime.ready) enableSequenceLocked(record, false);
+            ModuleSource source = null;
+            for (ModuleSource candidate : sourcesOf(id))
+                if (candidate.instanceId.equals(instanceId)) source = candidate;
+            if (source == null)
+                throw new VpmException("noSource", "该模块尚未注册站源实例：" + instanceId);
+            CrawlerEngine engine = runtime.entry.engine();
+            if (engine == null)
+                throw new VpmException("noSource", "模块未提供 CrawlerEngine 站源引擎");
+            SourceRequest request = new SourceRequest(
+                    "module:" + id + ":" + instanceId, source.api, source.extension, "", "");
+            if (!engine.supports(request))
+                throw new VpmException("noSource", "模块引擎不支持该站源：" + source.api);
+            Spider spider = engine.create(request);
+            if (spider == null)
+                throw new VpmException("noSource", "模块引擎未创建站源 Spider");
+            spider.siteKey = request.key;
+            spider.init(appContext, source.extension);
+            spiders.put(cacheKey, spider);
+            appendLog(id, "站源 Spider 已创建 " + instanceId);
+            return spider;
+        }
+    }
+
+    /** 站源六方法调用（与 jar 桥 method/args 同构）。后端冷启动等待
+     *  由 Spider 内部处理，宿主以 Dart 侧 60s 超时兜底；本方法在
+     *  桥的站源线程池执行，不阻塞管理通道。 */
+    public String spiderCall(String id, String instanceId, String method, List<String> args)
+            throws Exception {
+        Spider spider = spiderFor(id, instanceId);
+        switch (method) {
+            case "home":
+                return spider.homeContent(!args.isEmpty() && "1".equals(args.get(0)));
+            case "homeVideo":
+                return spider.homeVideoContent();
+            case "category": {
+                HashMap<String, String> extend = new HashMap<>();
+                if (args.size() > 3 && !args.get(3).isEmpty()) {
+                    JSONObject parsed = new JSONObject(args.get(3));
+                    java.util.Iterator<String> keys = parsed.keys();
+                    while (keys.hasNext()) {
+                        String k = keys.next();
+                        extend.put(k, parsed.optString(k));
+                    }
+                }
+                return spider.categoryContent(
+                        arg(args, 0), arg(args, 1), !"false".equals(arg(args, 2)), extend);
+            }
+            case "detail": {
+                List<String> ids = new ArrayList<>();
+                if (!args.isEmpty()) ids.add(args.get(0));
+                return spider.detailContent(ids);
+            }
+            case "search":
+                return spider.searchContent(arg(args, 0), false, arg(args, 1));
+            case "play":
+                return spider.playerContent(arg(args, 0), arg(args, 1), new ArrayList<>());
+            case "action":
+                return spider.action(arg(args, 0));
+            default:
+                throw new VpmException("unknown", "未知站源方法：" + method);
+        }
+    }
+
+    private static String arg(List<String> args, int index) {
+        return index < args.size() && args.get(index) != null ? args.get(index) : "";
+    }
+
+    /** 播放会话上报：首报建会话（engine.playback），STOP 后移除。 */
+    public void playbackReport(String id, String instanceId, String itemId,
+            String reference, String event, long positionMs, boolean paused) throws Exception {
+        String cacheKey = id + ":" + instanceId + ":" + itemId;
+        PlaybackSession session = playbackSessions.get(cacheKey);
+        if (session == null) {
+            synchronized (lifecycleLock) {
+                VpmRegistry.Record record = registry.get(id);
+                if (record == null || !record.enabled) return;
+                Runtime runtime = ensureLoadedLocked(record);
+                CrawlerEngine engine = runtime.entry.engine();
+                if (engine == null) return;
+                session = engine.playback(instanceId, itemId, reference);
+                if (session == null) return;
+                playbackSessions.put(cacheKey, session);
+            }
+        }
+        PlaybackSession.Event parsed;
+        try {
+            parsed = PlaybackSession.Event.valueOf(event);
+        } catch (IllegalArgumentException e) {
+            return;
+        }
+        session.report(parsed, positionMs, paused);
+        if (parsed == PlaybackSession.Event.STOP) playbackSessions.remove(cacheKey);
+    }
+
+    /** CatalogHost 入口（supports catalog）：站源目录查询走已注册
+     *  VPM 站源的 Spider；历史/收藏/直播宿主未开放给模块，明确抛
+     *  UnsupportedOperationException，不假装空数据。 */
+    public com.fongmi.vodplus.module.catalog.CatalogHost catalogHost(String moduleId) {
+        return new com.fongmi.vodplus.module.catalog.CatalogHost() {
+            private ModuleSource find(String siteKey) throws Exception {
+                for (VpmRegistry.Record record : registry.list())
+                    for (ModuleSource source : sourcesOf(record.id))
+                        if (("module:" + record.id + ":" + source.instanceId).equals(siteKey))
+                            return source;
+                throw new VpmException("noSource", "站源不存在：" + siteKey);
+            }
+
+            private JSONObject callJson(String site, String method, List<String> args)
+                    throws Exception {
+                ModuleSource source = find(site);
+                String data = spiderCall(source.moduleId, source.instanceId, method, args);
+                return data == null || data.isEmpty() ? new JSONObject() : new JSONObject(data);
+            }
+
+            @Override public String currentSite() {
+                List<ModuleSource> own = sourcesOf(moduleId);
+                return own.isEmpty() ? "" : "module:" + moduleId + ":" + own.get(0).instanceId;
+            }
+
+            @Override public JSONArray sites() throws Exception {
+                JSONArray out = new JSONArray();
+                for (VpmRegistry.Record record : registry.list())
+                    for (ModuleSource source : sourcesOf(record.id)) {
+                        JSONObject item = new JSONObject();
+                        item.put("key", "module:" + record.id + ":" + source.instanceId);
+                        item.put("name", source.name);
+                        item.put("api", source.api);
+                        item.put("type", "vpm");
+                        out.put(item);
+                    }
+                return out;
+            }
+
+            @Override public JSONObject home(String site) throws Exception {
+                return callJson(site, "home", java.util.Collections.singletonList("1"));
+            }
+
+            @Override public JSONObject category(String site, String typeId, int page,
+                    Map<String, String> filters) throws Exception {
+                JSONObject ext = new JSONObject();
+                if (filters != null)
+                    for (Map.Entry<String, String> e : filters.entrySet())
+                        ext.put(e.getKey(), e.getValue());
+                return callJson(site, "category", java.util.Arrays.asList(
+                        typeId, String.valueOf(page), "true", ext.toString()));
+            }
+
+            @Override public JSONObject search(String site, String keyword, int page)
+                    throws Exception {
+                return callJson(site, "search",
+                        java.util.Arrays.asList(keyword, String.valueOf(page)));
+            }
+
+            @Override public JSONObject detail(String site, String mediaId) throws Exception {
+                return callJson(site, "detail", java.util.Collections.singletonList(mediaId));
+            }
+
+            @Override public JSONObject recommend(String site, String mediaId, int page) {
+                return new JSONObject();
+            }
+
+            @Override public JSONArray history(int limit) {
+                throw new UnsupportedOperationException("宿主未向模块开放历史");
+            }
+
+            @Override public JSONArray favorites(int limit) {
+                throw new UnsupportedOperationException("宿主未向模块开放收藏");
+            }
+
+            @Override public void removeHistory(String key) {
+                throw new UnsupportedOperationException("宿主未向模块开放历史");
+            }
+
+            @Override public boolean isFavorite(String site, String mediaId) {
+                throw new UnsupportedOperationException("宿主未向模块开放收藏");
+            }
+
+            @Override public void addFavorite(String site, String mediaId, String title,
+                    String poster) {
+                throw new UnsupportedOperationException("宿主未向模块开放收藏");
+            }
+
+            @Override public void deleteFavorite(String site, String mediaId) {
+                throw new UnsupportedOperationException("宿主未向模块开放收藏");
+            }
+
+            @Override public void removeFavorite(String key) {
+                throw new UnsupportedOperationException("宿主未向模块开放收藏");
+            }
+
+            @Override public JSONArray liveGroups() {
+                throw new UnsupportedOperationException("宿主未向模块开放直播");
+            }
+
+            @Override public JSONArray programs(String group, String channel) {
+                throw new UnsupportedOperationException("宿主未向模块开放直播");
+            }
+
+            @Override public JSONArray liveLines() {
+                throw new UnsupportedOperationException("宿主未向模块开放直播");
+            }
+        };
+    }
+
     public void appendLog(String moduleId, String message) {
         Deque<String> deque = logs.computeIfAbsent(moduleId, key -> new ArrayDeque<>());
         String line =
@@ -651,6 +908,7 @@ public final class VpmHost {
                                 for (String id : new ArrayList<>(runtimes.keySet()))
                                     closeRuntimeLocked(id, false);
                                 sources.clear();
+                                destroyAllSpiders();
                                 Application app = (Application) appContext;
                                 if (activityCallbacks != null)
                                     app.unregisterActivityLifecycleCallbacks(activityCallbacks);

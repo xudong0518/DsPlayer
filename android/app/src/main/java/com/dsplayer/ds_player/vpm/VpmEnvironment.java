@@ -1,13 +1,15 @@
 /* 模块运行环境与公共服务（ModuleEnvironment + HostServices）。
  *
- * supports() 只声明第一期真实现的能力（能力名以 contracts.json 为准）：
+ * supports() 只声明真实现的能力：
  *   lifecycle / lifecycle.visibility / tasks / network.events /
- *   page.toolbar / page.edgeToEdge
- * 未接入的 slots、content.handlers、vpn.restore、catalog、dialogs、
- * fonts、settings、config、navigation、home、events、detail.*、
- * player.*、skin.exclusive、ui.bundled、ui.themeColors 等一律不声明，
- * 对应入口保持 SDK 默认实现（抛 UnsupportedOperationException 或返回
- * false/null），第二期接入后再声明。 */
+ *   page.toolbar / page.edgeToEdge（第一期）
+ *   catalog / detail.* / player.*（第二期站源业务映射：注册站源进
+ *   点播列表，detail/player 经 Spider detailContent/playerContent，
+ *   playback 会话上报经 CrawlerEngine.playback；catalog() 目录查询
+ *   走已注册站源，历史/收藏/直播未开放明确抛异常）
+ * 未接入的 slots、content.handlers、vpn.restore、dialogs、fonts、
+ * settings、config、navigation、home、events、skin.exclusive、
+ * ui.bundled、ui.themeColors 等一律不声明。 */
 package com.dsplayer.ds_player.vpm;
 
 import android.content.Context;
@@ -94,6 +96,8 @@ final class VpmEnvironment implements ModuleEnvironment, HostServices {
     @Override
     public boolean supports(String capability) {
         if (capability == null) return false;
+        if (capability.startsWith("detail.") || capability.startsWith("player."))
+            return true;
         switch (capability) {
             case "lifecycle":
             case "lifecycle.visibility":
@@ -101,10 +105,18 @@ final class VpmEnvironment implements ModuleEnvironment, HostServices {
             case "network.events":
             case "page.toolbar":
             case "page.edgeToEdge":
+            case "catalog":
+            case "detail":
+            case "player":
                 return true;
             default:
                 return false;
         }
+    }
+
+    @Override
+    public com.fongmi.vodplus.module.catalog.CatalogHost catalog() {
+        return host.catalogHost(record.id);
     }
 
     @Override
@@ -115,8 +127,8 @@ final class VpmEnvironment implements ModuleEnvironment, HostServices {
         return value;
     }
 
-    // catalog()/settings()/config()/fonts()/vpn()/proxy() 保持 SDK 默认：
-    // 抛 UnsupportedOperationException，第二期接入业务映射后再覆盖并声明。
+    // settings()/config()/fonts()/vpn()/proxy() 保持 SDK 默认：
+    // 抛 UnsupportedOperationException，未接入不声明。
 
     @Override
     public void log(String moduleId, String message) {
@@ -180,9 +192,8 @@ final class VpmEnvironment implements ModuleEnvironment, HostServices {
     }
 
     /**
-     * 内容实例先落宿主注册表（listModules 可见、停用/卸载自动撤销）。
-     * 第一期未接 DsPlayer 站源业务映射：注册不会出现在点播站源列表，
-     * 第二期再把 ModuleSource 映射到本地站源库并做业务权限校验。
+     * 内容实例落宿主注册表（listModules 可见、停用/卸载自动撤销），
+     * Dart 侧派生进点播站源列表（第二期业务映射），spiderCall 执行。
      */
     @Override
     public void registerSource(ModuleSource source) {

@@ -9,7 +9,8 @@
  * openPage{id,route?,instanceId?} / moduleLogs{id,limit?} /
  * setPinned{id,pinned} / clearData{id} / importConfig{id,path} /
  * assignConfig{id,content} / getConfig{id} /
- * setSensitiveGrant{id,grant,granted} / createShortcut{id} / openSource{id}。
+ * setSensitiveGrant{id,grant,granted} / createShortcut{id} / openSource{id} /
+ * spiderCall{id,instanceId,method,args} / playbackReport{...}（站源业务映射）。
  * 耗时操作在单线程后台执行器串行执行，回调切回主线程。
  * 外部 .vpm 打开（ImportGate）经 dispatchOpenedVpm 暂存，Dart markReady
  * 后以 invokeMethod("openedVpm", {name,path}) 补发，与 py 桥同款闭环。 */
@@ -40,6 +41,15 @@ public final class VpmHostBridge {
             });
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
+    /** 站源调用线程池：Spider 业务调用可能等模块后端冷启动（秒级），
+     *  不占管理通道单线程 EXEC，免装/卸/列表被站源调用堵住。 */
+    private static final ExecutorService SPIDER_EXEC =
+            Executors.newCachedThreadPool(runnable -> {
+                Thread thread = new Thread(runnable, "vpm-spider");
+                thread.setDaemon(true);
+                return thread;
+            });
+
     private static BinaryMessenger messenger;
     private static boolean dartReady;
     private static Map<String, Object> pendingOpened;
@@ -60,7 +70,12 @@ public final class VpmHostBridge {
                                 result.success(ok());
                                 return;
                             }
-                            EXEC.execute(() -> {
+                            ExecutorService pool =
+                                    "spiderCall".equals(call.method)
+                                                    || "playbackReport".equals(call.method)
+                                            ? SPIDER_EXEC
+                                            : EXEC;
+                            pool.execute(() -> {
                                 Map<String, Object> response;
                                 try {
                                     response = dispatch(host, call);
@@ -127,6 +142,10 @@ public final class VpmHostBridge {
                 return createShortcut(host, call);
             case "openSource":
                 return openSource(host, call);
+            case "spiderCall":
+                return spiderCall(host, call);
+            case "playbackReport":
+                return playbackReport(host, call);
             default:
                 return error("unknown", "未知方法：" + call.method);
         }
@@ -330,9 +349,8 @@ public final class VpmHostBridge {
     }
 
     /**
-     * 打开站源：第一期 registerSource 只落注册表，DsPlayer 站源业务映射
-     * 未接（第二期）。已注册时如实回 mapped=false 与站源清单供 UI 说明，
-     * 未注册回 noSource，不假装已跳转。
+     * 打开站源（第二期业务映射已接入）：回 mapped=true 与站源清单，
+     * Dart 侧据此注入点播列表并跳转选中；未注册回 noSource。
      */
     private static Map<String, Object> openSource(VpmHost host, MethodCall call)
             throws Exception {
@@ -345,18 +363,55 @@ public final class VpmHostBridge {
             throw new VpmException("noSource",
                     "该模块尚未注册站源（需先打开模块页面完成注册，或模块本身不提供站源）");
         Map<String, Object> response = ok();
-        response.put("mapped", false);
+        response.put("mapped", true);
         List<Map<String, Object>> list = new ArrayList<>();
         for (com.fongmi.vodplus.module.ModuleSource source : sources) {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("instanceId", source.instanceId);
             item.put("name", source.name);
             item.put("api", source.api);
+            item.put("extension", source.extension);
             list.add(item);
         }
         response.put("sources", list);
-        response.put("message", "站源已注册，但 DsPlayer 站源业务映射尚未接入（第二期），暂不能直接跳转点播");
+        response.put("message", "站源已注册");
         return response;
+    }
+
+    private static Map<String, Object> spiderCall(VpmHost host, MethodCall call)
+            throws Exception {
+        String id = stringArg(call, "id");
+        String instanceId = stringArg(call, "instanceId");
+        String method = stringArg(call, "method");
+        List<String> args = new ArrayList<>();
+        Object rawArgs = call.argument("args");
+        if (rawArgs instanceof List) {
+            for (Object item : (List<?>) rawArgs)
+                args.add(item == null ? "" : String.valueOf(item));
+        }
+        Map<String, Object> response = ok();
+        response.put("data", host.spiderCall(id, instanceId, method, args));
+        return response;
+    }
+
+    private static Map<String, Object> playbackReport(VpmHost host, MethodCall call)
+            throws Exception {
+        String id = stringArg(call, "id");
+        String instanceId = stringArg(call, "instanceId");
+        Object position = call.argument("positionMs");
+        long positionMs = position instanceof Number ? ((Number) position).longValue() : 0L;
+        Object paused = call.argument("paused");
+        host.playbackReport(
+                id,
+                instanceId,
+                call.argument("itemId") == null ? "" : String.valueOf(call.argument("itemId")),
+                call.argument("reference") == null
+                        ? ""
+                        : String.valueOf(call.argument("reference")),
+                call.argument("event") == null ? "" : String.valueOf(call.argument("event")),
+                positionMs,
+                Boolean.TRUE.equals(paused));
+        return ok();
     }
 
     // ================= 序列化 =================
