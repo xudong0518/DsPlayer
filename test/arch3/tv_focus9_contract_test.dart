@@ -127,9 +127,9 @@ void main() {
     expect(focusable, contains("'dsSettingsTabsKey'"));
     expect(focusable, contains("'tvPlayerKeys'"));
     final shell = src('lib/pages/shell/shell_page.dart');
-    expect(shell, contains("debugLabel: 'dsRailKey'"));
+    expect(shell, contains("dsKeyLayerNode('dsRailKey'"));
     final settings = src('lib/pages/settings/settings_page.dart');
-    expect(settings, contains("debugLabel: 'dsSettingsTabsKey'"));
+    expect(settings, contains("dsKeyLayerNode('dsSettingsTabsKey'"));
     final scope = src('lib/pages/common/focus/ds_focus_scope.dart');
     expect(scope, contains("debugPrint('[dirKey]"));
     final bus = src('lib/services/log/log_bus.dart');

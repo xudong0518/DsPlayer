@@ -183,7 +183,7 @@ void main() {
     expect(scope, contains('class DsDirectionalGeometry'));
     expect(focusable, contains('addEarlyKeyEventHandler(_earlyDirectionKey)'));
     expect(focusable, contains("'dsScrollKey'"));
-    expect(paged, contains("debugLabel: 'dsScrollKey'"));
+    expect(paged, contains("dsKeyLayerNode('dsScrollKey'"));
     expect(vod, contains("debugLabel: 'vodSite'"));
     expect(vod, contains('_headerNodes[0].requestFocus()'));
     expect(vod, contains('_siteNode.requestFocus()'));
