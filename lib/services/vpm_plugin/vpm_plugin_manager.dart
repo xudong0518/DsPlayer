@@ -289,7 +289,7 @@ abstract final class VpmPluginManager {
     final r = await _call(
       VpmBridgeContract.spiderCall,
       {'id': id, 'instanceId': instanceId, 'method': method, 'args': args},
-      timeout: const Duration(seconds: 60),
+      const Duration(seconds: 60),
     );
     if (!r.ok) return _fail(r);
     return VpmResult.success(r.value?['data']?.toString());
