@@ -34,6 +34,7 @@ import 'package:ds_player/pages/profile/disclaimer_page.dart';
 import 'package:ds_player/pages/profile/privacy_page.dart';
 import 'package:ds_player/pages/profile/changelog_page.dart';
 import 'package:ds_player/pages/push/push_page.dart';
+import 'package:ds_player/pages/push/qr_setting_page.dart';
 import 'package:ds_player/pages/search/search_page.dart';
 import 'package:ds_player/pages/settings/settings_page.dart';
 import 'package:ds_player/pages/shell/shell_page.dart';
@@ -95,6 +96,8 @@ abstract final class Routes {
   static const String customTabs = '/custom-tabs';
   /// 手机推送引导页（docs/ui/TV-KEYBOARD-PUSH-DESIGN.md §5.4）
   static const String push = '/push';
+  /// 扫码添加接口页（设置→接口配置，电视出二维码手机填接口）
+  static const String qrSetting = '/qr-setting';
   /// 音乐播放页/我的音乐（docs/music/MUSIC-PLAYER-DESIGN.md）
   static const String music = '/music';
   static const String musicLib = '/music-lib';
@@ -148,6 +151,9 @@ abstract final class Routes {
     GetPage(
         name: search, middlewares: [MediaRouteGuard()], page: () => const RouteBackdrop(child: SearchPage())),
     GetPage(name: push, page: () => const RouteBackdrop(child: PushPage())),
+    GetPage(
+        name: qrSetting,
+        page: () => const RouteBackdrop(child: QrSettingPage())),
     GetPage(
         name: settings,
         page: () => RouteBackdrop(
