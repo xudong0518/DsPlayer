@@ -44,7 +44,7 @@ class _SettingsPageState extends State<SettingsPage>
   /// （2026-12-29 主人真机纠正双向跨栏，返回键分层保留）
   final _tabsScope = FocusScopeNode();
   final _tabsKeyNode =
-      FocusNode(canRequestFocus: false, debugLabel: 'dsSettingsTabsKey');
+      dsKeyLayerNode('dsSettingsTabsKey', canRequestFocus: false);
   final _contentScope = FocusScopeNode();
 
   /// 侧栏组项持久焦点节点表：返回键从内容区逃离时落「当前组项」
