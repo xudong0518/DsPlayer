@@ -172,7 +172,7 @@ void main() {
         isFalse);
   });
 
-  test('源码契约：可见判定认真实状态+单请求校验+版本 1.3.47', () {
+  test('源码契约：可见判定认真实状态+单请求校验+版本 1.3.48', () {
     final scope = src('lib/pages/common/focus/ds_focus_scope.dart');
     expect(scope, isNot(contains("'indexedStack'")));
     expect(scope, contains('ExcludeFocus'));
@@ -183,10 +183,10 @@ void main() {
     final icon = src('lib/common/widgets/source_icon.dart');
     expect(icon, contains('safeFirstChar(site.name)'));
     final pubspec = src('pubspec.yaml');
-    expect(pubspec, contains('version: 1.3.47+175'));
-    expect(pubspec, contains('- path: docs/changelog/v1.3.47.md'));
-    expect(src('docs/changelog/v1.3.47.md'), contains('v1.3.47'));
-    expect(src('docs/changelog/README.md'), contains('[v1.3.47]'));
-    expect(src('docs/README.md'), contains('v1.3.47.md'));
+    expect(pubspec, contains('version: 1.3.48+176'));
+    expect(pubspec, contains('- path: docs/changelog/v1.3.48.md'));
+    expect(src('docs/changelog/v1.3.48.md'), contains('v1.3.48'));
+    expect(src('docs/changelog/README.md'), contains('[v1.3.48]'));
+    expect(src('docs/README.md'), contains('v1.3.48.md'));
   });
 }
