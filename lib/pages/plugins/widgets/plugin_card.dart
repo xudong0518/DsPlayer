@@ -1,3 +1,4 @@
+import 'package:ds_player/pages/common/focus/ds_focus_box.dart';
 import 'package:ds_player/utils/app_colors.dart';
 import 'package:ds_player/utils/storage_pref.dart';
 import 'package:material_ui/material_ui.dart';
@@ -92,6 +93,16 @@ class PluginCard extends StatelessWidget {
   /// PC-PLUGIN-DESIGN §4.2——「能力边界诚实表达」，不渲染假按钮）
   final PluginCardAction? uninstall;
 
+  /// 卡内按钮 TV 焦点包装：裸 TextButton/Switch 只有 Material 弱
+  /// focus overlay，真机看不见焦点落点（2026-12-29 蓝牙键盘：
+  /// 插件列表选择不了）。DsFocusBox 补描边光晕 + OK 激活，
+  /// 触摸 onPressed 原样保留
+  Widget _focusBtn(VoidCallback? onTap, Widget child) => DsFocusBox(
+        borderRadius: 8,
+        onActivate: onTap,
+        child: child,
+      );
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -125,7 +136,10 @@ class PluginCard extends StatelessWidget {
                         fontSize: 15, fontWeight: FontWeight.w600),
                   ),
                 ),
-                Switch(value: enabled, onChanged: onToggle),
+                _focusBtn(
+                  onToggle == null ? null : () => onToggle!(!enabled),
+                  Switch(value: enabled, onChanged: onToggle),
+                ),
               ],
             ),
             const SizedBox(height: 6),
@@ -159,7 +173,9 @@ class PluginCard extends StatelessWidget {
               const SizedBox(height: 10),
               SizedBox(
                 width: double.infinity,
-                child: FilledButton.tonalIcon(
+                child: _focusBtn(
+                  solidify!.busy ? null : solidify!.onTap,
+                  FilledButton.tonalIcon(
                   onPressed: solidify!.busy ? null : solidify!.onTap,
                   icon: solidify!.busy
                       ? const SizedBox(
@@ -169,9 +185,10 @@ class PluginCard extends StatelessWidget {
                               CircularProgressIndicator(strokeWidth: 2),
                         )
                       : Icon(solidify!.icon, size: 16),
-                  label: Text(solidify!.label,
-                      style: const TextStyle(fontSize: 13)),
-                ),
+                    label: Text(solidify!.label,
+                        style: const TextStyle(fontSize: 13)),
+                    ),
+                  ),
               ),
             ],
             const SizedBox(height: 10),
@@ -186,7 +203,9 @@ class PluginCard extends StatelessWidget {
                       // 置顶按钮（首位，2026-10-13 用户要求显式入口——
                       // 长按手势保留为快捷通道，两通道同回调）
                       if (pin != null)
-                        TextButton.icon(
+                        _focusBtn(
+                          pin.onTogglePin,
+                          TextButton.icon(
                           onPressed: pin.onTogglePin,
                           icon: Icon(
                             pinned
@@ -194,13 +213,16 @@ class PluginCard extends StatelessWidget {
                                 : Icons.push_pin_outlined,
                             size: 16,
                           ),
-                          label: Text(
-                            pinned ? '取消置顶' : '置顶',
-                            style: const TextStyle(fontSize: 13),
+                            label: Text(
+                              pinned ? '取消置顶' : '置顶',
+                              style: const TextStyle(fontSize: 13),
+                            ),
                           ),
                         ),
                       for (final a in specialActions)
-                        TextButton.icon(
+                        _focusBtn(
+                          a.busy ? null : a.onTap,
+                          TextButton.icon(
                           onPressed: a.busy ? null : a.onTap,
                           icon: a.busy
                               ? const SizedBox(
@@ -218,17 +240,21 @@ class PluginCard extends StatelessWidget {
                                       : a.warn
                                           ? AppColors.warning
                                           : null)),
+                          ),
                         ),
                     ],
                   ),
                 ),
                 if (uninstall != null)
-                  TextButton.icon(
+                  _focusBtn(
+                    uninstall!.onTap,
+                    TextButton.icon(
                     onPressed: uninstall!.onTap,
                     icon: Icon(Icons.delete_outline,
                         size: 16, color: cs.error),
-                    label:
-                        Text('卸载', style: TextStyle(color: cs.error)),
+                      label:
+                          Text('卸载', style: TextStyle(color: cs.error)),
+                    ),
                   ),
               ],
             ),
