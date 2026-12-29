@@ -6,13 +6,11 @@ import 'package:flutter/widgets.dart'
         BuildContext,
         DirectionalFocusAction,
         DirectionalFocusIntent,
-        Element,
         ExcludeFocus,
         FocusManager,
         FocusNode,
         FocusScope,
         FocusScopeNode,
-        IndexedStack,
         Intent,
         ModalRoute,
         Offstage,
@@ -211,38 +209,33 @@ Rect? dsFocusRectOf(FocusNode? node) {
   return ro.localToGlobal(Offset.zero) & ro.size;
 }
 
-/// 节点是否真可见：Offstage/Visibility 隐藏、ExcludeFocus、以及
-/// IndexedStack 非激活页（壳 LazyIndexedStack 保活各 tab，非激活页
-/// 节点 rect 与激活页重叠且 canRequestFocus 仍为 true——SDK 几何
-/// 遍历会把焦点送到看不见的保活页节点，表象「左移不动/光标消失」，
-/// 2026-12-29 点播 chips 真机实锤）一律排除
+/// 节点是否真可见：以真实渲染/焦点状态为准——Offstage、
+/// Visibility 隐藏、ExcludeFocus 祖先一律排除。IndexedStack
+/// 非激活页由 SDK 自行包裹 ExcludeFocus(excluding: 非选中)（旧版
+/// 为 Visibility(visible: 选中)），本判定认这两层真实状态即可，
+/// 激活页节点必然判可见、保活页必然判不可见。
+///
+/// ⚠️ 禁止再按 IndexedStack.index 与「子元素序号」比对判定：
+/// IndexedStack.build 返回 _RawIndexedStack 单子元素，祖先链上
+/// IndexedStack 元素的直接子元素恒为那一个 _RawIndexedStack，
+/// 序号恒 0——index≠0 时激活页全部节点被误判 indexedStack
+/// 不可见（v1.3.45 真机日志实锤：total=403 可聚焦 31 个全判
+/// indexedStack，含屏幕上可见的记忆卡片；index=0 的页却正常，
+/// 故逐页表现不一致、逐轮补丁互相回归）。
 bool dsFocusNodeVisible(FocusNode node) =>
     dsFocusNodeInvisibleReason(node) == null;
 
-/// 不可见原因（null = 真可见）：落焦候选逐环节计数日志用——
-/// v1.3.44 真机 candidates=0 时旧日志无法区分是 IndexedStack
-/// 误判、Visibility/ExcludeFocus 祖先还是域 rect 中心判定滤光，
-/// 逐轮猜测打补丁的根源。原因分类与判定口径同源一处。
+/// 不可见原因（null = 真可见）：落焦候选逐环节计数日志用，
+/// 原因分类与判定口径同源一处。
 String? dsFocusNodeInvisibleReason(FocusNode node) {
   final ctx = node.context;
   if (ctx == null) return 'noContext';
-  Element? child = ctx as Element;
   String? reason;
   ctx.visitAncestorElements((e) {
     final w = e.widget;
     if (w is Offstage && w.offstage) reason = 'offstage';
     if (w is Visibility && !w.visible) reason = 'visibility';
     if (w is ExcludeFocus && w.excluding) reason = 'excludeFocus';
-    if (w is IndexedStack && w.index != null && child != null) {
-      var idx = -1;
-      var i = 0;
-      e.visitChildElements((c) {
-        if (identical(c, child)) idx = i;
-        i++;
-      });
-      if (idx >= 0 && idx != w.index) reason = 'indexedStack';
-    }
-    child = e;
     return reason == null;
   });
   return reason;

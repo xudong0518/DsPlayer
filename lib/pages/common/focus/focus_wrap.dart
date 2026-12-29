@@ -1,3 +1,5 @@
+import 'dart:async' show scheduleMicrotask;
+
 import 'package:ds_player/pages/common/focus/ds_focus_scope.dart'
     show dsDirKeyLog, dsFocusNodeId, dsFocusNodeInvisibleReason;
 import 'package:flutter/widgets.dart'
@@ -66,8 +68,10 @@ Rect? focusNodeRect(FocusNode node) {
 ///    L4 可聚焦+有 rect（最后兜底：只要域内有可聚焦节点，
 ///       绝不 entered=false 卡死）
 /// 3. 每级内记忆项优先（嵌套 scope 递归解析），余按阅读序
-///    （行 top 分桶 → left）；requestFocus 后校验 primaryFocus，
-///    失败顺位下一候选。
+///    （行 top 分桶 → left）；只请求一个候选、微任务后校验
+///    primaryFocus，失败才顺位下一候选（requestFocus 微任务
+///    生效，同步校验恒失败——v1.3.45 日志实锤，见
+///    _requestEnterCandidate）。
 /// 4. 日志逐环节计数（total/不可聚焦/不可见分因/无 rect/中心
 ///    出域/相交外 + 命中 level），下轮真机日志可直接定位滤光
 ///    环节，不再猜。
@@ -77,9 +81,11 @@ bool focusScopeMemoryOrFirst(FocusScopeNode scope) {
   return false;
 }
 
-bool _tryEnterScope(FocusScopeNode scope) {
+/// 候选有序表（L0→L4、级内记忆优先+阅读序）与逐环节计数；
+/// 无候选返回空表（数据未到，调用方 postFrame 重试）
+({List<({FocusNode node, int level})> ordered, String stats, FocusNode? memory})
+    _enterCandidates(FocusScopeNode scope) {
   final scopeRect = focusNodeRect(scope);
-  // 记忆项：focusedChild 可能是嵌套 scope，递归解析到叶子节点
   FocusNode? memory = scope.focusedChild;
   while (memory is FocusScopeNode) {
     memory = memory.focusedChild;
@@ -87,7 +93,6 @@ bool _tryEnterScope(FocusScopeNode scope) {
   var total = 0, notFocusable = 0, noRect = 0;
   var centerOut = 0, intersectOut = 0;
   final invisible = <String, int>{};
-  // 分级候选桶 L0..L4（节点只进其满足的最严一级，试焦按级序）
   final levels = List.generate(5, (_) => <FocusNode>[]);
   for (final n in scope.descendants) {
     total++;
@@ -115,37 +120,84 @@ bool _tryEnterScope(FocusScopeNode scope) {
     };
     levels[level].add(n);
   }
+  final rectText = scopeRect == null
+      ? 'null'
+      : '${scopeRect.left.round()},${scopeRect.top.round()} '
+          '${scopeRect.width.round()}x${scopeRect.height.round()}';
   final stats = 'total=$total notFocusable=$notFocusable '
       'invisible=$invisible noRect=$noRect centerOut=$centerOut '
-      'intersectOut=$intersectOut scopeRect=$scopeRect '
+      'intersectOut=$intersectOut scopeRect=$rectText '
       'levels=${levels.map((l) => l.length).join('/')}';
+  final ordered = <({FocusNode node, int level})>[];
   for (var level = 0; level < levels.length; level++) {
     final bucket = levels[level];
     if (bucket.isEmpty) continue;
-    final ordered = <FocusNode>[
+    final sorted = <FocusNode>[
       if (memory != null && bucket.contains(memory)) memory,
       ...bucket.where((n) => !identical(n, memory)).toList()
         ..sort((a, b) {
           final ra = focusNodeRect(a)!;
           final rb = focusNodeRect(b)!;
-          // 行分桶（8dp 容差）：同行取最左，异行取最上
           final rowA = (ra.top / 8).floor();
           final rowB = (rb.top / 8).floor();
           if (rowA != rowB) return rowA.compareTo(rowB);
           return ra.left.compareTo(rb.left);
         }),
     ];
-    for (final node in ordered) {
-      node.requestFocus();
-      if (identical(FocusManager.instance.primaryFocus, node)) {
-        dsDirKeyLog('enter scope target=${dsFocusNodeId(node)} '
-            'level=$level memory=${identical(node, memory)} $stats');
-        return true;
-      }
-    }
+    ordered.addAll(sorted.map((n) => (node: n, level: level)));
   }
-  dsDirKeyLog('enter scope failed memory=${dsFocusNodeId(memory)} $stats');
-  return false;
+  return (ordered: ordered, stats: stats, memory: memory);
+}
+
+bool _tryEnterScope(FocusScopeNode scope) {
+  final (:ordered, :stats, :memory) = _enterCandidates(scope);
+  if (ordered.isEmpty) {
+    dsDirKeyLog('enter scope failed memory=${dsFocusNodeId(memory)} $stats');
+    return false;
+  }
+  _requestEnterCandidate(scope, ordered, 0, stats, memory);
+  return true;
+}
+
+/// 只请求一个候选，微任务后校验落点，失败才顺位下一个。
+///
+/// ⚠️ requestFocus 不立等生效：FocusManager 只把节点记为
+/// _markedForFocus，scheduleMicrotask 后 _applyFocusChange 才
+/// 更新 primaryFocus（SDK focus_manager.dart 实证）。旧写法
+/// requestFocus 后同步 identical(primaryFocus, node) 校验恒
+/// 失败，循环把全部候选逐个请求一遍——最后请求的候选在
+/// 微任务里胜出，焦点落到阅读序末位卡片（v1.3.45 日志：
+/// entered=false 后焦点出现在最右卡 655,87），且 entered
+/// 误报 false。校验必须异步，请求必须单发。
+void _requestEnterCandidate(
+  FocusScopeNode scope,
+  List<({FocusNode node, int level})> ordered,
+  int index,
+  String stats,
+  FocusNode? memory,
+) {
+  if (index >= ordered.length) {
+    dsDirKeyLog('enter scope failed allCandidates '
+        'memory=${dsFocusNodeId(memory)} $stats');
+    return;
+  }
+  final (:node, :level) = ordered[index];
+  node.requestFocus();
+  scheduleMicrotask(() {
+    if (identical(FocusManager.instance.primaryFocus, node)) {
+      dsDirKeyLog('enter scope target=${dsFocusNodeId(node)} '
+          'level=$level memory=${identical(node, memory)} $stats');
+      return;
+    }
+    // 焦点已进域（用户自行移入/其它落焦生效）不抢、不顺位
+    if (isFocusWithinScope(scope)) return;
+    dsDirKeyLog('enter scope candidate failed '
+        'target=${dsFocusNodeId(node)} level=$level '
+        'canRequestFocus=${node.canRequestFocus} '
+        'hasContext=${node.context != null} '
+        'primary=${dsFocusNodeId(FocusManager.instance.primaryFocus)}');
+    _requestEnterCandidate(scope, ordered, index + 1, stats, memory);
+  });
 }
 
 void _retryEnterScope(FocusScopeNode scope, int framesLeft) {
