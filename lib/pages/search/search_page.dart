@@ -4,6 +4,8 @@ import 'package:ds_player/models/t4/t4.dart';
 import 'package:ds_player/common/widgets/app_sheet.dart';
 import 'package:ds_player/pages/common/focus/ds_focusable.dart';
 import 'package:ds_player/pages/common/focus/ds_focus_box.dart';
+import 'package:ds_player/pages/common/focus/ds_focus_scope.dart';
+import 'package:ds_player/pages/common/focus/focus_wrap.dart';
 import 'package:ds_player/common/widgets/tv_keyboard.dart';
 import 'package:ds_player/router/app_pages.dart';
 import 'package:flutter/services.dart'
@@ -330,7 +332,8 @@ class _SearchPageState extends State<SearchPage> {
 
   /// TV 键盘态（原型 20 · 屏 A）：左列输入行 + 自绘键盘，右列历史/热搜
   /// 词区（点选即搜）。焦点流：输入行 OK（TV 语义）跳键盘首键；键盘行 0
-  /// ↑ 几何遍历自然回输入行；键盘↔词区左右方向几何遍历自然跨区
+  /// ↑ 几何遍历自然回输入行；键盘右边界几何逃逸进词区、左边界冒泡
+  /// 壳内容区回左导航（2026-12-29 跨栏修复：子 scope 原先困域）
   Widget _tvKeyboardView(BuildContext context) {
     // 两键盘互斥（UI 硬性约束）：系统 IME 可见时自绘键盘绝不渲染——
     // 否则 Scaffold 底部避让把自绘键盘的 Expanded 行压成细条（tv34 实锤）
@@ -349,8 +352,13 @@ class _SearchPageState extends State<SearchPage> {
               Expanded(
                 child: softImeVisible
                     ? _imeFallbackCard(context)
-                    : FocusScope(
+                    : DsFocusScope(
                         node: _kbScope,
+                        // 键盘子域边界：→ 几何逃逸进右列词区；其余方向
+                        // 不接管（← 冒泡壳内容区边界回左导航）
+                        onBoundary: (dir) =>
+                            dir == TraversalDirection.right &&
+                            focusGeometricEscape(_kbScope, dir),
                         child: TvKeyboard(
                           controller: _textController,
                           onSearch: () => _submit(_textController.text),
