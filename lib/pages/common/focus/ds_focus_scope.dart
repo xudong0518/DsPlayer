@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/widgets.dart'
     show
         Actions,
@@ -171,7 +172,12 @@ class _BoundaryDirectionalAction extends DirectionalFocusAction {
   @override
   void invoke(DirectionalFocusIntent intent) {
     final before = FocusManager.instance.primaryFocus;
-    super.invoke(intent);
+    // 原生焦点项同样走对称最近邻（2026-12-29 #13 回归治理）：SDK
+    // 几何遍历候选含保活页重叠节点，右移一步落到看不见节点后
+    // 全键看似卡死；dsDirectionalMove 内含边界通知，不双发
+    if (before != null && dsDirectionalMove(before, intent.direction)) {
+      return;
+    }
     if (identical(before, FocusManager.instance.primaryFocus)) {
       onBoundary(intent.direction);
     }
@@ -294,6 +300,36 @@ abstract final class DsDirectionalGeometry {
 /// 全树视口内最近邻（Rail/设置侧栏按右进内容区等跨 scope 场景，
 /// 限同路由+视口内防相邻页/下层路由截胡）。返回是否已移焦/接管；
 /// false = 行边/首末行停住（调用方 handled 不放行 SDK 几何乱跳）
+/// 方向键诊断日志（2026-12-29 主人要求：按键此前无日志可导出）：
+/// [DSDEBUG] dirKey 方向 当前节点标识/rect → 落点标识/rect 或无落点
+/// 原因。只记节点 debugLabel/控件类型与几何，不含用户内容；
+/// 同键 800ms 内节流防长按刷屏
+String _dsNodeId(FocusNode? n) {
+  if (n == null) return 'null';
+  final label = n.debugLabel;
+  final type = n.context?.widget.runtimeType;
+  final r = dsFocusRectOf(n);
+  final rect = r == null
+      ? '?'
+      : '${r.left.round()},${r.top.round()} ${r.width.round()}x${r.height.round()}';
+  return '${label ?? type}@$rect';
+}
+
+DateTime? _dsDirLogAt;
+String? _dsDirLogLast;
+
+void dsDirKeyLog(String msg) {
+  final now = DateTime.now();
+  if (msg == _dsDirLogLast &&
+      _dsDirLogAt != null &&
+      now.difference(_dsDirLogAt!) < const Duration(milliseconds: 800)) {
+    return;
+  }
+  _dsDirLogLast = msg;
+  _dsDirLogAt = now;
+  debugPrint('[DSDEBUG] dirKey $msg');
+}
+
 bool dsDirectionalMove(
   FocusNode cur,
   TraversalDirection dir, {
@@ -310,10 +346,15 @@ bool dsDirectionalMove(
       ? null
       : DsDirectionalGeometry.nearest(cur, dir, scope.traversalDescendants);
   if (inScope != null) {
+    dsDirKeyLog('$dir ${_dsNodeId(cur)} -> ${_dsNodeId(inScope)}');
     inScope.requestFocus();
     return true;
   }
-  if (DsFocusBoundary.notifyIfAtBoundary(cur, dir)) return true;
+  if (DsFocusBoundary.notifyIfAtBoundary(cur, dir)) {
+    dsDirKeyLog(
+        '$dir ${_dsNodeId(cur)} -> boundary ${_dsNodeId(FocusManager.instance.primaryFocus)}');
+    return true;
+  }
   final route = cur.context == null ? null : ModalRoute.of(cur.context!);
   final root = DsDirectionalGeometry.nearest(
     cur,
@@ -325,8 +366,11 @@ bool dsDirectionalMove(
     viewport: viewport,
   );
   if (root != null) {
+    dsDirKeyLog('$dir ${_dsNodeId(cur)} -> root ${_dsNodeId(root)}');
     root.requestFocus();
     return true;
   }
+  dsDirKeyLog('$dir ${_dsNodeId(cur)} -> none '
+      '(scope=${scope?.debugLabel} curVisible=${dsFocusNodeVisible(cur)})');
   return false;
 }

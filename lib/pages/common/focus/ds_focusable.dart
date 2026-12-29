@@ -224,10 +224,14 @@ class _DsFocusableState extends State<DsFocusable> {
     if (widget.onDirection?.call(dir) == true) {
       return KeyEventResult.handled;
     }
-    if (!PlatformUtils.tvLike || widget.descendantsFocusable) {
+    if (!PlatformUtils.tvLike) return KeyEventResult.ignored;
+    // descendantsFocusable 容器（播放器小窗）自身获焦时同样要能
+    // 移出（电视页右移一步进播放器后卡死，#13 回归）：后代获焦
+    // 时本节点非 primaryFocus、本处理器不触发，控制栏钮各自处理
+    if (_hasAncestorKeyLayer(dir)) {
+      dsDirKeyLog('$dir yield ancestorKeyLayer node=${_node.debugLabel}');
       return KeyEventResult.ignored;
     }
-    if (_hasAncestorKeyLayer()) return KeyEventResult.ignored;
     dsDirectionalMove(
       _node,
       dir,
@@ -238,11 +242,21 @@ class _DsFocusableState extends State<DsFocusable> {
 
   /// 祖先是否有自有键层（Focus.onKeyEvent 非空）：有则方向语义归
   /// 祖先（Rail 循环/跨栏记忆、播放器显隐/seek 等），本层不抢
-  bool _hasAncestorKeyLayer() {
+  bool _hasAncestorKeyLayer(TraversalDirection dir) {
     var found = false;
     context.visitAncestorElements((e) {
       final w = e.widget;
       if (w is Focus && w.onKeyEvent != null) {
+        // 滚动区键层（PagedVodScrollView）只管上下翻页/对位，
+        // 左右让行给它只会落进 Scrollable Shortcuts 被 ScrollIntent
+        // 截胡（海报网格右移一步后卡住，#13 回归）：左右不让行，
+        // 本层最近邻逐格；上下仍让行保翻页语义
+        final isScrollKey = w.focusNode?.debugLabel == 'dsScrollKey';
+        if (isScrollKey &&
+            (dir == TraversalDirection.left ||
+                dir == TraversalDirection.right)) {
+          return true;
+        }
         found = true;
         return false;
       }
