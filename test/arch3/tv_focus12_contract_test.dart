@@ -167,7 +167,7 @@ void main() {
     expect(vod.vodName, contains('🔥'), reason: '成对代理 emoji 保留');
   });
 
-  test('源码契约：全后代候选+分级兜底+计数日志+版本 1.3.45', () {
+  test('源码契约：全后代候选+分级兜底+计数日志+版本 1.3.46', () {
     final wrap = src('lib/pages/common/focus/focus_wrap.dart');
     expect(wrap, contains('scope.descendants'));
     expect(wrap, contains('level=\$level'));
@@ -175,14 +175,15 @@ void main() {
     expect(wrap, contains('dsFocusNodeInvisibleReason(n)'));
     final scope = src('lib/pages/common/focus/ds_focus_scope.dart');
     expect(scope, contains('dsFocusNodeInvisibleReason'));
-    expect(scope, contains("'indexedStack'"));
+    // v1.3.46：IndexedStack 序号比对恒误判激活页，已删除该分支
+    expect(scope, isNot(contains("'indexedStack'")));
     final focusable = src('lib/pages/common/focus/ds_focusable.dart');
     expect(focusable, contains('yield ancestorKeyLayer node=\${dsFocusNodeId(_node)}'));
     final pubspec = src('pubspec.yaml');
-    expect(pubspec, contains('version: 1.3.45+173'));
-    expect(pubspec, contains('- path: docs/changelog/v1.3.45.md'));
-    expect(src('docs/changelog/v1.3.45.md'), contains('v1.3.45'));
-    expect(src('docs/changelog/README.md'), contains('[v1.3.45]'));
-    expect(src('docs/README.md'), contains('v1.3.45.md'));
+    expect(pubspec, contains('version: 1.3.46+174'));
+    expect(pubspec, contains('- path: docs/changelog/v1.3.46.md'));
+    expect(src('docs/changelog/v1.3.46.md'), contains('v1.3.46'));
+    expect(src('docs/changelog/README.md'), contains('[v1.3.46]'));
+    expect(src('docs/README.md'), contains('v1.3.46.md'));
   });
 }
