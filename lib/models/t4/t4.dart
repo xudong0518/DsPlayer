@@ -1,10 +1,15 @@
 /// T4 (drpyS) 数据模型，手写 fromJson，全部字段空安全。
 library;
 
-import 'dart:convert' show jsonEncode;
-
 import 'package:ds_player/services/t4/danmaku_spec.dart';
 import 'package:ds_player/utils/json_utils.dart';
+import 'package:ds_player/utils/text_sanitize.dart';
+
+/// 源返回字符串统一消毒（孤立代理 → U+FFFD）：dio 自动解码 Map、
+/// jar/py/qjs 桥、存量 Hive 读回等旁路不经 JsonUtils.parse，模型层
+/// 是所有引擎的共同收口，字段进 UI/编码/日志前在此洗净。
+String _clean(dynamic v) =>
+    v == null ? '' : sanitizeLoneSurrogates(v.toString());
 
 /// 源声明静态动作（site 配置 more.actions 数组，对齐 DrPlayer
 /// GlobalActionDialog 数据源格式：{name, action}；action 为纯文本指令
@@ -20,11 +25,11 @@ class SiteActionDecl {
     if (raw is Map) {
       final a = raw['action'];
       return SiteActionDecl(
-        name: raw['name']?.toString() ?? '',
-        action: (a is Map || a is List) ? jsonEncode(a) : a?.toString() ?? '',
+        name: _clean(raw['name']),
+        action: (a is Map || a is List) ? JsonUtils.encode(a) : _clean(a),
       );
     }
-    final s = raw?.toString() ?? '';
+    final s = _clean(raw);
     return SiteActionDecl(name: s, action: s);
   }
 
@@ -179,20 +184,20 @@ class T4Site {
   factory T4Site.fromJson(Map<String, dynamic> json) {
     final ext = json['ext'];
     return T4Site(
-      key: json['key']?.toString() ?? '',
-      name: json['name']?.toString() ?? '',
-      api: json['api']?.toString() ?? '',
-      ext: ext is Map ? jsonEncode(ext) : ext?.toString() ?? '',
+      key: _clean(json['key']),
+      name: _clean(json['name']),
+      api: _clean(json['api']),
+      ext: ext is Map ? JsonUtils.encode(ext) : _clean(ext),
       searchable: _toInt(json['searchable'], 1),
       quickSearch: _toInt(json['quickSearch'], 0),
       filterable: _toInt(json['filterable'], 1),
       mergeList:
           _toInt(json['mergeList'], 0) != 0 || _moreMergeFlag(json['more']),
-      icon: (json['icon'] ?? json['logo'])?.toString() ?? '',
-      category: json['类型']?.toString() ?? '',
-      fromProfile: json['fromProfile']?.toString(),
-      sourceType: json['sourceType']?.toString() ?? 't4',
-      spider: json['spider']?.toString() ?? '',
+      icon: _clean(json['icon'] ?? json['logo']),
+      category: _clean(json['类型']),
+      fromProfile: json['fromProfile'] == null ? null : _clean(json['fromProfile']),
+      sourceType: json['sourceType'] == null ? 't4' : _clean(json['sourceType']),
+      spider: _clean(json['spider']),
       moreActions: _parseMoreActions(json['more']),
     );
   }
@@ -260,8 +265,8 @@ class T4Category {
   const T4Category({required this.typeId, required this.name});
 
   factory T4Category.fromJson(Map<String, dynamic> json) => T4Category(
-    typeId: json['type_id']?.toString() ?? '',
-    name: json['type_name']?.toString() ?? '',
+    typeId: _clean(json['type_id']),
+    name: _clean(json['type_name']),
   );
 }
 
@@ -273,11 +278,11 @@ class T4FilterOption {
   factory T4FilterOption.fromJson(dynamic v) {
     if (v is Map) {
       return T4FilterOption(
-        value: v['v']?.toString() ?? '',
-        label: v['n']?.toString() ?? '',
+        value: _clean(v['v']),
+        label: _clean(v['n']),
       );
     }
-    return T4FilterOption(value: v.toString(), label: v.toString());
+    return T4FilterOption(value: _clean(v), label: _clean(v));
   }
 }
 
@@ -292,8 +297,8 @@ class T4FilterGroup {
   });
 
   factory T4FilterGroup.fromJson(Map<String, dynamic> json) => T4FilterGroup(
-    key: json['key']?.toString() ?? '',
-    name: json['name']?.toString() ?? '',
+    key: _clean(json['key']),
+    name: _clean(json['name']),
     options: (json['value'] as List? ?? [])
         .map(T4FilterOption.fromJson)
         .toList(),
@@ -353,7 +358,7 @@ class T4Vod {
 
   factory T4Vod.fromJson(dynamic raw) {
     final json = raw is Map ? raw : const <String, dynamic>{};
-    String s(String key) => json[key]?.toString() ?? '';
+    String s(String key) => _clean(json[key]);
     // 少数「配置中心」源不下发 vod_tag，改用 type_name='action' 标记动作
     // 条目（DrPlayer 双轨判定的已知形态，docs/t4/FOLDER-DESIGN.md §1.1）；
     // 仅在 vod_tag 空白时补，不覆盖源已给的 tag（folder 等语义不变）
@@ -483,10 +488,16 @@ class T4Vod {
           if (url.isEmpty) continue;
           idx++;
           final name = hasPrefix ? parts.first.trim() : '第$idx集';
-          episodes.add(T4Episode(name: name, url: url));
+          episodes.add(T4Episode(
+            name: sanitizeLoneSurrogates(name),
+            url: sanitizeLoneSurrogates(url),
+          ));
         }
       }
-      lines.add(T4PlayLine(name: froms[i].trim(), episodes: episodes));
+      lines.add(T4PlayLine(
+          name: sanitizeLoneSurrogates(froms[i].trim()),
+          episodes: episodes,
+        ));
     }
     return lines;
   }
@@ -628,10 +639,10 @@ class T4Sub {
   });
 
   factory T4Sub.fromMap(Map<String, dynamic> m) => T4Sub(
-        name: m['name']?.toString() ?? '',
-        url: m['url']?.toString() ?? '',
-        lang: m['lang']?.toString() ?? '',
-        format: m['format']?.toString() ?? '',
+        name: _clean(m['name']),
+        url: _clean(m['url']),
+        lang: _clean(m['lang']),
+        format: _clean(m['format']),
       );
 }
 
@@ -663,7 +674,10 @@ T4PlayLine buildMergedLine(List<T4Vod> items, {String lineName = '合并播放'}
     final name = v.vodName.trim().isEmpty
         ? '第${eps.length + 1}集'
         : v.vodName.trim();
-    eps.add(T4Episode(name: name, url: v.vodId));
+    eps.add(T4Episode(
+      name: sanitizeLoneSurrogates(name),
+      url: sanitizeLoneSurrogates(v.vodId),
+    ));
   }
   return T4PlayLine(name: lineName, episodes: eps);
 }
