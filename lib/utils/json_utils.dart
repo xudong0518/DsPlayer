@@ -1,5 +1,6 @@
 import 'dart:convert' show JsonEncoder, jsonDecode, jsonEncode;
 
+import 'package:ds_player/utils/text_sanitize.dart';
 import 'package:flutter/foundation.dart' show compute;
 import 'package:json5/json5.dart' as json5;
 
@@ -16,14 +17,25 @@ abstract final class JsonUtils {
   /// 容错解析任意 JSON 文本（标准 JSON 优先，失败落 JSON5）。
   /// 两级都失败返回 null——调用方按各自语义兜底，不再各自 try/catch。
   static dynamic parse(String raw) {
+    // 孤立代理消毒（2026-12-29 真机 UTF-16 报错）：源 JSON 里不成对的
+    // \ud83d 转义或桥接层带入的孤立代理，解码后会让 utf8.encode /
+    // encodeComponent 抛 "string is not well-formed UTF-16"。只在原文
+    // 出现代理转义或孤立代理时才走递归消毒，正常响应零开销。
+    final needsSanitize = _surrogateEscapeRe.hasMatch(raw) ||
+        hasLoneSurrogate(raw);
     try {
-      return jsonDecode(raw);
+      final v = jsonDecode(raw);
+      return needsSanitize ? sanitizeDecoded(v) : v;
     } catch (_) {}
     try {
-      return json5.json5Decode(raw);
+      final v = json5.json5Decode(raw);
+      return needsSanitize ? sanitizeDecoded(v) : v;
     } catch (_) {}
     return null;
   }
+
+  static final RegExp _surrogateEscapeRe =
+      RegExp(r'\\u[dD][89a-fA-F][0-9a-fA-F]{2}');
 
   /// 容错解析并限定 Map（顶层非 Map 视为失败），失败返回 null
   static Map<String, dynamic>? parseMap(String raw) {
