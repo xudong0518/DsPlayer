@@ -14,6 +14,7 @@ import 'package:ds_player/services/site/site_service.dart';
 import 'package:ds_player/services/t4/action_result.dart';
 import 'package:ds_player/services/t4/t4_client.dart';
 import 'package:ds_player/utils/json_utils.dart';
+import 'package:ds_player/utils/text_sanitize.dart';
 import 'package:hive_ce/hive.dart' show Hive;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter/material.dart' show BuildContext;
@@ -186,7 +187,7 @@ void logActionResponse(
         '${error == null ? '' : ' · 异常=$error'}',
     detail: body.isEmpty
         ? null
-        : '原始返回值：${body.length > 800 ? body.substring(0, 800) : body}',
+        : '原始返回值：${safeEllipsis(body, 800)}',
   );
 }
 
@@ -507,7 +508,7 @@ Future<dynamic> fetchActionConfig(
       final shape = classifyActionText(r, action: name);
       logActionEvent('字符串响应',
           '分类=${shape.kind.name} · 判据=${shape.reason} · action=$name · '
-              '文本=${r.length > 200 ? '${r.substring(0, 200)}…' : r} · '
+              '文本=${safeEllipsis(r, 200)} · '
               '跳过 runtimeRetry/emptyValueProbe · $ctx');
     }
     if (isEmptyActionResponse(r)) {
