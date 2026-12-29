@@ -216,16 +216,23 @@ Rect? dsFocusRectOf(FocusNode? node) {
 /// 节点 rect 与激活页重叠且 canRequestFocus 仍为 true——SDK 几何
 /// 遍历会把焦点送到看不见的保活页节点，表象「左移不动/光标消失」，
 /// 2026-12-29 点播 chips 真机实锤）一律排除
-bool dsFocusNodeVisible(FocusNode node) {
+bool dsFocusNodeVisible(FocusNode node) =>
+    dsFocusNodeInvisibleReason(node) == null;
+
+/// 不可见原因（null = 真可见）：落焦候选逐环节计数日志用——
+/// v1.3.44 真机 candidates=0 时旧日志无法区分是 IndexedStack
+/// 误判、Visibility/ExcludeFocus 祖先还是域 rect 中心判定滤光，
+/// 逐轮猜测打补丁的根源。原因分类与判定口径同源一处。
+String? dsFocusNodeInvisibleReason(FocusNode node) {
   final ctx = node.context;
-  if (ctx == null) return false;
+  if (ctx == null) return 'noContext';
   Element? child = ctx as Element;
-  var visible = true;
+  String? reason;
   ctx.visitAncestorElements((e) {
     final w = e.widget;
-    if (w is Offstage && w.offstage) visible = false;
-    if (w is Visibility && !w.visible) visible = false;
-    if (w is ExcludeFocus && w.excluding) visible = false;
+    if (w is Offstage && w.offstage) reason = 'offstage';
+    if (w is Visibility && !w.visible) reason = 'visibility';
+    if (w is ExcludeFocus && w.excluding) reason = 'excludeFocus';
     if (w is IndexedStack && w.index != null && child != null) {
       var idx = -1;
       var i = 0;
@@ -233,12 +240,12 @@ bool dsFocusNodeVisible(FocusNode node) {
         if (identical(c, child)) idx = i;
         i++;
       });
-      if (idx >= 0 && idx != w.index) visible = false;
+      if (idx >= 0 && idx != w.index) reason = 'indexedStack';
     }
     child = e;
-    return visible;
+    return reason == null;
   });
-  return visible;
+  return reason;
 }
 
 /// 对称最近邻方向移焦（2026-12-29 全局左移失效治理）：左右只在

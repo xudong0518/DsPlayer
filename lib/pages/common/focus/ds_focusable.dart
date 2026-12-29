@@ -229,7 +229,7 @@ class _DsFocusableState extends State<DsFocusable> {
     // 移出（电视页右移一步进播放器后卡死，#13 回归）：后代获焦
     // 时本节点非 primaryFocus、本处理器不触发，控制栏钮各自处理
     if (_hasAncestorKeyLayer(dir)) {
-      dsDirKeyLog('$dir yield ancestorKeyLayer node=${_node.debugLabel}');
+      dsDirKeyLog('$dir yield ancestorKeyLayer node=${dsFocusNodeId(_node)}');
       return KeyEventResult.ignored;
     }
     dsDirectionalMove(
