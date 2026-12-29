@@ -166,9 +166,10 @@ textarea { resize: vertical; min-height: 76px; }
         <b>添加电视接口</b><span class="tag">CONFIG</span>
       </div>
       <input id="cfgName" placeholder="接口名称（可选）">
-      <input id="cfgUrl" placeholder="接口地址，如 https://…/api.php/provide/vod">
+      <input id="cfgUrl" placeholder="点播接口地址，如 https://…/config.json">
+      <input id="cfgLive" placeholder="直播接口地址，如 http://…/live.txt">
       <button class="go" data-do="setting">填到电视的添加接口表单</button>
-      <div class="note">提交后电视端会弹出添加接口表单并自动填入，在电视上确认后添加并启用。</div>
+      <div class="note">点播/直播可只填一项。提交后电视端添加接口弹窗自动填入，在电视上点「确定」后添加并启用。</div>
     </div>
   </div>
 
@@ -244,8 +245,9 @@ document.querySelectorAll('.go').forEach(btn => {
       kv = { do: 'input', text }; okText = '已输入到电视';
     } else {
       const text = document.getElementById('cfgUrl').value.trim();
-      if (!text) return toast('请填写接口地址');
-      kv = { do: 'setting', name: document.getElementById('cfgName').value.trim(), text };
+      const live = document.getElementById('cfgLive').value.trim();
+      if (!text && !live) return toast('请填写点播或直播接口地址');
+      kv = { do: 'setting', name: document.getElementById('cfgName').value.trim(), text, live };
       if (qrTok) kv.tok = qrTok;
       okText = '已发送到电视';
     }
