@@ -16,6 +16,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:ds_player/services/qjs_plugin/qjs_plugin_manager.dart'
     show LocalGatewayPort;
 import 'package:ds_player/utils/local_path.dart';
+import 'package:ds_player/utils/text_sanitize.dart';
 import 'package:ds_player/utils/storage_pref.dart';
 
 /// T4 海报磁盘缓存：`<temp>/t4img/<sha1(防盗链解析后 url)>`。
@@ -126,7 +127,8 @@ abstract final class T4ImageCache {
     }
   }
 
-  static String _key(String url) => sha1.convert(utf8.encode(url)).toString();
+  static String _key(String url) =>
+      sha1.convert(utf8.encode(sanitizeLoneSurrogates(url))).toString();
 
   static bool _pruneBootstrapped = false;
   static int _downloadCount = 0;
