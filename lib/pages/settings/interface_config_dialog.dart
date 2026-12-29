@@ -294,12 +294,12 @@ class _InterfaceConfigDialogState extends State<InterfaceConfigDialog> {
   @override
   Widget build(BuildContext context) {
     final expired = _net == QrNetState.ready && _left <= 0;
-    final qrBox = Column(
+    Widget qrBoxOf(double size) => Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
-          width: 200,
-          height: 200,
+          width: size,
+          height: size,
           padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(
             color: const Color(0xFFFFFFFF),
@@ -397,11 +397,18 @@ class _InterfaceConfigDialogState extends State<InterfaceConfigDialog> {
     );
     // Dialog+ConstrainedBox 而非 AlertDialog：全局 dialogTheme 定宽
     // 420 会把左码右表单挤成竖排，截图形态需宽弹窗（同 global_action_sheet）
+    final screen = MediaQuery.sizeOf(context);
     return Dialog(
+      // 小边距：手机横屏逻辑宽有限，默认 inset 40+内边距 24 会把
+      // 内容宽压到分栏断点以下，二维码被迫堆叠裁切（真机截图）
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 720),
+        constraints: BoxConstraints(
+          maxWidth: 760,
+          maxHeight: screen.height - 32,
+        ),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 18, 24, 12),
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -413,12 +420,18 @@ class _InterfaceConfigDialogState extends State<InterfaceConfigDialog> {
                 child: SingleChildScrollView(
                   child: LayoutBuilder(
                     builder: (context, constraints) {
-                      // 宽屏左码右表单（截图形态）；窄屏上下堆叠保触摸可用
-                      if (constraints.maxWidth < 520) {
+                      // 主人口径：手机竖屏如图一上下堆叠（二维码
+                      // 居中放大 240），横屏如图二左右分栏（184
+                      // 码+16 间距+表单最小约 240，内容宽 >=440）。
+                      // 方向优先于宽度：竖屏再宽（平板）也堆叠，
+                      // 横屏但内容太窄同样堆叠，整区可滚动不裁切
+                      final landscape = screen.width > screen.height;
+                      if (!landscape || constraints.maxWidth < 440) {
                         return Column(
                           mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            qrBox,
+                            Center(child: qrBoxOf(240)),
                             const SizedBox(height: 12),
                             right,
                           ],
@@ -427,8 +440,8 @@ class _InterfaceConfigDialogState extends State<InterfaceConfigDialog> {
                       return Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          qrBox,
-                          const SizedBox(width: 20),
+                          qrBoxOf(184),
+                          const SizedBox(width: 16),
                           Expanded(child: right),
                         ],
                       );
