@@ -66,6 +66,9 @@ class CategoryController extends PagedController<T4Vod> {
   void switchTab(int i) {
     if (i == tabIndex.value || i < 0 || i >= args.tabs.length) return;
     tabIndex.value = i;
+    // 回顶 + 武装首卡抢焦（PagedVodScrollView 监听此信号；此前分类页
+    // 切 tab 不发信号，TV 焦点停在旧 tab 的 chip/卡上无落点）
+    scrollResetSignal.value++;
     reload();
   }
 }

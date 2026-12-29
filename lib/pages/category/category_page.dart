@@ -4,6 +4,8 @@ import 'package:ds_player/pages/shared/vod_entry.dart';
 import 'package:ds_player/common/widgets/paged_vod_scroll_view.dart';
 import 'package:ds_player/pages/category/category_controller.dart';
 import 'package:ds_player/utils/app_background.dart';
+import 'package:ds_player/utils/platform_utils.dart';
+import 'package:ds_player/utils/wide_layout.dart' show isLandscapeUiForm;
 import 'package:material_ui/material_ui.dart';
 import 'package:get/get.dart';
 
@@ -24,8 +26,15 @@ class _CategoryPageState extends State<CategoryPage> {
   late final CategoryController controller =
       Get.find<CategoryController>(tag: args.tag);
 
+  /// 网格首卡焦点节点（TV/横屏进页与切 tab 焦点落首卡，同 vod_page
+  /// 口径；竖屏传 null 不参与，触摸零变化）。切 tab 经
+  /// CategoryController.switchTab 的 scrollResetSignal 武装
+  /// PagedVodScrollView 的首卡抢焦，数据到达即消费
+  final FocusNode _firstCardFocus = FocusNode(debugLabel: 'categoryFirstCard');
+
   @override
   void dispose() {
+    _firstCardFocus.dispose();
     // 正常由路由 SmartManagement 回收；兜底防热重载残留（已回收时返回
     // false 无副作用）
     Get.delete<CategoryController>(tag: args.tag);
@@ -68,7 +77,11 @@ class _CategoryPageState extends State<CategoryPage> {
           }
           return PagedVodScrollView(
             controller: controller,
-            onTap: (vod) {
+            // TV/横屏进页/切 tab 焦点落网格首卡（同 vod_page；列表流/
+            // Still 布局首卡节点不挂树时 PagedVodScrollView 保持武装，
+            // 方向键首按走 SDK 默认落焦——已知限制，见汇报）
+            firstCardFocusNode: isLandscapeUiForm ? _firstCardFocus : null,
+            onTap: (vod) async {
               // 从旧详情跳进来的分类页：点条目下钻（详情/目录都会 push 新页，
               // action 只弹窗不动栈）即销毁旧详情——postFrame 确保 push 已
               // 入栈后再摘路由（isActive 防已被 pop 的秒退竞态）
@@ -79,8 +92,20 @@ class _CategoryPageState extends State<CategoryPage> {
                   if (prev.isActive) nav.removeRoute(prev);
                 });
               }
-              openVod(context, args.site, vod,
+              await openVod(context, args.site, vod,
                   onAction: (signal) => controller.reload());
+              // 焦点记忆兜底：详情/子页返回后 ModalRoute.restoreFocus
+              // 应恢复原卡；原卡已被列表回收（焦点丢失）时落回首卡，
+              // 不让遥控无焦点盲走。原卡仍挂树时不干预（真记忆）
+              if (!mounted || !PlatformUtils.tvLike) return;
+              final cur = FocusManager.instance.primaryFocus;
+              if (cur == null || cur.context == null) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted && _firstCardFocus.context != null) {
+                    _firstCardFocus.requestFocus();
+                  }
+                });
+              }
             },
             emptyText: '暂无内容',
           );
