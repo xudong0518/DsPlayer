@@ -139,19 +139,19 @@ void main() {
     );
   });
 
-  test('源码契约：真可见候选+阅读序+校验重试+日志目标+版本 1.3.44', () {
+  test('源码契约：真可见候选+阅读序+校验重试+日志目标+版本 1.3.45', () {
     final wrap = src('lib/pages/common/focus/focus_wrap.dart');
-    expect(wrap, contains('dsFocusNodeVisible(n)'));
+    expect(wrap, contains('dsFocusNodeInvisibleReason(n)'));
     expect(wrap, contains('enter scope target='));
     expect(wrap, contains('_retryEnterScope(scope, 20)'));
     final shell = src('lib/pages/shell/shell_page.dart');
     expect(shell, contains('dsFocusNodeId(FocusManager.instance.primaryFocus)'));
     expect(shell, isNot(contains('primaryFocus?.debugLabel')));
     final pubspec = src('pubspec.yaml');
-    expect(pubspec, contains('version: 1.3.44+172'));
-    expect(pubspec, contains('- path: docs/changelog/v1.3.44.md'));
-    expect(src('docs/changelog/v1.3.44.md'), contains('v1.3.44'));
-    expect(src('docs/changelog/README.md'), contains('[v1.3.44]'));
-    expect(src('docs/README.md'), contains('v1.3.44.md'));
+    expect(pubspec, contains('version: 1.3.45+173'));
+    expect(pubspec, contains('- path: docs/changelog/v1.3.45.md'));
+    expect(src('docs/changelog/v1.3.45.md'), contains('v1.3.45'));
+    expect(src('docs/changelog/README.md'), contains('[v1.3.45]'));
+    expect(src('docs/README.md'), contains('v1.3.45.md'));
   });
 }
