@@ -330,6 +330,44 @@
 | [docs/changelog/v0.4.2.md](changelog/v0.4.2.md) | v0.4.2 版本档案 | 版本档案 |
 | [docs/changelog/v0.4.3.md](changelog/v0.4.3.md) | v0.4.3 版本档案 | 版本档案 |
 | [docs/changelog/v0.4.5.md](changelog/v0.4.5.md) | v0.4.5 版本档案 | 版本档案 |
+| [docs/changelog/v1.3.42.md](changelog/v1.3.42.md) | v1.3.42 版本档案（源码覆盖更新 + 本机二进制补齐入库） | 版本档案 |
+| [docs/changelog/v1.3.40.md](changelog/v1.3.40.md) | v1.3.40 版本档案（源配置中心动作条目可用：点功能卡弹「哔哩登录」菜单，不再「获取详情失败」） | 版本档案 |
+| [docs/changelog/v1.3.39.md](changelog/v1.3.39.md) | v1.3.39 版本档案（卸载网盘驱动服务后，网盘管理只剩「自建网盘」） | 版本档案 |
+| [docs/changelog/v1.3.38.md](changelog/v1.3.38.md) | v1.3.38 版本档案（网盘驱动前台保活：随时打开软件，随时能进） | 版本档案 |
+| [docs/changelog/v1.3.37.md](changelog/v1.3.37.md) | v1.3.37 版本档案（网盘管理「过段时间再打开，网页登录没反应」状态自愈） | 版本档案 |
+| [docs/changelog/v1.3.34.md](changelog/v1.3.34.md) | v1.3.34 版本档案（网页登录页空白终修（首载闭环下线 + UA 降级自愈）） | 版本档案 |
+| [docs/changelog/v1.3.33.md](changelog/v1.3.33.md) | v1.3.33 版本档案（图1 点方式直接登录 + 网盘驱动一键自愈） | 版本档案 |
+| [docs/changelog/v1.3.32.md](changelog/v1.3.32.md) | v1.3.32 版本档案（网盘登录改「选择登录方式」居中弹窗 + 修网页登录页打不开） | 版本档案 |
+| [docs/changelog/v1.3.31.md](changelog/v1.3.31.md) | v1.3.31 版本档案（修市场 import 插件被误判为 dex 载体（MPV 内核装不上）） | 版本档案 |
+| [docs/changelog/v1.3.30.md](changelog/v1.3.30.md) | v1.3.30 版本档案（修播放参数顺序（有数据、播放不了）） | 版本档案 |
+| [docs/changelog/v1.3.29.md](changelog/v1.3.29.md) | v1.3.29 版本档案（补齐 native 加解密运行时（so 资源进 dexPath）） | 版本档案 |
+| [docs/changelog/v1.3.28.md](changelog/v1.3.28.md) | v1.3.28 版本档案（（2026-12-25）） | 版本档案 |
+| [docs/changelog/v1.3.27.md](changelog/v1.3.27.md) | v1.3.27 版本档案（（2026-12-25）） | 版本档案 |
+| [docs/changelog/v1.3.26.md](changelog/v1.3.26.md) | v1.3.26 版本档案（（2026-12-25）） | 版本档案 |
+| [docs/changelog/v1.3.25.md](changelog/v1.3.25.md) | v1.3.25 版本档案（— 受保护 jar 的本地预置与直接实例化兜底（修 `LibvioAmns ClassNotFoundException…） | 版本档案 |
+| [docs/changelog/v1.3.24.md](changelog/v1.3.24.md) | v1.3.24 版本档案（— JAR 引擎主进程直连插件桥（对齐 1.4.0 模板：移除 :jar 进程与全部兼容补丁）） | 版本档案 |
+| [docs/changelog/v1.3.23.md](changelog/v1.3.23.md) | v1.3.23 版本档案（— 受保护 jar 后台线程池沙箱化与配置就绪保障（LBV/蓝光 NPE + 后台线程 NoClassDefFoundE…） | 版本档案 |
+| [docs/changelog/v1.3.22.md](changelog/v1.3.22.md) | v1.3.22 版本档案（— 修复策略轮换误判/卡死在非补丁策略，兼容实例化对任意策略生效） | 版本档案 |
+| [docs/changelog/v1.3.21.md](changelog/v1.3.21.md) | v1.3.21 版本档案（— 受保护 jar 直接实例化解密 dex 中的真实爬虫（不再依赖原生 getSpider / 外层壳类）） | 版本档案 |
+| [docs/changelog/v1.3.20.md](changelog/v1.3.20.md) | v1.3.20 版本档案（— 受保护 jar 改走原生协议创建爬虫（修复外层壳类缺项导致的 `ClassNotFoundException`）） | 版本档案 |
+| [docs/changelog/v1.3.19.md](changelog/v1.3.19.md) | v1.3.19 版本档案（— 解密产物识别修正与 seeding 校验（修复 `DMxiguaAmns` 缺类）） | 版本档案 |
+| [docs/changelog/v1.3.18.md](changelog/v1.3.18.md) | v1.3.18 版本档案（— 受保护 jar 解密产物捕获复用（脱离原生守卫运行）） | 版本档案 |
+| [docs/changelog/v1.3.17.md](changelog/v1.3.17.md) | v1.3.17 版本档案（— 受保护 Init 跳过补丁修正（Amns jar 可加载）） | 版本档案 |
+| [docs/changelog/v1.3.16.md](changelog/v1.3.16.md) | v1.3.16 版本档案（— 受保护 Init（Guard-native JAR）兼容层） | 版本档案 |
+| [docs/changelog/v1.3.15.md](changelog/v1.3.15.md) | v1.3.15 版本档案（— JAR 引擎 loadJar 栈采样与全策略自愈） | 版本档案 |
+| [docs/changelog/v1.3.14.md](changelog/v1.3.14.md) | v1.3.14 版本档案（— JAR 引擎 exit:self 自愈与自杀调用栈取证） | 版本档案 |
+| [docs/changelog/v1.3.13.md](changelog/v1.3.13.md) | v1.3.13 版本档案（— JAR 引擎用户 jar 加载隔离与缓存自愈） | 版本档案 |
+| [docs/changelog/v1.3.12.md](changelog/v1.3.12.md) | v1.3.12 版本档案（— JAR 引擎插件 so 加载前整备与崩溃诊断完善） | 版本档案 |
+| [docs/changelog/v1.1.9.md](changelog/v1.1.9.md) | v1.1.9 版本档案（— 屏显四角常驻 · 大神成长徽标） | 版本档案 |
+| [docs/changelog/v1.1.8.md](changelog/v1.1.8.md) | v1.1.8 版本档案（— 音乐频谱 · 网盘管理骨架 · 网关文件站） | 版本档案 |
+| [docs/changelog/v1.1.7.md](changelog/v1.1.7.md) | v1.1.7 版本档案（— 修复切内核后 FS 播放报「Shared library already opened by ClassLoader…） | 版本档案 |
+| [docs/changelog/v1.1.6.md](changelog/v1.1.6.md) | v1.1.6 版本档案（— Web 源无缝全屏（重要修复：全屏不再重载页面）） | 版本档案 |
+| [docs/changelog/v1.1.5.md](changelog/v1.1.5.md) | v1.1.5 版本档案（— JAR 爬虫引擎卡片开关可正常启停） | 版本档案 |
+| [docs/changelog/v1.1.4.md](changelog/v1.1.4.md) | v1.1.4 版本档案（— JAR 爬虫引擎运行时（TVBox csp 源可用）） | 版本档案 |
+| [docs/changelog/v1.1.3.md](changelog/v1.1.3.md) | v1.1.3 版本档案（— zip 身份识别（插件包 / 备份包不再落 txt）） | 版本档案 |
+| [docs/changelog/v1.1.2.md](changelog/v1.1.2.md) | v1.1.2 版本档案（— 不再自动清源 · 更新日志归档） | 版本档案 |
+| [docs/changelog/v1.1.1.md](changelog/v1.1.1.md) | v1.1.1 版本档案（— FS 内核真正可用 · 市场已装状态纠偏） | 版本档案 |
+| [docs/changelog/v1.1.0.md](changelog/v1.1.0.md) | v1.1.0 版本档案（— 第四内核入口 · 实时弹幕 · 市场细分） | 版本档案 |
 | [docs/changelog/v1.0.2.md](changelog/v1.0.2.md) | v1.0.2 版本档案（流程维护版：无用户可感知变化，发版链路自动化上线，产物与手工出包同参） | 版本档案 |
 | [docs/changelog/v1.0.1.md](changelog/v1.0.1.md) | v1.0.1 版本档案（DsPlayer Open 首版：相比 1.0.0 的新增/变化 + 去授权化 + 覆盖升级） | 版本档案 |
 | [docs/changelog/v1.0.0.md](changelog/v1.0.0.md) | v1.0.0 版本档案（MCP 能力面 25→79 工具：源筛选读取/分类 ext/详情选集 URL/完整解析/跨源搜索/全域读写工具/通用作业表/annotations·instructions + Web 源按源默认全屏 + 小屏弹窗折行与统一宽度 + 运行日志自动滚动） | 版本档案 |
