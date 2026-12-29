@@ -1231,6 +1231,7 @@ class DetailController extends GetxController {
                 flag: playFlag,
                 panEpisodeIndex: episode,
                 panEpisodeName: ep.name,
+                vodId: vod.vodId,
               ),
               'play',
               httpFallback: const Duration(seconds: 20),
@@ -1287,6 +1288,9 @@ class DetailController extends GetxController {
               'push://$pushContent',
               panEpisodeIndex: episode,
               panEpisodeName: ep.name,
+              vodId: vod.vodId,
+              flag: playFlag,
+              multiForm: true,
             );
             if (pushed != null) {
               result = pushed;
