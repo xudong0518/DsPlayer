@@ -5,14 +5,24 @@ import 'package:flutter/widgets.dart'
         BuildContext,
         DirectionalFocusAction,
         DirectionalFocusIntent,
+        Element,
+        ExcludeFocus,
         FocusManager,
         FocusNode,
         FocusScope,
         FocusScopeNode,
+        IndexedStack,
         Intent,
+        ModalRoute,
+        Offstage,
+        Offset,
+        Rect,
+        RenderBox,
+        Size,
         State,
         StatefulWidget,
         TraversalDirection,
+        Visibility,
         Widget;
 
 /// 分区边界回调：返回 true = 已接管（焦点已交相邻分区）；false = 不接管，
@@ -166,4 +176,157 @@ class _BoundaryDirectionalAction extends DirectionalFocusAction {
       onBoundary(intent.direction);
     }
   }
+}
+
+
+/// 焦点节点全局 rect（无渲染对象/未布局返回 null）
+Rect? dsFocusRectOf(FocusNode? node) {
+  final ro = node?.context?.findRenderObject();
+  if (ro is! RenderBox || !ro.hasSize || !ro.attached) return null;
+  return ro.localToGlobal(Offset.zero) & ro.size;
+}
+
+/// 节点是否真可见：Offstage/Visibility 隐藏、ExcludeFocus、以及
+/// IndexedStack 非激活页（壳 LazyIndexedStack 保活各 tab，非激活页
+/// 节点 rect 与激活页重叠且 canRequestFocus 仍为 true——SDK 几何
+/// 遍历会把焦点送到看不见的保活页节点，表象「左移不动/光标消失」，
+/// 2026-12-29 点播 chips 真机实锤）一律排除
+bool dsFocusNodeVisible(FocusNode node) {
+  final ctx = node.context;
+  if (ctx == null) return false;
+  Element? child = ctx as Element;
+  var visible = true;
+  ctx.visitAncestorElements((e) {
+    final w = e.widget;
+    if (w is Offstage && w.offstage) visible = false;
+    if (w is Visibility && !w.visible) visible = false;
+    if (w is ExcludeFocus && w.excluding) visible = false;
+    if (w is IndexedStack && w.index != null && child != null) {
+      var idx = -1;
+      var i = 0;
+      e.visitChildElements((c) {
+        if (identical(c, child)) idx = i;
+        i++;
+      });
+      if (idx >= 0 && idx != w.index) visible = false;
+    }
+    child = e;
+    return visible;
+  });
+  return visible;
+}
+
+/// 对称最近邻方向移焦（2026-12-29 全局左移失效治理）：左右只在
+/// 同行（纵向重叠或中心距 ≤24）内取横向最近者，上下取相邻行
+/// 横向最对位者。替代 SDK DirectionalFocus 几何遍历——其候选含
+/// 保活页/相邻页重叠节点且方向不对称（右移正常、左移落到看不见
+/// 的重叠节点或无落点触发边界误跳），chips/插件卡按钮行/模块卡
+/// 按钮行三处真机同病。行边/首末行无候选返回 null，由调用方走
+/// 边界通知（跨栏）或停住。
+abstract final class DsDirectionalGeometry {
+  static FocusNode? nearest(
+    FocusNode cur,
+    TraversalDirection dir,
+    Iterable<FocusNode> candidates, {
+    Size viewport = Size.zero,
+  }) {
+    final curRect = dsFocusRectOf(cur);
+    if (curRect == null) return null;
+    FocusNode? best;
+    var bestScore = double.infinity;
+    for (final n in candidates) {
+      if (identical(n, cur) || !n.canRequestFocus || n.skipTraversal) {
+        continue;
+      }
+      if (!dsFocusNodeVisible(n)) continue;
+      final r = dsFocusRectOf(n);
+      if (r == null || r.isEmpty) continue;
+      if (viewport != Size.zero &&
+          (r.right <= 0 ||
+              r.bottom <= 0 ||
+              r.left >= viewport.width ||
+              r.top >= viewport.height)) {
+        continue;
+      }
+      final dx = r.center.dx - curRect.center.dx;
+      final dy = r.center.dy - curRect.center.dy;
+      final overlapY =
+          (curRect.bottom < r.bottom ? curRect.bottom : r.bottom) -
+          (curRect.top > r.top ? curRect.top : r.top);
+      double? score;
+      switch (dir) {
+        case TraversalDirection.left:
+        case TraversalDirection.right:
+          // 同行逐格：须整项在该侧（防重叠大项截胡）且纵向重叠
+          final aside = dir == TraversalDirection.left
+              ? r.right <= curRect.left + 4
+              : r.left >= curRect.right - 4;
+          if (!aside) break;
+          if (overlapY <= 0 && dy.abs() > 24) break;
+          final gap = dir == TraversalDirection.left
+              ? curRect.left - r.right
+              : r.left - curRect.right;
+          score =
+              (gap > 0 ? gap : 0) + dy.abs() * 2 + (overlapY <= 0 ? 1000 : 0);
+        case TraversalDirection.up:
+        case TraversalDirection.down:
+          // 相邻行对位：须整项在上/下方，行距优先（最近一行先胜，
+          // 行内再取横向最对位；dx 再大也落该行，如开关行单项）
+          final aside = dir == TraversalDirection.up
+              ? r.bottom <= curRect.top + 4
+              : r.top >= curRect.bottom - 4;
+          if (!aside) break;
+          final gap = dir == TraversalDirection.up
+              ? curRect.top - r.bottom
+              : r.top - curRect.bottom;
+          score = (gap > 0 ? gap : 0) * 10 + dx.abs() * 0.5;
+      }
+      if (score != null && score < bestScore) {
+        bestScore = score;
+        best = n;
+      }
+    }
+    return best;
+  }
+}
+
+/// 统一方向移焦：最近 scope 内最近邻 → 边界通知（跨栏接管）→
+/// 全树视口内最近邻（Rail/设置侧栏按右进内容区等跨 scope 场景，
+/// 限同路由+视口内防相邻页/下层路由截胡）。返回是否已移焦/接管；
+/// false = 行边/首末行停住（调用方 handled 不放行 SDK 几何乱跳）
+bool dsDirectionalMove(
+  FocusNode cur,
+  TraversalDirection dir, {
+  Size viewport = Size.zero,
+}) {
+  FocusScopeNode? scope;
+  for (final a in cur.ancestors) {
+    if (a is FocusScopeNode) {
+      scope = a;
+      break;
+    }
+  }
+  final inScope = scope == null
+      ? null
+      : DsDirectionalGeometry.nearest(cur, dir, scope.traversalDescendants);
+  if (inScope != null) {
+    inScope.requestFocus();
+    return true;
+  }
+  if (DsFocusBoundary.notifyIfAtBoundary(cur, dir)) return true;
+  final route = cur.context == null ? null : ModalRoute.of(cur.context!);
+  final root = DsDirectionalGeometry.nearest(
+    cur,
+    dir,
+    FocusManager.instance.rootScope.traversalDescendants.where((n) {
+      if (route == null || n.context == null) return true;
+      return identical(ModalRoute.of(n.context!), route);
+    }),
+    viewport: viewport,
+  );
+  if (root != null) {
+    root.requestFocus();
+    return true;
+  }
+  return false;
 }

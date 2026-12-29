@@ -282,99 +282,43 @@ class _PageFirstFocusState extends State<PageFirstFocus> {
     return kept;
   }
 
-  /// 行分组：纵向重叠过半或中心距 ≤18 视为同行，行内按 x 排序
-  List<List<_OrderedCandidate>> _rows(List<_OrderedCandidate> cands) {
-    final rows = <List<_OrderedCandidate>>[];
-    for (final c in cands) {
-      var placed = false;
-      for (final row in rows) {
-        final ref = row.first.rect;
-        final overlap = (ref.bottom < c.rect.bottom ? ref.bottom : c.rect.bottom) -
-            (ref.top > c.rect.top ? ref.top : c.rect.top);
-        final minH = ref.height < c.rect.height ? ref.height : c.rect.height;
-        if (overlap > minH * 0.5 ||
-            (ref.center.dy - c.rect.center.dy).abs() <= 18) {
-          row.add(c);
-          placed = true;
-          break;
-        }
-      }
-      if (!placed) rows.add([c]);
-    }
-    for (final row in rows) {
-      row.sort((a, b) => a.rect.center.dx.compareTo(b.rect.center.dx));
-    }
-    rows.sort((a, b) =>
-        a.first.rect.center.dy.compareTo(b.first.rect.center.dy));
-    return rows;
-  }
-
-  /// 行序移动：左右同行逐格（行边停住）；上下到相邻行内横向
-  /// 最对位项（首末行停住）。返回是否真的移了焦
+  /// 行序移动（最近邻口径，2026-12-29 #12 真机：插件卡/模块卡
+  /// 按钮行左移不到、查看日志右移不到导入配置）：旧行分组 first-fit
+  /// 以行首 rect 为参照，按钮行与开关/FAB 等异高项混排时分组错位，
+  /// 同行项被拆到不同行后左右停住。改对称最近邻：左右同行
+  /// （纵向重叠）横向最近、上下相邻行横向最对位，候选仍限
+  /// 本域+同路由顶栏/FAB。行边/首末行无候选停住。返回是否移焦
   bool _orderedMove(TraversalDirection dir) {
     if (!mounted || !widget.active) return false;
     final cur = FocusManager.instance.primaryFocus;
     if (cur == null) return false;
     final cands = _candidates();
     if (cands.isEmpty) return false;
-    final rows = _rows(cands);
-    // 当前项定位：本身在候选内取之；被去重的同心节点取同心份；
-    // 都不在（顶栏裸项等）按最近中心锚定行列
-    var rowIdx = -1;
-    var colIdx = -1;
-    for (var i = 0; i < rows.length && rowIdx < 0; i++) {
-      for (var j = 0; j < rows[i].length; j++) {
-        if (identical(rows[i][j].node, cur)) {
-          rowIdx = i;
-          colIdx = j;
-          break;
-        }
-      }
-    }
-    final curRect = _rectOf(cur);
-    if (rowIdx < 0) {
+    // 当前项不在候选（被去重的同心节点/顶栏裸项）：先落最近候选
+    if (!cands.any((c) => identical(c.node, cur))) {
+      final curRect = _rectOf(cur);
       if (curRect == null) return false;
+      var best = cands.first;
       var bestDist = double.infinity;
-      for (var i = 0; i < rows.length; i++) {
-        for (var j = 0; j < rows[i].length; j++) {
-          final d = (rows[i][j].rect.center - curRect.center).distance;
-          if (d < bestDist) {
-            bestDist = d;
-            rowIdx = i;
-            colIdx = j;
-          }
+      for (final c in cands) {
+        final d = (c.rect.center - curRect.center).distance;
+        if (d < bestDist) {
+          bestDist = d;
+          best = c;
         }
       }
-      // 锚点不是当前焦点本身时，本次先落锚点（看得见的落点）
-      rows[rowIdx][colIdx].node.requestFocus();
+      best.node.requestFocus();
       return true;
     }
-    final row = rows[rowIdx];
-    final curCenter = row[colIdx].rect.center;
-    _OrderedCandidate? target;
-    switch (dir) {
-      case TraversalDirection.left:
-        if (colIdx > 0) target = row[colIdx - 1];
-      case TraversalDirection.right:
-        if (colIdx < row.length - 1) target = row[colIdx + 1];
-      case TraversalDirection.up:
-      case TraversalDirection.down:
-        final next = dir == TraversalDirection.up ? rowIdx - 1 : rowIdx + 1;
-        if (next >= 0 && next < rows.length) {
-          var bestDx = double.infinity;
-          for (final c in rows[next]) {
-            final dx = (c.rect.center.dx - curCenter.dx).abs();
-            if (dx < bestDx) {
-              bestDx = dx;
-              target = c;
-            }
-          }
-        }
-    }
+    final target = DsDirectionalGeometry.nearest(
+      cur,
+      dir,
+      cands.map((c) => c.node),
+    );
     if (target == null) return false;
-    target.node.requestFocus();
+    target.requestFocus();
     debugPrint('[DSDEBUG] pageFirstFocus ordered dir=$dir '
-        'to=${target.node.debugLabel}');
+        'to=${target.debugLabel}');
     return true;
   }
 

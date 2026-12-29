@@ -29,7 +29,6 @@ import 'package:flutter/widgets.dart'
         Color,
         Container,
         Curves,
-        DirectionalFocusAction,
         DirectionalFocusIntent,
         EdgeInsets,
         Focus,
@@ -37,6 +36,7 @@ import 'package:flutter/widgets.dart'
         FocusNode,
         FontWeight,
         Intent,
+        MediaQuery,
         Offset,
         Positioned,
         RenderBox,
@@ -44,6 +44,7 @@ import 'package:flutter/widgets.dart'
         ScrollableState,
         Shortcuts,
         SingleActivator,
+        Size,
         Stack,
         StackFit,
         State,
@@ -197,19 +198,18 @@ class _DsFocusableState extends State<DsFocusable> {
 
   bool? _onDirection(TraversalDirection dir) => widget.onDirection?.call(dir);
 
-  /// 方向键早期拦截（2026-12-29 真机：我的页快捷卡右移逐格正常、
-  /// 左移不动）：onDirection 此前只挂 Actions 层，键事件要先穿过
-  /// 焦点节点到根 Shortcuts 才转 DirectionalFocusIntent，途中任一
-  /// 祖先 Shortcuts/Focus 先消费该方向（如文本编辑/滚动类绑定）
-  /// 就永远到不了本层，且方向不对称极难定位。改挂
-  /// FocusManager 早期处理器：本节点为 primaryFocus 时方向键
-  /// 第一时间到 onDirection，消费则 handled；不消费则本层直接
-  /// 几何移焦 + 边界通知（与 _DirectionalAction 同口径，不双发）。
-  /// Actions 路径保留给自动化 Actions.invoke 派发。
+  /// 方向键早期拦截（2026-12-29 两轮真机）：onDirection 此前只挂
+  /// Actions 层会被途中绑定先消费（快捷卡左移不动）；无 onDirection
+  /// 的普通项（分类 chips/插件卡按钮行/模块卡按钮行）走 SDK 几何
+  /// 遍历，候选含保活页重叠节点、方向不对称——右移正常、左移落到
+  /// 看不见节点或无落点（#12 三处同病）。统一早期接管：onDirection
+  /// 先行消费；否则对称最近邻几何移焦（dsDirectionalMove：同行逐格、
+  /// 上下对位、不可见候选过滤、行边边界跨栏）。
+  /// 祖先挂 Focus.onKeyEvent 键层（Rail/设置侧栏/播放器控制栏/阅读器
+  /// 等自有方向语义）时让行不抢；descendantsFocusable 容器（播放器
+  /// 小窗）保持旧行为。Actions 路径保留给自动化派发。
   KeyEventResult _earlyDirectionKey(KeyEvent event) {
-    if (widget.onDirection == null || !_node.hasPrimaryFocus) {
-      return KeyEventResult.ignored;
-    }
+    if (!_node.hasPrimaryFocus) return KeyEventResult.ignored;
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }
@@ -221,11 +221,34 @@ class _DsFocusableState extends State<DsFocusable> {
       _ => null,
     };
     if (dir == null) return KeyEventResult.ignored;
-    if (widget.onDirection!(dir) == true) return KeyEventResult.handled;
-    final before = FocusManager.instance.primaryFocus;
-    before?.focusInDirection(dir);
-    DsFocusBoundary.notifyIfAtBoundary(before, dir);
+    if (widget.onDirection?.call(dir) == true) {
+      return KeyEventResult.handled;
+    }
+    if (!PlatformUtils.tvLike || widget.descendantsFocusable) {
+      return KeyEventResult.ignored;
+    }
+    if (_hasAncestorKeyLayer()) return KeyEventResult.ignored;
+    dsDirectionalMove(
+      _node,
+      dir,
+      viewport: MediaQuery.maybeOf(context)?.size ?? Size.zero,
+    );
     return KeyEventResult.handled;
+  }
+
+  /// 祖先是否有自有键层（Focus.onKeyEvent 非空）：有则方向语义归
+  /// 祖先（Rail 循环/跨栏记忆、播放器显隐/seek 等），本层不抢
+  bool _hasAncestorKeyLayer() {
+    var found = false;
+    context.visitAncestorElements((e) {
+      final w = e.widget;
+      if (w is Focus && w.onKeyEvent != null) {
+        found = true;
+        return false;
+      }
+      return true;
+    });
+    return found;
   }
 
   @override
@@ -470,17 +493,17 @@ class _DirectionalAction extends CallbackAction<DirectionalFocusIntent> {
   _DirectionalAction(this._handler) : super(onInvoke: (_) => null);
 
   final bool? Function(TraversalDirection) _handler;
-  final DirectionalFocusAction _fallback = DirectionalFocusAction();
 
   @override
   void invoke(DirectionalFocusIntent intent) {
     if (_handler(intent.direction) == true) return;
-    final before = FocusManager.instance.primaryFocus;
-    _fallback.invoke(intent);
-    // 域内无候选（焦点未变）= 已到分区边界：通知相邻分区接管
-    // （内容区最左按左 → 左导航、设置右列最左按左 → 左菜单）。
-    // scope 级 Actions 收不到此事件（本 Actions 最近者胜），必须在此发
-    DsFocusBoundary.notifyIfAtBoundary(before, intent.direction);
+    final cur = FocusManager.instance.primaryFocus;
+    if (cur == null) return;
+    // 与早期键处理器同口径最近邻几何（自动化 Actions.invoke 派发）
+    final viewport = cur.context == null
+        ? Size.zero
+        : MediaQuery.maybeOf(cur.context!)?.size ?? Size.zero;
+    dsDirectionalMove(cur, intent.direction, viewport: viewport);
   }
 }
 
