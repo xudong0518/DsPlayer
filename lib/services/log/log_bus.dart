@@ -133,7 +133,10 @@ class LogBus {
     //（关窗态）不再付出全文正则脱敏 + 64K 截断拷贝
     final (tag, rawRest) = normalizePrefix(raw);
     final level = _inferLevel(rawRest);
-    if (!collecting && level != LogLevel.error) return;
+    // dirKey 方向键诊断行保底采集（同 play 口径）：此前 [DSDEBUG]
+    // 前缀被推断 D 级、release levelFloor=INFO 挡掉且关窗短路，
+    // 主人导出日志看不到按键记录（2026-12-29 #14 实锤）
+    if (!collecting && level != LogLevel.error && tag != 'dirkey') return;
     _flushExpiredSummaries();
     if (_isDuplicateError(level, tag, rawRest)) return;
     final rest = redact(_trunc(
@@ -201,7 +204,7 @@ class LogBus {
     // play 形态行保底采集（2026-12-29 真机两轮日志无 play 行无法
     // 判型）：不受悬浮日志开关/暂停/级别下限影响，量小（点集一次
     // 数行）且已脱敏形态化，保证导出必有 play 行。
-    final isPlay = tag == 'play';
+    final isPlay = tag == 'play' || tag == 'dirkey';
     if (!collecting && !isPlay) return;
     if (level.index < _levelFloor && !isPlay) return;
     // 错误单独限额：error 最多占缓冲一半，超额先淘汰最旧 error，
