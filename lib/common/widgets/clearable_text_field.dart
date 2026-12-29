@@ -2,7 +2,7 @@ import 'package:ds_player/pages/common/focus/tv_keyboard_sheet.dart';
 import 'package:ds_player/utils/tv_keys.dart';
 import 'package:ds_player/utils/wide_layout.dart';
 import 'package:flutter/services.dart'
-    show KeyDownEvent, KeyRepeatEvent, LogicalKeyboardKey, SystemChannels;
+    show KeyDownEvent, KeyEvent, KeyRepeatEvent, LogicalKeyboardKey, SystemChannels;
 import 'package:material_ui/material_ui.dart';
 
 /// 统一清除按钮输入框（docs/ui/INPUT-CLEARABLE-DESIGN.md）：有值即显示
@@ -114,6 +114,11 @@ class ClearableTextField extends StatefulWidget {
 class _ClearableTextFieldState extends State<ClearableTextField> {
   TextEditingController? _own;
 
+  /// 自持焦点节点（外部未传时）：早期方向键处理器靠它判定
+  /// 「焦点在本框」；外部传 node 时用外部的
+  final FocusNode _ownFocusNode = FocusNode(debugLabel: 'clearableField');
+  FocusNode get _focusNode => widget.focusNode ?? _ownFocusNode;
+
   /// IME 解锁标志：用户在键盘 sheet 显式选系统输入法后解锁（readOnly
   /// 解除、正常 IME 输入），保持到组件销毁。TV 盒子多数无可用 IME，此
   /// 通道是兜底；解锁后方向键交回光标移动（系统语义），BACK 收 IME 逃离
@@ -141,15 +146,100 @@ class _ClearableTextFieldState extends State<ClearableTextField> {
 
   bool _hasText = false;
 
+  /// TV 接管态方向键早期拦截（2026-12-29 真机复测证伪上一轮：
+  /// 选择片源弹层搜索框按右仍到不了刷新/网格钮）。上一轮只挂
+  /// 祖先 Focus.onKeyEvent + Actions.invoke(DirectionalFocusIntent)，
+  /// 键事件途中可被更近的文本编辑绑定先消费、或 intent 的
+  /// ignoreTextFields 语义在文本框内被吞，祖先层根本收不到。
+  /// 改 FocusManager 早期处理器：接管态且焦点在本框时方向键
+  /// 第一时间移焦；SDK 几何移动无落点时同行/同列几何兜底
+  /// （刷新/网格钮与搜索框同行，中心距最近者胜）。
+  KeyEventResult _earlyArrowKey(KeyEvent event) {
+    if (!_tvTakeover || !_focusNode.hasPrimaryFocus) {
+      return KeyEventResult.ignored;
+    }
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final dir = switch (event.logicalKey) {
+      _ when TvKeys.isUp(event.logicalKey) => TraversalDirection.up,
+      _ when TvKeys.isDown(event.logicalKey) => TraversalDirection.down,
+      _ when TvKeys.isLeft(event.logicalKey) => TraversalDirection.left,
+      _ when TvKeys.isRight(event.logicalKey) => TraversalDirection.right,
+      _ => null,
+    };
+    if (dir == null) return KeyEventResult.ignored;
+    final before = FocusManager.instance.primaryFocus;
+    before?.focusInDirection(dir);
+    var moved = !identical(before, FocusManager.instance.primaryFocus);
+    if (!moved) moved = _geometricFallback(dir);
+    debugPrint('[DSDEBUG] ctf arrow dir=$dir takeover=$_tvTakeover '
+        'moved=$moved to=${FocusManager.instance.primaryFocus?.debugLabel}');
+    return KeyEventResult.handled;
+  }
+
+  /// 同行/同列几何兜底：最近 scope 内找方向上中心距最近、横轴
+  /// 偏移在行高量级内的可聚焦项（防左移误跳到下方 tag/列表行）
+  bool _geometricFallback(TraversalDirection dir) {
+    final cur = _focusNode;
+    final curRect = _rectOf(cur);
+    if (curRect == null) return false;
+    FocusScopeNode? scope;
+    for (final a in cur.ancestors) {
+      if (a is FocusScopeNode) {
+        scope = a;
+        break;
+      }
+    }
+    final candidates =
+        scope?.traversalDescendants ??
+        FocusManager.instance.rootScope.traversalDescendants;
+    FocusNode? best;
+    var bestScore = double.infinity;
+    for (final n in candidates) {
+      if (identical(n, cur) || !n.canRequestFocus || n.skipTraversal) {
+        continue;
+      }
+      final r = _rectOf(n);
+      if (r == null || r.isEmpty) continue;
+      final dx = r.center.dx - curRect.center.dx;
+      final dy = r.center.dy - curRect.center.dy;
+      final (main, cross) = switch (dir) {
+        TraversalDirection.right => (dx, dy.abs()),
+        TraversalDirection.left => (-dx, dy.abs()),
+        TraversalDirection.down => (dy, dx.abs()),
+        TraversalDirection.up => (-dy, dx.abs()),
+      };
+      if (main <= 0 || cross > 72) continue;
+      final score = main + cross * 2;
+      if (score < bestScore) {
+        bestScore = score;
+        best = n;
+      }
+    }
+    if (best == null) return false;
+    best.requestFocus();
+    return true;
+  }
+
+  Rect? _rectOf(FocusNode node) {
+    final ro = node.context?.findRenderObject();
+    if (ro is! RenderBox || !ro.hasSize || !ro.attached) return null;
+    return ro.localToGlobal(Offset.zero) & ro.size;
+  }
+
   @override
   void initState() {
     super.initState();
+    FocusManager.instance.addEarlyKeyEventHandler(_earlyArrowKey);
     _ctrl.addListener(_onTextChanged);
     _hasText = _ctrl.text.isNotEmpty;
   }
 
   @override
   void dispose() {
+    FocusManager.instance.removeEarlyKeyEventHandler(_earlyArrowKey);
+    _ownFocusNode.dispose();
     _ctrl.removeListener(_onTextChanged);
     _own?.dispose();
     super.dispose();
@@ -200,7 +290,7 @@ class _ClearableTextFieldState extends State<ClearableTextField> {
     }
     Widget field = TextField(
       controller: _ctrl,
-      focusNode: widget.focusNode,
+      focusNode: _focusNode,
       decoration: deco,
       obscureText: widget.obscureText,
       maxLines: widget.maxLines,
@@ -273,7 +363,7 @@ class _ClearableTextFieldState extends State<ClearableTextField> {
                   onIme: () {
                     if (!mounted) return;
                     setState(() => _imeUnlocked = true);
-                    _focusOf(context).requestFocus();
+                    _focusNode.requestFocus();
                     SystemChannels.textInput.invokeMethod('TextInput.show');
                   },
                 );
@@ -287,8 +377,4 @@ class _ClearableTextFieldState extends State<ClearableTextField> {
     );
   }
 
-  /// IME 解锁后回焦输入框：外部 node 优先，否则从树里找（autofocus 场景
-  /// TextField 内部已持有节点，聚焦链上最近 EditableText 即本框）
-  FocusNode _focusOf(BuildContext context) =>
-      widget.focusNode ?? Focus.of(context);
 }
