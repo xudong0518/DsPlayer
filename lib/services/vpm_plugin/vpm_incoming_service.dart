@@ -5,8 +5,16 @@ import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:ds_player/models/t4/t4.dart' show T4Vod;
+import 'package:ds_player/pages/detail/detail_controller.dart'
+    show DetailArgs;
 import 'package:ds_player/pages/plugins/widgets/vpm_import_flow.dart'
     show importVpmPackage;
+import 'package:ds_player/router/app_pages.dart' show Routes;
+import 'package:ds_player/services/site/site_service.dart'
+    show SiteController;
+import 'package:ds_player/services/vpm_plugin/vpm_plugin_manager.dart'
+    show VpmPluginManager;
 import 'package:ds_player/services/vpm_plugin/vpm_plugin_model.dart'
     show VpmBridgeContract;
 
@@ -36,6 +44,14 @@ class VpmIncomingService extends GetxService {
   }
 
   Future<dynamic> _handle(MethodCall call) async {
+    if (call.method == VpmBridgeContract.playRequest) {
+      await _handlePlay(call.arguments);
+      return null;
+    }
+    if (call.method == VpmBridgeContract.openDetailRequest) {
+      await _handleOpenDetail(call.arguments);
+      return null;
+    }
     if (call.method != VpmBridgeContract.openedVpm) return null;
     final args = call.arguments;
     final name = args is Map ? args['name']?.toString() ?? '' : '';
@@ -52,5 +68,98 @@ class VpmIncomingService extends GetxService {
     }
     unawaited(importVpmPackage(context, path));
     return null;
+  }
+
+  /// 模块页 host.play：组预置选集详情（集串原样进 playUrl，详情页
+  /// 起播时经站源 Spider playerContent 解析 dlv://，http 直链直播）。
+  /// 站源未注入先刷新模块列表再查，仍无给明确提示不静默。
+  Future<void> _handlePlay(dynamic raw) async {
+    final args = raw is Map ? raw : const {};
+    final moduleId = args['moduleId']?.toString() ?? '';
+    final instanceId = args['instanceId']?.toString() ?? '';
+    final url = args['url']?.toString() ?? '';
+    final title = args['title']?.toString() ?? '';
+    if (url.isEmpty) {
+      SmartDialog.showToast('播放失败：播放地址为空');
+      return;
+    }
+    final siteKey = await _ensureSiteKey(moduleId, instanceId);
+    if (siteKey == null) return;
+    final name = title.isEmpty ? '播放' : title;
+    // 集名清洗 $/# 防 playUrl 分隔符冲突（同 Web 桥口径）
+    final epName = name.replaceAll(RegExp(r'[$#]'), ' ').trim();
+    final vod = T4Vod(
+      vodId: 'vpm_${moduleId}_$url'.hashCode.toString(),
+      vodName: name,
+      playFrom: '默认线路',
+      playUrl: '${epName.isEmpty ? '播放' : epName}\$$url',
+    );
+    _routeDetail(siteKey, vod, presetEpisodes: true);
+  }
+
+  /// 模块页 host.openDetail：占位 vod 进原生详情链现拉全量。
+  Future<void> _handleOpenDetail(dynamic raw) async {
+    final args = raw is Map ? raw : const {};
+    final moduleId = args['moduleId']?.toString() ?? '';
+    final instanceId = args['instanceId']?.toString() ?? '';
+    final sourceKey = args['sourceKey']?.toString() ?? '';
+    final mediaId = args['mediaId']?.toString() ?? '';
+    if (mediaId.isEmpty) {
+      SmartDialog.showToast('打开详情失败：媒体 id 为空');
+      return;
+    }
+    final siteKey = sourceKey.isNotEmpty
+        ? await _ensureSiteKey(moduleId, instanceId, preferred: sourceKey)
+        : await _ensureSiteKey(moduleId, instanceId);
+    if (siteKey == null) return;
+    final vod = T4Vod(
+      vodId: mediaId,
+      vodName: args['title']?.toString() ?? '',
+      vodPic: args['poster']?.toString() ?? '',
+    );
+    _routeDetail(siteKey, vod);
+  }
+
+  /// 站源 key 确认：优先 preferred，次 module:<id>:<instance>，
+  /// 未注入先刷新模块列表触发派生注入再查；仍无 toast 说明。
+  Future<String?> _ensureSiteKey(
+    String moduleId,
+    String instanceId, {
+    String? preferred,
+  }) async {
+    final candidates = <String>[
+      if (preferred != null && preferred.isNotEmpty) preferred,
+      if (moduleId.isNotEmpty)
+        'module:$moduleId:${instanceId.isEmpty ? 'main' : instanceId}',
+    ];
+    for (final key in candidates) {
+      if (SiteController.to.byKey(key) != null) return key;
+    }
+    await VpmPluginManager.listModules();
+    for (final key in candidates) {
+      if (SiteController.to.byKey(key) != null) return key;
+    }
+    // instanceId 未知时按模块前缀兜底找已注入站源
+    if (moduleId.isNotEmpty) {
+      for (final site in SiteController.to.sites) {
+        if (site.key.startsWith('module:$moduleId:')) return site.key;
+      }
+    }
+    SmartDialog.showToast('站源未注入，请确认模块已启用后重试');
+    return null;
+  }
+
+  void _routeDetail(String siteKey, T4Vod vod,
+      {bool presetEpisodes = false}) {
+    final args = DetailArgs(
+      siteKey: siteKey,
+      vod: vod,
+      presetEpisodes: presetEpisodes,
+    );
+    if (Get.currentRoute == Routes.detail) {
+      Get.offNamed(Routes.detail, arguments: args, preventDuplicates: false);
+    } else {
+      Get.toNamed(Routes.detail, arguments: args);
+    }
   }
 }

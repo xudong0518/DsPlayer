@@ -62,6 +62,15 @@ abstract final class VpmBridgeContract {
   /// 外部 .vpm 打开事件（原生→Dart）：payload {name, path}。
   static const String openedVpm = 'openedVpm';
 
+  /// 模块页 host.play 请求（原生→Dart）：
+  /// payload {moduleId, instanceId, url, title}，url 可为 dlv:// 集串
+  /// （站源 Spider playerContent 解析）或 http 直链。
+  static const String playRequest = 'playRequest';
+
+  /// 模块页 host.openDetail 请求（原生→Dart）：
+  /// payload {moduleId, instanceId, sourceKey, mediaId, title, poster}。
+  static const String openDetailRequest = 'openDetailRequest';
+
   static const List<String> methods = [
     listModules,
     inspectPackage,
