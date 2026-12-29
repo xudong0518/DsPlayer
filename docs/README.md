@@ -330,6 +330,7 @@
 | [docs/changelog/v0.4.2.md](changelog/v0.4.2.md) | v0.4.2 版本档案 | 版本档案 |
 | [docs/changelog/v0.4.3.md](changelog/v0.4.3.md) | v0.4.3 版本档案 | 版本档案 |
 | [docs/changelog/v0.4.5.md](changelog/v0.4.5.md) | v0.4.5 版本档案 | 版本档案 |
+| [docs/changelog/v1.3.45.md](changelog/v1.3.45.md) | v1.3.45 版本档案（TV 焦点系统全面审计修复） | 版本档案 |
 | [docs/changelog/v1.3.44.md](changelog/v1.3.44.md) | v1.3.44 版本档案（TV 焦点落焦修复） | 版本档案 |
 | [docs/changelog/v1.3.43.md](changelog/v1.3.43.md) | v1.3.43 版本档案（TV 焦点跨栏修复） | 版本档案 |
 | [docs/changelog/v1.3.42.md](changelog/v1.3.42.md) | v1.3.42 版本档案（源码覆盖更新 + 本机二进制补齐入库） | 版本档案 |
