@@ -268,7 +268,7 @@ class _VodPageState extends State<VodPage> {
   void _swipeCategory(bool next) {
     final hasRec = !controller.recommendHidden.value;
     final tabs = [
-      if (hasRec) const T4Category(typeId: '', name: '推荐'),
+      if (hasRec) T4Category(typeId: '', name: '推荐'),
       ...controller.classes,
     ];
     final target = categorySwipeTargetIndex(
@@ -605,7 +605,7 @@ class _VodPageState extends State<VodPage> {
       // 推荐无内容时隐藏「推荐」chip（首页接口空且 category('') 也空）
       final tabs = [
         if (!controller.recommendHidden.value)
-          const T4Category(typeId: '', name: '推荐'),
+          T4Category(typeId: '', name: '推荐'),
         ...classes,
       ];
       return CategoryChipsBar(
@@ -718,7 +718,7 @@ class _VodPageState extends State<VodPage> {
     // 推荐无内容时隐藏「推荐」项（与 chips 行一致）
     final tabs = [
       if (!controller.recommendHidden.value)
-        const T4Category(typeId: '', name: '推荐'),
+        T4Category(typeId: '', name: '推荐'),
       ...controller.classes,
     ];
     final picked = await showCategorySheet(
