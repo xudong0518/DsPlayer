@@ -339,7 +339,7 @@ bool scopeMatches(T4Site s, SiteCheckScope scope) {
 /// `loaders/spiders` 为主进程共享单例），若落进 HTTP 桶的并发滑动窗口，
 /// 批量检测将对同一 jar 并发初始化，与 v1.4.3 的串行初始化链路不符。
 bool isEngineBucket(T4Site s) =>
-    s.isPy || s.isQjs || s.isDrpy3 || s.isJar;
+    s.isPy || s.isQjs || s.isDrpy3 || s.isJar || s.isVpm;
 
 /// 引擎可用性前置（D3）：不可用返回用户可读原因（→ not_supported 秒回
 /// 不烧超时），可用返回 null。qjs 系（qjs/dr3/dr2）同闸

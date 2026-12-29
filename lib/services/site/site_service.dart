@@ -16,6 +16,7 @@ import 'package:ds_player/services/qjs_plugin/dr2_source_store.dart';
 import 'package:ds_player/services/qjs_plugin/qjs_source_store.dart';
 import 'package:ds_player/services/web/web_source_store.dart';
 import 'package:ds_player/services/pan/pan_drive.dart';
+import 'package:ds_player/services/vpm_plugin/vpm_plugin_manager.dart';
 import 'package:ds_player/services/t4/parse_manager.dart' show ParseManager;
 import 'package:ds_player/utils/site_backup.dart';
 import 'package:ds_player/utils/site_trash.dart';
@@ -105,6 +106,27 @@ class SourceProfile {
     lastRefresh: lastRefresh ?? this.lastRefresh,
   );
 }
+
+/// VPM 模块站源派生（纯函数，契约测试直入）：已启用模块的注册站源
+/// → T4Site。key=`module:<moduleId>:<instanceId>` 稳定不变，模块更新
+/// 后同 key 新 api/ext 即热替换；停用/卸载模块不在入参或 enabled=false
+/// 即撤销。不落 profile（fromProfile 空），快照播种白名单不认 vpm，
+/// 停用后不会从快照复活（仿 pan 虚拟源）。
+List<T4Site> vpmSitesOf(List<VpmModuleInfo> modules) => [
+      for (final m in modules)
+        if (m.enabled)
+          for (final src in m.sources)
+            T4Site(
+              key: src.key,
+              name: src.name.isNotEmpty ? src.name : m.displayName,
+              api: src.api,
+              ext: src.extension,
+              searchable: 1,
+              quickSearch: 1,
+              filterable: 1,
+              sourceType: 'vpm',
+            ),
+    ];
 
 /// 源管理 + 全局当前源（Get.put 全局单例）
 class SiteController extends GetxController {
@@ -252,6 +274,11 @@ class SiteController extends GetxController {
     );
     // 回收站 30 天超期清理（SOURCE-CHECK-DESIGN §3.3；静默，失败无感）
     Future<void>.microtask(SiteTrash.cleanupExpired);
+    // VPM 模块站源：监听模块列表变化重建合成视图（装/卸/启停/更新
+    // 后 manager 自动刷新 modules，站源随之注入/撤销/热替换）；
+    // 启动拉一次（冷启动 lifecycle 模块已注册站源，非 Android 静默失败）
+    VpmPluginManager.modules.addListener(_rebuildSites);
+    Future<void>.microtask(() => VpmPluginManager.listModules());
   }
 
   /// 本地源失效清理（2026-09-19 todo4#3 用户拍板）：扫描完成后，sdcard 上
@@ -782,6 +809,10 @@ class SiteController extends GetxController {
   /// `pan_<id>` 源，并同步 current / homeSiteKey / 持久化快照）
   void refreshPanSites() => _rebuildSites();
 
+  /// VPM 模块站源刷新（模块装/卸/启停后 modules 监听已自动重建，
+  /// 此入口供显式调用方兜底）
+  void refreshVpmSites() => _rebuildSites();
+
   void _loadFromDb() {
     // profiles
     final rawProfiles = GStorage.site.get('profiles');
@@ -890,6 +921,11 @@ class SiteController extends GetxController {
       }
     } catch (e) {
       debugPrint('[site] pan sites build failed: $e');
+    }
+    // VPM 模块站源（第二期业务映射）：从已启用模块注册表派生，
+    // 停用/卸载即撤销，不靠快照播种（isManualOrLocalSite 不含 vpm）
+    for (final s in vpmSitesOf(VpmPluginManager.modules.value)) {
+      if (!merged.any((m) => m.key == s.key)) merged.add(s);
     }
     sites.value = merged;
     // current 校正：跳过禁用源（回落集 = activeSites，§3.2）
