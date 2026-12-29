@@ -262,7 +262,12 @@ class T4Site {
 class T4Category {
   final String typeId;
   final String name;
-  const T4Category({required this.typeId, required this.name});
+  // 构造即消毒（同 T4Vod 口径）：直构造旁路（category tabs 等）
+  // 不得把孤立代理带入 UI。原 const 构造改为普通构造，
+  // 调用点 const 须同步去除（home/vod '推荐' 字面量）
+  T4Category({required String typeId, required String name})
+      : typeId = sanitizeLoneSurrogates(typeId),
+        name = sanitizeLoneSurrogates(name);
 
   factory T4Category.fromJson(Map<String, dynamic> json) => T4Category(
     typeId: _clean(json['type_id']),
@@ -273,7 +278,9 @@ class T4Category {
 class T4FilterOption {
   final String value;
   final String label;
-  const T4FilterOption({required this.value, required this.label});
+  T4FilterOption({required String value, required String label})
+      : value = sanitizeLoneSurrogates(value),
+        label = sanitizeLoneSurrogates(label);
 
   factory T4FilterOption.fromJson(dynamic v) {
     if (v is Map) {
@@ -290,11 +297,12 @@ class T4FilterGroup {
   final String key;
   final String name;
   final List<T4FilterOption> options;
-  const T4FilterGroup({
-    required this.key,
-    required this.name,
+  T4FilterGroup({
+    required String key,
+    required String name,
     required this.options,
-  });
+  })  : key = sanitizeLoneSurrogates(key),
+        name = sanitizeLoneSurrogates(name);
 
   factory T4FilterGroup.fromJson(Map<String, dynamic> json) => T4FilterGroup(
     key: _clean(json['key']),
@@ -308,13 +316,16 @@ class T4FilterGroup {
 class T4Episode {
   final String name;
   final String url;
-  const T4Episode({required this.name, required this.url});
+  T4Episode({required String name, required String url})
+      : name = sanitizeLoneSurrogates(name),
+        url = sanitizeLoneSurrogates(url);
 }
 
 class T4PlayLine {
   final String name;
   final List<T4Episode> episodes;
-  const T4PlayLine({required this.name, required this.episodes});
+  T4PlayLine({required String name, required this.episodes})
+      : name = sanitizeLoneSurrogates(name);
 }
 
 class T4Vod {
