@@ -43,6 +43,8 @@ class _SettingsPageState extends State<SettingsPage>
   /// 内容区（记忆/首项）；内容区最左再按左回侧栏当前组项
   /// （2026-12-29 主人真机纠正双向跨栏，返回键分层保留）
   final _tabsScope = FocusScopeNode();
+  final _tabsKeyNode =
+      FocusNode(canRequestFocus: false, debugLabel: 'dsSettingsTabsKey');
   final _contentScope = FocusScopeNode();
 
   /// 侧栏组项持久焦点节点表：返回键从内容区逃离时落「当前组项」
@@ -89,6 +91,7 @@ class _SettingsPageState extends State<SettingsPage>
     _tabController.removeListener(_onTabTick);
     _tabController.dispose();
     _tabsScope.dispose();
+    _tabsKeyNode.dispose();
     _contentScope.dispose();
     for (final n in _tabNodes.values) {
       n.dispose();
@@ -247,6 +250,7 @@ class _SettingsPageState extends State<SettingsPage>
         // DsFocusable 自带 DirectionalFocusAction 先消费方向键（壳 Rail
         // 同款实锤，2026-09-26）
         Focus(
+          focusNode: _tabsKeyNode,
           onKeyEvent: _onTabsKey,
           child: DsFocusScope(
             node: _tabsScope,
