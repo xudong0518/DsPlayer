@@ -12,6 +12,8 @@ import 'package:ds_player/router/app_pages.dart';
 import 'package:ds_player/services/history_service.dart';
 import 'package:ds_player/services/site/site_service.dart';
 import 'package:ds_player/services/automation/ui_actions.dart';
+import 'package:ds_player/pages/common/focus/ds_focusable.dart';
+import 'package:ds_player/utils/platform_utils.dart';
 import 'package:ds_player/utils/storage_pref.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -26,6 +28,45 @@ class HistoryPage extends StatefulWidget {
 
 class _HistoryPageState extends State<HistoryPage> with ScopeArgsMixin {
   final HistoryService service = Get.find<HistoryService>();
+
+  /// 条目焦点节点表（entryKey → 节点，页面内最小焦点记忆实现；
+  /// A 线 FocusMemory 落地后可收编）：首条 autofocus 落首焦，进详情
+  /// 返回后按原节点恢复，删除后落邻位。节点随页面 dispose 全释放
+  final Map<String, FocusNode> _entryNodes = {};
+
+  FocusNode _nodeFor(String key) => _entryNodes.putIfAbsent(
+        key,
+        () => FocusNode(debugLabel: 'history:$key'),
+      );
+
+  @override
+  void dispose() {
+    for (final n in _entryNodes.values) {
+      n.dispose();
+    }
+    super.dispose();
+  }
+
+  /// 删除条目后焦点落邻位（下一条优先，无则上一条/首条）：
+  /// 被删条目持焦时其节点随列表重建卸载，焦点丢失遥控盲走
+  void _removeEntry(String entryKey, int index, List<String> keys) {
+    service.remove(entryKey);
+    if (!PlatformUtils.tvLike) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      for (final k in [
+        if (index + 1 < keys.length) keys[index + 1],
+        if (index > 0) keys[index - 1],
+        if (keys.isNotEmpty) keys.first,
+      ]) {
+        final n = _entryNodes[k];
+        if (n != null && n.context != null && n.canRequestFocus) {
+          n.requestFocus();
+          return;
+        }
+      }
+    });
+  }
 
   @override
   String get scopeFullRoute => Routes.history;
@@ -122,7 +163,8 @@ class _HistoryPageState extends State<HistoryPage> with ScopeArgsMixin {
               layout == VodCardLayout.posterLarge ||
               layout == VodCardLayout.still;
 
-          Widget entryCard(Map item, String entryKey) {
+          final entryKeys = [for (final e in entries) e.key];
+          Widget entryCard(Map item, String entryKey, int index) {
             final site = SiteController.to.byKey(
               (item['site'] is Map ? item['site']['key']?.toString() : null) ??
                   '',
@@ -143,7 +185,7 @@ class _HistoryPageState extends State<HistoryPage> with ScopeArgsMixin {
               vodPic: item['vodPic']?.toString() ?? '',
               vodRemarks: item['vodRemarks']?.toString() ?? '',
             );
-            void open() {
+            Future<void> open() async {
               if (site == null) {
                 // VPM 站源随模块停用/卸载撤销：条目保留，启用模块后可打开
                 // （播放地址多为模块本地流，停用后失效，不硬开）
@@ -154,10 +196,17 @@ class _HistoryPageState extends State<HistoryPage> with ScopeArgsMixin {
                 );
                 return;
               }
-              Get.toNamed(
+              await Get.toNamed(
                 Routes.detail,
                 arguments: DetailArgs(siteKey: site.key, vod: vod),
               );
+              // 焦点记忆：详情返回后恢复原条目（节点仍挂树才请求；
+              // DsFocusable 获焦自带滚入视野，列表滚动跟随焦点）
+              if (!mounted || !PlatformUtils.tvLike) return;
+              final n = _entryNodes[entryKey];
+              if (n != null && n.context != null && n.canRequestFocus) {
+                n.requestFocus();
+              }
             }
 
             // 进度呈现（Q2 裁决）：列表类 = 卡下细进度条；网格类 = 封面左上
@@ -171,7 +220,7 @@ class _HistoryPageState extends State<HistoryPage> with ScopeArgsMixin {
                         vod,
                         onTap: (_) => open(),
                         subtitle: '$sourceName · 第${eps + 1}集',
-                        onLongPress: () => service.remove(entryKey),
+                        onLongPress: () => _removeEntry(entryKey, index, entryKeys),
                       ),
                       Positioned(
                         left: 4,
@@ -210,7 +259,7 @@ class _HistoryPageState extends State<HistoryPage> with ScopeArgsMixin {
                         subtitle:
                             '$sourceName · 第${eps + 1}集 · ${DurationUtils.formatClock(Duration(seconds: position))}'
                             ' · ${time.month}/${time.day}',
-                        onLongPress: () => service.remove(entryKey),
+                        onLongPress: () => _removeEntry(entryKey, index, entryKeys),
                       ),
                       const SizedBox(height: 4),
                       ClipRRect(
@@ -224,7 +273,17 @@ class _HistoryPageState extends State<HistoryPage> with ScopeArgsMixin {
                       ),
                     ],
                   );
-            return card;
+            // 外层 DsFocusable 统一持焦（节点表记忆 + 首条首焦）：
+            // descendantsAreFocusable 原子化使内层卡片焦点让位，
+            // OK=打开、OK 长按=删除与触摸同源；触摸形态视觉透传零变化
+            return DsFocusable(
+              focusNode: _nodeFor(entryKey),
+              autofocus: index == 0 && PlatformUtils.tvLike,
+              onActivate: open,
+              onLongPressActivate: () =>
+                  _removeEntry(entryKey, index, entryKeys),
+              child: card,
+            );
           }
 
           Widget list = isGrid
@@ -237,14 +296,14 @@ class _HistoryPageState extends State<HistoryPage> with ScopeArgsMixin {
                   ),
                   itemCount: entries.length,
                   itemBuilder: (context, i) =>
-                      entryCard(entries[i].value, entries[i].key),
+                      entryCard(entries[i].value, entries[i].key, i),
                 )
               : ListView.separated(
                   padding: const EdgeInsets.all(8),
                   itemCount: entries.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 8),
                   itemBuilder: (context, i) =>
-                      entryCard(entries[i].value, entries[i].key),
+                      entryCard(entries[i].value, entries[i].key, i),
                 );
           return list;
         }),
