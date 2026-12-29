@@ -1,4 +1,7 @@
+import 'dart:async' show unawaited;
+
 import 'package:ds_player/services/pan/pan_provider.dart';
+import 'package:ds_player/services/pan/quark_cookie_sync.dart';
 import 'package:ds_player/utils/json_utils.dart';
 import 'package:ds_player/utils/storage.dart';
 import 'package:ds_player/utils/storage_key.dart';
@@ -152,6 +155,11 @@ class PanStore {
     accounts[account.providerKey] = account;
     accounts.refresh();
     _persistAccounts();
+    // 夸克凭据变更（登录成功/探测刷新/失效标记都汇到这里）即同步
+    // aowu jar 登录门 cookie 文件；失效时同步逻辑负责删文件。
+    if (account.providerKey == 'quark') {
+      unawaited(QuarkCookieSync.sync(account: account));
+    }
   }
 
   /// pan-driver 登录/探测成功：保存最新凭据与账号名，清除失效标记
@@ -193,6 +201,14 @@ class PanStore {
     if (accounts.remove(providerKey) == null) return;
     accounts.refresh();
     _persistAccounts();
+    // 壳子登出夸克：删 jar 登录门 cookie 文件，不留过期登录态
+    //（启动/点集的无账号同步默认保留 jar 原生登录，唯登出动作清理）。
+    if (providerKey == 'quark') {
+      unawaited(QuarkCookieSync.sync(
+        account: null,
+        clearWhenNoAccount: true,
+      ));
+    }
   }
 
   /// 校验结果回写（失效标红，重新登录后由 [saveAccount] 复位）
