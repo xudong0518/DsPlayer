@@ -1,3 +1,5 @@
+import 'package:ds_player/pages/common/focus/ds_focus_scope.dart'
+    show dsDirKeyLog, dsFocusNodeId, dsFocusNodeVisible;
 import 'package:flutter/widgets.dart'
     show
         FocusManager,
@@ -6,7 +8,8 @@ import 'package:flutter/widgets.dart'
         Offset,
         Rect,
         RenderBox,
-        TraversalDirection;
+        TraversalDirection,
+        WidgetsBinding;
 
 /// 判断当前主焦点是否位于 [scope] 域内（沿祖先链查）。
 /// 返回键分层（内容区→回侧栏 / 侧栏→退出）与域键拦截共用
@@ -42,41 +45,83 @@ Rect? focusNodeRect(FocusNode node) {
   return render.localToGlobal(Offset.zero) & render.size;
 }
 
-/// 跨栏进入相邻分区时的落焦：优先该域上次焦点（focusedChild 记忆，
-/// 且矩形与域矩形相交才算当前页可见项——防 LazyIndexedStack/TabBarView
-/// 里其它页的旧节点冒充），否则遍历序首项。成功返回 true
+/// 跨栏进入相邻分区时的落焦（v1.3.43 真机日志治理）：
+/// 旧实现只按「矩形与域相交」过滤候选——LazyIndexedStack 保活页
+/// 节点 rect 与激活页重叠、同样相交，遍历序首项/记忆项可能是保活
+/// 页节点或顶栏图标（日志 entered=true 后焦点落顶栏 664,4，按下
+/// 又回 Rail，内容区逐格进不去；focus=null 只是 debugLabel 在
+/// release 恒 null 的误报）。新口径：
+/// 1. 候选必须真可见（dsFocusNodeVisible：IndexedStack 激活页/
+///    Offstage/Visibility/ExcludeFocus 全过滤）且中心在域内；
+/// 2. 记忆项（focusedChild，含嵌套 scope 递归解析）真可见才用；
+/// 3. 无记忆时按阅读序（行 top 分桶 → left）取首项——站源名/
+///    分类首 chip/首卡，而非遍历序的顶栏图标；
+/// 4. requestFocus 后校验 primaryFocus 真落上，失败顺位试下一
+///    候选；全失败/无候选（加载骨架期）postFrame 重试至多 20 帧，
+///    焦点已进域则停。日志记落焦目标标识+rect。
 bool focusScopeMemoryOrFirst(FocusScopeNode scope) {
-  final memory = scope.focusedChild;
-  if (memory != null &&
-      memory.canRequestFocus &&
-      !memory.skipTraversal &&
-      memory.context != null) {
-    final scopeRect = focusNodeRect(scope);
-    final memoryRect = focusNodeRect(memory);
-    if (scopeRect == null ||
-        (memoryRect != null && memoryRect.overlaps(scopeRect))) {
-      memory.requestFocus();
+  if (_tryEnterScope(scope)) return true;
+  _retryEnterScope(scope, 20);
+  return false;
+}
+
+bool _tryEnterScope(FocusScopeNode scope) {
+  final scopeRect = focusNodeRect(scope);
+  bool usable(FocusNode n) {
+    if (!n.canRequestFocus || n.skipTraversal || n.context == null) {
+      return false;
+    }
+    if (!dsFocusNodeVisible(n)) return false;
+    final r = focusNodeRect(n);
+    if (r == null || r.isEmpty) return false;
+    // 中心须在域内：半露的横滑 chip/滚出视口的卡不算落点
+    if (scopeRect != null && !scopeRect.contains(r.center)) return false;
+    return true;
+  }
+
+  final candidates =
+      scope.traversalDescendants.where(usable).toList(growable: false);
+  // 记忆项：focusedChild 可能是嵌套 scope，递归解析到叶子节点
+  FocusNode? memory = scope.focusedChild;
+  while (memory is FocusScopeNode) {
+    memory = memory.focusedChild;
+  }
+  final ordered = <FocusNode>[
+    if (memory != null && candidates.contains(memory)) memory,
+    ...candidates.where((n) => !identical(n, memory)).toList()
+      ..sort((a, b) {
+        final ra = focusNodeRect(a)!;
+        final rb = focusNodeRect(b)!;
+        // 行分桶（8dp 容差）：同行取最左，异行取最上
+        final rowA = (ra.top / 8).floor();
+        final rowB = (rb.top / 8).floor();
+        if (rowA != rowB) return rowA.compareTo(rowB);
+        return ra.left.compareTo(rb.left);
+      }),
+  ];
+  for (final node in ordered) {
+    node.requestFocus();
+    if (identical(FocusManager.instance.primaryFocus, node)) {
+      dsDirKeyLog('enter scope target=${dsFocusNodeId(node)} '
+          'memory=${identical(node, memory)} '
+          'candidates=${candidates.length}');
       return true;
     }
   }
-  final nodes = scope.traversalDescendants
-      .where((n) => n.canRequestFocus && !n.skipTraversal && n.context != null)
-      .toList();
-  // 首项同样要可见：多页同挂时遍历序首项可能是隐藏页的节点，
-  // 按矩形与域相交过滤后取第一个；全过滤掉则退回遍历序首项
-  final scopeRect = focusNodeRect(scope);
-  if (scopeRect != null) {
-    for (final node in nodes) {
-      final rect = focusNodeRect(node);
-      if (rect != null && rect.overlaps(scopeRect)) {
-        node.requestFocus();
-        return true;
-      }
-    }
-  }
-  if (nodes.isEmpty) return false;
-  nodes.first.requestFocus();
-  return true;
+  dsDirKeyLog('enter scope failed candidates=${candidates.length} '
+      'memory=${dsFocusNodeId(memory)}');
+  return false;
+}
+
+void _retryEnterScope(FocusScopeNode scope, int framesLeft) {
+  if (framesLeft <= 0) return;
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (scope.context == null) return;
+    // 焦点已进域（用户已自行移入/数据到达后其它落焦生效）不抢
+    if (isFocusWithinScope(scope)) return;
+    if (_tryEnterScope(scope)) return;
+    _retryEnterScope(scope, framesLeft - 1);
+  });
 }
 
 /// 子域几何逃逸：焦点困在子 scope（如搜索页自绘键盘）内、该方向域内

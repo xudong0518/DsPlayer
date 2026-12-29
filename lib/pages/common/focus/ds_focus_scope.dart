@@ -323,7 +323,10 @@ abstract final class DsDirectionalGeometry {
 /// [dirKey] 方向 当前节点标识/rect → 落点标识/rect 或无落点
 /// 原因。只记节点 debugLabel/控件类型与几何，不含用户内容；
 /// 同键 800ms 内节流防长按刷屏
-String _dsNodeId(FocusNode? n) {
+/// 节点标识（键层标记/类型@rect，release 有效；debugLabel 在
+/// release 恒 null，日志勿再直接打印它——v1.3.43 真机日志
+/// `entered=true focus=null` 即此误报，焦点其实已落顶栏图标）
+String dsFocusNodeId(FocusNode? n) {
   if (n == null) return 'null';
   final label = dsKeyLayerLabelOf(n) ?? n.debugLabel;
   final type = n.context?.widget.runtimeType;
@@ -365,13 +368,13 @@ bool dsDirectionalMove(
       ? null
       : DsDirectionalGeometry.nearest(cur, dir, scope.traversalDescendants);
   if (inScope != null) {
-    dsDirKeyLog('$dir ${_dsNodeId(cur)} -> ${_dsNodeId(inScope)}');
+    dsDirKeyLog('$dir ${dsFocusNodeId(cur)} -> ${dsFocusNodeId(inScope)}');
     inScope.requestFocus();
     return true;
   }
   if (DsFocusBoundary.notifyIfAtBoundary(cur, dir)) {
     dsDirKeyLog(
-        '$dir ${_dsNodeId(cur)} -> boundary ${_dsNodeId(FocusManager.instance.primaryFocus)}');
+        '$dir ${dsFocusNodeId(cur)} -> boundary ${dsFocusNodeId(FocusManager.instance.primaryFocus)}');
     return true;
   }
   final route = cur.context == null ? null : ModalRoute.of(cur.context!);
@@ -395,11 +398,11 @@ bool dsDirectionalMove(
     viewport: viewport,
   );
   if (root != null) {
-    dsDirKeyLog('$dir ${_dsNodeId(cur)} -> root ${_dsNodeId(root)}');
+    dsDirKeyLog('$dir ${dsFocusNodeId(cur)} -> root ${dsFocusNodeId(root)}');
     root.requestFocus();
     return true;
   }
-  dsDirKeyLog('$dir ${_dsNodeId(cur)} -> none '
+  dsDirKeyLog('$dir ${dsFocusNodeId(cur)} -> none '
       '(scope=${scope?.debugLabel} curVisible=${dsFocusNodeVisible(cur)} '
       'rootTotal=$rootTotal routeFiltered=$routeFiltered '
       'invisible=$invisible)');
