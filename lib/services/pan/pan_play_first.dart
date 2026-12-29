@@ -75,6 +75,26 @@ class PanPlayFirst {
     return g;
   }
 
+  /// 分享链接根本没到壳子手里（集地址是 jar 不透明 id、push_agent
+  /// detail 也不返回分享线路）时的最终引导：内置夸克未登录先引导
+  /// 登录内置网盘（下次源给明文分享即可接管）；已登录则明说本次
+  /// 拿不到分享、只能走源配置中心，不再只剩源的一句 toast。
+  void noteShareUnresolved() {
+    final account = PanStore.instance.accountOf('quark');
+    if (account == null || !account.hasCredential) {
+      _setGuidance('夸克网盘',
+          '源未返回网盘分享链接，内置夸克网盘也未登录，已为你打开网盘管理');
+    } else if (account.invalid) {
+      _setGuidance('夸克网盘',
+          '源未返回网盘分享链接，内置夸克网盘登录已失效，已为你打开网盘管理');
+    } else {
+      _setGuidance('夸克网盘',
+          '源未返回网盘分享链接，内置网盘无从接管，请到源配置中心登录夸克云盘');
+    }
+    LogBus.instance.log(LogLevel.warn, 'play',
+        '内置网盘无从接管 · 分享链接未到壳子手里（集地址/push 返回均无分享）');
+  }
+
   void _setGuidance(String providerName, String message) {
     _guidance = PanPlayGuidance(
       providerName: providerName,
@@ -142,10 +162,15 @@ class PanPlayFirst {
       // 推送内容不是分享链接形态（源内 id 等）：内置网盘无从接管，走源
       // 配置中心。只记原因不记 content（可能含凭据/长文本），便于真机
       // 日志判定「网盘优先没生效」是没识别到还是没登录。
-      if (playUrl.startsWith('push://')) {
-        final content = playUrl.substring('push://'.length);
+      final content = playUrl.startsWith('push://')
+          ? playUrl.substring('push://'.length)
+          : playUrl;
+      // 非 http 候选（集地址 id/编码串/push 内容）未识别必留形态行；
+      // http 直链是普通源常态，不刷日志。上一轮只记 push:// 形态，
+      // 集地址本身未识别时日志全无，无法判型（2026-12-29 真机）。
+      if (content.trim().isNotEmpty && !content.startsWith('http')) {
         LogBus.instance.log(LogLevel.info, 'play',
-            '内置网盘跳过 · 推送内容未识别为网盘分享 → 源配置中心 · '
+            '内置网盘跳过 · 未识别为网盘分享 → 源配置中心 · '
             '形态 ${describeShape(content)}');
       }
       return null;
