@@ -173,7 +173,7 @@ class _ClearableTextFieldState extends State<ClearableTextField> {
     before?.focusInDirection(dir);
     var moved = !identical(before, FocusManager.instance.primaryFocus);
     if (!moved) moved = _geometricFallback(dir);
-    debugPrint('[DSDEBUG] ctf arrow dir=$dir takeover=$_tvTakeover '
+    debugPrint('[dirKey] ctf arrow dir=$dir takeover=$_tvTakeover '
         'moved=$moved to=${FocusManager.instance.primaryFocus?.debugLabel}');
     return KeyEventResult.handled;
   }
