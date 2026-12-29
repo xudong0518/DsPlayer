@@ -278,7 +278,7 @@ class SiteController extends GetxController {
     // 后 manager 自动刷新 modules，站源随之注入/撤销/热替换）；
     // 启动拉一次（冷启动 lifecycle 模块已注册站源，非 Android 静默失败）
     VpmPluginManager.modules.addListener(_rebuildSites);
-    Future<void>.microtask(() => VpmPluginManager.listModules());
+    Future<void>.microtask(VpmPluginManager.listModules);
   }
 
   /// 本地源失效清理（2026-09-19 todo4#3 用户拍板）：扫描完成后，sdcard 上
