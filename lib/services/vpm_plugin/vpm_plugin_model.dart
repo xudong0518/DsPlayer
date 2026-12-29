@@ -340,7 +340,10 @@ class VpmModuleInfo {
       sourceNames: [
         if (map['sources'] is List)
           for (final e in map['sources'] as List)
-            if (e is Map && _str(e['name']).isNotEmpty) _str(e['name']),
+            if (e is Map &&
+                _str(e['instanceId']).isNotEmpty &&
+                _str(e['name']).isNotEmpty)
+              _str(e['name']),
       ],
       sources: [
         if (map['sources'] is List)

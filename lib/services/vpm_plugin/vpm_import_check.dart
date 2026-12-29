@@ -1,9 +1,9 @@
-/// VPM 模块导入的纯逻辑校验（无平台依赖，可单测）。
-///
-/// 背景：file_picker 在 Android 上把 allowedExtensions 换算成 MIME 类型
-/// 喂系统选择器（SAF），`.vpm` 没有注册 MIME，换算不出有效类型，
-/// 文件在选择器里被置灰/过滤（真机实证）。故选择器改 FileType.any，
-/// 选后在本文件做扩展名校验，不对给明确提示。
+// VPM 模块导入的纯逻辑校验（无平台依赖，可单测）。
+//
+// 背景：file_picker 在 Android 上把 allowedExtensions 换算成 MIME 类型
+// 喂系统选择器（SAF），`.vpm` 没有注册 MIME，换算不出有效类型，
+// 文件在选择器里被置灰/过滤（真机实证）。故选择器改 FileType.any，
+// 选后在本文件做扩展名校验，不对给明确提示。
 
 /// 允许导入的扩展名（.vpm 为主，兼容改名 .zip）
 const Set<String> vpmImportExtensions = {'vpm', 'zip'};
