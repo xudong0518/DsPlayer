@@ -4,7 +4,7 @@
 // 图二：源详情点集走源配置中心网盘解析，提示「请到配置中心登录夸夸云盘」+
 // 「推送源未返回播放地址」。本契约锁定：源给的地址优先问内置网盘，
 // 未登录/开关关闭/识别不到/解析失败一律原样交回源链路。
-import 'dart:convert' show jsonEncode;
+import 'dart:convert' show base64, jsonEncode, utf8;
 import 'dart:io' show ContentType, File, HttpServer;
 
 import 'package:ds_player/models/t4/t4.dart';
@@ -14,6 +14,8 @@ import 'package:ds_player/services/pan/pan_share.dart';
 import 'package:ds_player/services/pan/pan_store.dart';
 import 'package:ds_player/services/t4/play_resolver.dart';
 import 'package:ds_player/services/t4/t4_client.dart';
+import 'package:ds_player/utils/json_utils.dart';
+import 'package:ds_player/utils/text_sanitize.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/test_env.dart';
@@ -301,6 +303,87 @@ void main() {
       expect(result.url, 'http://source.example/from_source.m3u8');
       expect(fake.calls, greaterThanOrEqualTo(1));
       expect(mock.playCalls, 1);
+    });
+  });
+
+  group('识别扩围（2026-12-29 真机未识别修复）', () {
+    test('URL 编码与双重编码的分享链接', () {
+      final once = Uri.encodeComponent('https://pan.quark.cn/s/abc123?pwd=xy12');
+      final hit = parsePanShare('push://$once'.substring(7));
+      expect(hit?.provider.key, 'quark');
+      expect(hit?.pwd, 'xy12');
+      final twice = Uri.encodeComponent(once);
+      expect(parsePanShare(twice)?.provider.key, 'quark');
+    });
+
+    test('无 scheme 裸域名 + 文本提取码', () {
+      final hit = parsePanShare('pan.quark.cn/s/abc123 提取码: ab12');
+      expect(hit?.provider.key, 'quark');
+      expect(hit?.url, 'https://pan.quark.cn/s/abc123');
+      expect(hit?.pwd, 'ab12');
+    });
+
+    test('文本多链接逐个试，分享不在第一个', () {
+      final hit = parsePanShare(
+          '说明 https://example.com/help 分享 https://drive.uc.cn/s/xyz789');
+      expect(hit?.provider.key, 'uc');
+    });
+
+    test('base64 编码的整条链接', () {
+      final encoded =
+          base64.encode(utf8.encode('https://pan.quark.cn/s/abc123'));
+      expect(parsePanShare(encoded)?.provider.key, 'quark');
+    });
+
+    test('夸克备用域名 drive.quark.cn', () {
+      expect(parsePanShare('https://drive.quark.cn/s/abc123')?.provider.key,
+          'quark');
+    });
+
+    test('裸 id / 普通直链仍不误识别', () {
+      expect(parsePanShare('ep_001'), isNull);
+      expect(parsePanShare('co_abc123'), isNull);
+      expect(parsePanShare('http://cdn.example/a.m3u8'), isNull);
+      expect(parsePanShare(''), isNull);
+    });
+
+    test('脱敏形态描述不含内容本身', () {
+      final shape = PanPlayFirst.describeShape('a' * 40);
+      expect(shape, contains('长40'));
+      expect(shape, isNot(contains('aaaaaaaa')));
+      expect(PanPlayFirst.describeShape(''), '空内容');
+      expect(PanPlayFirst.describeShape('ep_001'), contains('裸id样'));
+    });
+
+    test('未登录识别到分享时留引导，取走即清', () async {
+      PanStore.instance.accounts.clear();
+      PanStore.instance.takeover.clear();
+      final first = PanPlayFirst(resolver: PanResolver.instance);
+      expect(await first.resolve('pan.quark.cn/s/abc123'), isNull);
+      final g = first.takeGuidance();
+      expect(g?.providerName, '夸克网盘');
+      expect(g?.message, contains('未登录'));
+      expect(first.takeGuidance(), isNull);
+    });
+  });
+
+  group('UTF-16 孤立代理消毒（2026-12-29 真机报错）', () {
+    test('sanitize 换孤立代理、保留正常 emoji', () {
+      expect(sanitizeLoneSurrogates('a\uD83Db'), 'a\uFFFDb');
+      expect(sanitizeLoneSurrogates('🔥短剧'), '🔥短剧');
+      expect(hasLoneSurrogate('🔥'), isFalse);
+    });
+
+    test('JsonUtils.parse 消毒不成对转义，utf8.encode 不再抛', () {
+      final v = JsonUtils.parse(r'{"name":"短剧\ud83d┃推荐"}') as Map;
+      expect(v['name'], '短剧\uFFFD┃推荐');
+      expect(() => utf8.encode(v['name'] as String), returnsNormally);
+    });
+
+    test('safeTruncate 不切开代理对', () {
+      expect(safeTruncate('ab🔥cd', 3), 'ab');
+      expect(safeTruncate('ab🔥cd', 4), 'ab🔥');
+      expect(safeTruncate('abc', 10), 'abc');
     });
   });
 }
