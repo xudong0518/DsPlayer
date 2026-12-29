@@ -10,6 +10,7 @@ import 'package:ds_player/services/log/log_bus.dart';
 import 'package:ds_player/services/site/site_service.dart';
 import 'package:ds_player/utils/platform_utils.dart';
 import 'package:ds_player/utils/storage_pref.dart';
+import 'package:ds_player/utils/text_sanitize.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kDebugMode, kProfileMode;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
@@ -184,7 +185,7 @@ abstract final class LogExporter {
   }
 
   static Future<void> _saveFile(String content, String filePrefix) async {
-    final bytes = Uint8List.fromList(utf8.encode(content));
+    final bytes = Uint8List.fromList(utf8.encode(sanitizeLoneSurrogates(content)));
     try {
       if (Platform.isWindows) {
         final uri = await FilePicker.saveFile(
