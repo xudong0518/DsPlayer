@@ -75,6 +75,7 @@ import 'package:ds_player/services/t4/danmaku_service.dart';
 import 'package:ds_player/services/t4/danmaku_spec.dart';
 import 'package:ds_player/services/t4/danmaku_live_service.dart';
 import 'package:ds_player/services/t4/t4_client.dart';
+import 'package:ds_player/services/vpm_plugin/vpm_spider_client.dart';
 import 'package:ds_player/utils/platform_utils.dart';
 import 'package:ds_player/services/subtitle/external_sub_controller.dart';
 import 'package:ds_player/services/subtitle/sub_entry.dart';
@@ -3171,8 +3172,33 @@ class DetailController extends GetxController {
     return eps[episodeIndex.value].url;
   }
 
+  bool _vpmPlaybackStarted = false;
+
+  /// VPM 站源播放会话上报（CrawlerEngine.playback）：首帧进度 START、
+  /// 节流进度 PROGRESS、退出 STOP。失败静默，不打扰播放。
+  void _reportVpmPlayback(String event, int seconds) {
+    if (!site.isVpm) return;
+    unawaited(
+      VpmSpiderClient(site).reportPlayback(
+        itemId: vod.vodId,
+        reference: site.key,
+        event: event,
+        positionMs: seconds * 1000,
+        paused: !playing.value,
+      ),
+    );
+  }
+
   void _record([int? seconds]) {
     final plPlayer = player;
+    final posSeconds = seconds ?? plPlayer?.position.value ?? 0;
+    if (site.isVpm && posSeconds > 0) {
+      _reportVpmPlayback(
+        _vpmPlaybackStarted ? 'PROGRESS' : 'START',
+        posSeconds,
+      );
+      _vpmPlaybackStarted = true;
+    }
     HistoryService.to.record(
       tuple: SiteTuple(key: site.key, api: site.api, ext: site.ext, sourceType: site.sourceType),
       vod: vod,
@@ -3568,6 +3594,10 @@ class DetailController extends GetxController {
     _mergeLoadGen++;
     _mergeAutoNextWaiting = false;
     mergeLoading.value = false;
+    if (_vpmPlaybackStarted) {
+      _reportVpmPlayback('STOP', player?.position.value ?? 0);
+      _vpmPlaybackStarted = false;
+    }
     _record();
     stopLiveDanmaku(); // 实时弹幕订阅随页退出清理（socket/退避计时器）
     _disarmFirstFrameWatch(); // 宿主销毁：在飞 watchdog 一并取消
