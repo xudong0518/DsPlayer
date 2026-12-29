@@ -5,6 +5,8 @@ import 'package:ds_player/common/widgets/app_sheet.dart' show showAppSheet;
 import 'package:ds_player/common/widgets/confirm.dart';
 import 'package:ds_player/pages/plugins/widgets/plugin_card.dart';
 import 'package:ds_player/pages/plugins/widgets/vpm_import_flow.dart';
+import 'package:ds_player/pages/shell/shell_page.dart' show ShellController;
+import 'package:ds_player/services/site/site_service.dart';
 import 'package:ds_player/services/automation/ui_actions.dart';
 import 'package:ds_player/services/vpm_plugin/vpm_plugin_manager.dart';
 import 'package:ds_player/utils/app_colors.dart';
@@ -172,9 +174,29 @@ class _VpmModulesTabState extends State<VpmModulesTab> {
         m.pinned ? '已取消置顶' : '已置顶',
       );
 
+  /// 打开站源（第二期业务映射）：查注册站源 → 同步注入点播列表 →
+  /// 选中该站源并切到点播页。未注册/停用给明确提示。
   Future<void> _openSource(VpmModuleInfo m) async {
-    final r = await VpmPluginManager.openSource(m.id);
-    SmartDialog.showToast(r.ok ? (r.value ?? '站源已注册') : r.displayError);
+    final r = await VpmPluginManager.openSourceSites(m.id);
+    if (!r.ok) {
+      SmartDialog.showToast(r.displayError);
+      return;
+    }
+    final sources = r.value ?? const [];
+    if (sources.isEmpty) {
+      SmartDialog.showToast('该模块尚未注册站源');
+      return;
+    }
+    // 模块列表可能未含最新 sources：先刷新再派生注入
+    await VpmPluginManager.listModules();
+    if (!mounted) return;
+    final site = SiteController.to.byKey(sources.first.key);
+    if (site == null) {
+      SmartDialog.showToast('站源注入失败，请确认模块已启用后重试');
+      return;
+    }
+    SiteController.to.setCurrent(site);
+    ShellController.to.switchToId('nav.vod');
   }
 
   Future<void> _importConfig(VpmModuleInfo m) async {

@@ -3,6 +3,9 @@ import 'dart:io' show Platform;
 import 'package:collection/collection.dart' show IterableExtension;
 import 'package:ds_player/common/widgets/dialog_actions.dart';
 import 'package:ds_player/services/automation/ui_actions.dart';
+import 'package:ds_player/services/plugin_center/plugin_descriptor.dart'
+    show DeviceAbis;
+import 'package:ds_player/services/vpm_plugin/vpm_import_check.dart';
 import 'package:ds_player/services/vpm_plugin/vpm_plugin_manager.dart';
 import 'package:ds_player/utils/app_colors.dart';
 import 'package:file_picker/file_picker.dart';
@@ -22,12 +25,15 @@ Future<bool> pickAndImportVpmPackage(BuildContext context) async {
     SmartDialog.showToast('VPM 模块仅 Android 支持');
     return false;
   }
-  final res = await FilePicker.pickFiles(
-    type: FileType.custom,
-    allowedExtensions: ['vpm', 'zip'],
-  );
+  // FileType.any + 选后校验：.vpm 无注册 MIME，custom 扩展名过滤
+  // 会让系统选择器把 .vpm 置灰选不了（见 vpm_import_check.dart）。
+  final res = await FilePicker.pickFiles(type: FileType.any);
   final path = res.singleOrNull?.path;
   if (path == null) return false; // 用户取消静默
+  if (!isVpmImportablePath(path)) {
+    SmartDialog.showToast('请选择 .vpm 模块包（兼容改名 .zip）');
+    return false;
+  }
   if (!context.mounted) return false;
   return importVpmPackage(context, path);
 }
@@ -48,6 +54,15 @@ Future<bool> importVpmPackage(BuildContext context, String path) async {
   }
   final inspect = inspectResult.value!;
   final module = inspect.module;
+  // abi 与设备不匹配明确提示（原生侧 abiIncompatible 兜底，此处
+  // 提前拦并报出模块声明架构，免用户装完才发现用不了）
+  if (!vpmAbiMatches(module.abi, DeviceAbis.processAbi())) {
+    SmartDialog.showToast(
+      '模块架构（${module.abi}）与当前设备'
+      '（${DeviceAbis.processAbi() ?? '未知架构'}）不兼容，无法安装',
+    );
+    return false;
+  }
   // 预检放行但关系判定为降级/换钥：同样明确拒绝，不进信任弹窗
   // （换钥靠 trusted=true 放行等于绕过签名信任，绝不提供该入口；
   // 降级同理。原生侧若已以 errorKind 拒绝，上面已提示。）
