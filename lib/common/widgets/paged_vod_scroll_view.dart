@@ -88,7 +88,8 @@ class _PagedVodScrollViewState extends State<PagedVodScrollView> {
   /// SDK 遍历在缓存外找不到候选（末页数据未加载/列表到底），焦点原地
   /// 不动 → 滚动哨兵也不触发 → 翻页死锁。这里在放行 SDK 前先滚一屏并把
   /// 触底 loadmore 兜底触发，下一按自然走新露出的行
-  final FocusNode _scrollKeyNode = FocusNode(canRequestFocus: false);
+  final FocusNode _scrollKeyNode =
+      FocusNode(canRequestFocus: false, debugLabel: 'dsScrollKey');
 
   /// 切分类/筛选成功后回顶（controller 信号 → 组件执行滚动，分层不破）。
   /// worker 必须 initState 注册——late final/字段初始化器是惰性求值，
