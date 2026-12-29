@@ -1,4 +1,5 @@
 import 'package:ds_player/models/t4/t4.dart';
+import 'package:ds_player/utils/text_sanitize.dart' show safeFirstChar;
 import 'package:ds_player/common/t4_image.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -51,8 +52,11 @@ class SourceIcon extends StatelessWidget {
         color: colorOf(site.key).withValues(alpha: 0.85),
         borderRadius: BorderRadius.circular(radius),
       ),
+      // 首字走 safeFirstChar：emoji 开头源名（🔥┃短剧┃推荐）
+      // name[0] 切出孤立高代理，Text 渲染每帧抛 UTF-16 错
+      // （v1.3.45 真机日志残留实锤）
       child: Text(
-        site.name.isEmpty ? '源' : site.name[0],
+        site.name.isEmpty ? '源' : safeFirstChar(site.name),
         style: TextStyle(
           color: Colors.white,
           fontSize: size * 0.44,
