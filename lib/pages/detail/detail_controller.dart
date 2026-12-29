@@ -62,6 +62,7 @@ import 'package:ds_player/services/diag/degrade_policy.dart';
 import 'package:ds_player/services/diag/play_diag.dart';
 import 'package:ds_player/services/log/audit_log.dart';
 import 'package:ds_player/services/log/log_bus.dart';
+import 'package:ds_player/services/log/log_level.dart';
 import 'package:ds_player/services/player/pip_service.dart';
 import 'package:ds_player/services/site/site_service.dart';
 import 'package:ds_player/services/infra/sleep_timer.dart';
@@ -1113,8 +1114,10 @@ class DetailController extends GetxController {
     int seekSeconds = 0,
     bool keepPosition = false,
   }) async {
-    debugPrint('[DSDEBUG] playEpisode: line=$line ep=$episode '
-        'seek=$seekSeconds keepPos=$keepPosition cur=${StackTrace.current}');
+    // 点集入口必留 info 行（debugPrint 在 release 被级别下限挡掉，
+    // 上一轮真机日志整段无 play 行无法判型，2026-12-29）
+    LogBus.instance.log(LogLevel.info, 'play',
+        '${site.name} · 点集 line=$line ep=$episode seek=$seekSeconds');
     if (line >= lines.length) return;
     final episodes = lines[line].episodes;
     if (episode >= episodes.length) return;
@@ -1394,16 +1397,38 @@ class DetailController extends GetxController {
         );
       } else {
         resolving.value = false;
-        SmartDialog.showToast(
-          result.type == PlayType.sniff
-              ? '嗅探失败：该源需网页播放，可尝试换线路或换源'
-              : '未获取到有效播放地址，可尝试换线路',
-        );
+        // 网盘引导优先于泛化文案：识别到分享没接管成 / 分享根本
+        // 没到壳子手里时明说原因 + 跳网盘管理（此前只有嗅探 push
+        // 分支取引导，结果形态不进该分支时引导永不触发）
+        final guidance = PanPlayFirst.instance.takeGuidance();
+        LogBus.instance.log(LogLevel.warn, 'play',
+            '${site.name} · 播放链最终失败 type=${result.type} '
+            'url形态 ${PanPlayFirst.describeShape(result.url)} '
+            '引导=${guidance?.message ?? '无'}');
+        if (guidance != null) {
+          SmartDialog.showToast(guidance.message);
+          Get.toNamed(Routes.panManage);
+        } else {
+          SmartDialog.showToast(
+            result.type == PlayType.sniff
+                ? '嗅探失败：该源需网页播放，可尝试换线路或换源'
+                : '未获取到有效播放地址，可尝试换线路',
+          );
+        }
       }
     } catch (e) {
       resolving.value = false;
       if (e is PushAgentMissingException) {
-        SmartDialog.showToast(e.message);
+        final guidance = PanPlayFirst.instance.takeGuidance();
+        LogBus.instance.log(LogLevel.warn, 'play',
+            '${site.name} · 播放链推送兜底失败 ${e.message} '
+            '引导=${guidance?.message ?? '无'}');
+        if (guidance != null) {
+          SmartDialog.showToast(guidance.message);
+          Get.toNamed(Routes.panManage);
+        } else {
+          SmartDialog.showToast(e.message);
+        }
       } else if (e is TimeoutException) {
         SmartDialog.showToast('解析超时，该源响应过慢，可重试或切换线路/源');
       } else {
