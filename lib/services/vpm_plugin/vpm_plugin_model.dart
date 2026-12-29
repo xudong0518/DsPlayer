@@ -47,6 +47,15 @@ abstract final class VpmBridgeContract {
   static const String createShortcut = 'createShortcut';
   static const String openSource = 'openSource';
 
+  /// 站源 Spider 调用（第二期业务映射）：{id, instanceId, method, args}
+  /// → {ok, data: String?}，method ∈ home/homeVideo/category/detail/
+  /// search/play/action，args 为字符串数组（与 jar 桥同构）。
+  static const String spiderCall = 'spiderCall';
+
+  /// 播放会话上报：{id, instanceId, itemId, reference, event,
+  /// positionMs, paused} → {ok}，event ∈ START/PROGRESS/STOP。
+  static const String playbackReport = 'playbackReport';
+
   /// 就绪握手（Dart→原生）：首帧后调用，原生补发暂存的外部打开事件。
   static const String markReady = 'markReady';
 
@@ -69,6 +78,8 @@ abstract final class VpmBridgeContract {
     setSensitiveGrant,
     createShortcut,
     openSource,
+    spiderCall,
+    playbackReport,
   ];
 }
 
@@ -164,6 +175,39 @@ class VpmResult<T> {
   }
 }
 
+/// 模块注册的站源（ModuleSource 的 Dart 镜像，listModules/openSource
+/// 的 sources 数组元素）。key 为站源稳定键 `module:<moduleId>:<instanceId>`，
+/// 收藏/历史/搜索勾选均以此为锚，模块更新不换 key（热替换天然成立）。
+class VpmSourceInfo {
+  final String moduleId;
+  final String instanceId;
+  final String name;
+  final String api;
+  final String extension;
+
+  const VpmSourceInfo({
+    required this.moduleId,
+    required this.instanceId,
+    this.name = '',
+    this.api = '',
+    this.extension = '',
+  });
+
+  String get key => 'module:$moduleId:$instanceId';
+
+  static VpmSourceInfo? fromMap(String moduleId, Map<dynamic, dynamic> map) {
+    final instanceId = _str(map['instanceId']);
+    if (instanceId.isEmpty) return null;
+    return VpmSourceInfo(
+      moduleId: _str(map['moduleId']).isEmpty ? moduleId : _str(map['moduleId']),
+      instanceId: instanceId,
+      name: _str(map['name']),
+      api: _str(map['api']),
+      extension: _str(map['extension']),
+    );
+  }
+}
+
 /// 已安装 VPM 模块信息（listModules / install / setEnabled 返回）
 class VpmModuleInfo {
   final String id;
@@ -205,6 +249,9 @@ class VpmModuleInfo {
   /// 已注册站源名（registerSource 落注册表；业务映射第二期）
   final List<String> sourceNames;
 
+  /// 已注册站源全字段（站源业务映射数据源，SiteController 派生用）
+  final List<VpmSourceInfo> sources;
+
   const VpmModuleInfo({
     required this.id,
     this.name = '',
@@ -224,6 +271,7 @@ class VpmModuleInfo {
     this.hasAssignedConfig = false,
     this.configUpdatedAt = 0,
     this.sourceNames = const [],
+    this.sources = const [],
   });
 
   /// 展示名：name 缺省回退 id
@@ -262,6 +310,7 @@ class VpmModuleInfo {
         hasAssignedConfig: hasAssignedConfig,
         configUpdatedAt: configUpdatedAt,
         sourceNames: sourceNames,
+        sources: sources,
       );
 
   /// 从桥返回的模块 Map 解析（类型容错：数字/布尔可为字符串形态，
@@ -292,6 +341,12 @@ class VpmModuleInfo {
         if (map['sources'] is List)
           for (final e in map['sources'] as List)
             if (e is Map && _str(e['name']).isNotEmpty) _str(e['name']),
+      ],
+      sources: [
+        if (map['sources'] is List)
+          for (final e in map['sources'] as List)
+            if (e is Map && VpmSourceInfo.fromMap(id, e) != null)
+              VpmSourceInfo.fromMap(id, e)!,
       ],
     );
   }

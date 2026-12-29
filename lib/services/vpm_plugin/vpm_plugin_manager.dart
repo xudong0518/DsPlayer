@@ -252,12 +252,68 @@ abstract final class VpmPluginManager {
     return const VpmResult.success(null);
   }
 
-  /// 打开站源：已注册回说明文案（业务映射第二期），未注册失败 noSource。
+  /// 打开站源：已注册回说明文案，未注册失败 noSource。
+  /// 站源业务映射已接入（第二期）：UI 侧据 [openSourceSites] 跳点播页。
   static Future<VpmResult<String>> openSource(String id) async {
     final r = await _call(VpmBridgeContract.openSource, {'id': id});
     if (!r.ok) return _fail(r);
     lastError.value = null;
     return VpmResult.success(r.value?['message']?.toString() ?? '站源已注册');
+  }
+
+  /// 查模块已注册站源全字段（openSource 通道回 sources 数组）。
+  static Future<VpmResult<List<VpmSourceInfo>>> openSourceSites(
+    String id,
+  ) async {
+    final r = await _call(VpmBridgeContract.openSource, {'id': id});
+    if (!r.ok) return _fail(r);
+    lastError.value = null;
+    final raw = r.value?['sources'];
+    return VpmResult.success([
+      if (raw is List)
+        for (final e in raw)
+          if (e is Map && VpmSourceInfo.fromMap(id, e) != null)
+            VpmSourceInfo.fromMap(id, e)!,
+    ]);
+  }
+
+  /// 站源 Spider 调用（VpmSpiderClient 专用）：method/args 与 jar 桥
+  /// 同构，返回业务 JSON 原文（data 可为 null）。超时 60s 仿 jar 桥，
+  /// 防模块后端（本地 HTTP 服务等）冷启动/挂死拖住点播链。
+  static Future<VpmResult<String?>> spiderCall({
+    required String id,
+    required String instanceId,
+    required String method,
+    required List<String> args,
+  }) async {
+    final r = await _call(
+      VpmBridgeContract.spiderCall,
+      {'id': id, 'instanceId': instanceId, 'method': method, 'args': args},
+      timeout: const Duration(seconds: 60),
+    );
+    if (!r.ok) return _fail(r);
+    return VpmResult.success(r.value?['data']?.toString());
+  }
+
+  /// 播放会话上报（CrawlerEngine.playback）：失败静默，不打扰播放。
+  static Future<void> playbackReport({
+    required String id,
+    required String instanceId,
+    required String itemId,
+    required String reference,
+    required String event,
+    required int positionMs,
+    required bool paused,
+  }) async {
+    await _call(VpmBridgeContract.playbackReport, {
+      'id': id,
+      'instanceId': instanceId,
+      'itemId': itemId,
+      'reference': reference,
+      'event': event,
+      'positionMs': positionMs,
+      'paused': paused,
+    });
   }
 
   // —— 内部 ——
@@ -307,6 +363,7 @@ abstract final class VpmPluginManager {
   static Future<VpmResult<Map<String, dynamic>>> _call(
     String method, [
     Map<String, Object?> arguments = const {},
+    Duration? timeout,
   ]) async {
     if (!isSupported) {
       return const VpmResult.failure(
@@ -317,9 +374,10 @@ abstract final class VpmPluginManager {
     final Object? raw;
     try {
       final invoker = debugInvokerOverride;
-      raw = invoker != null
-          ? await invoker(method, arguments)
-          : await _channel.invokeMethod<Object?>(method, arguments);
+      final future = invoker != null
+          ? invoker(method, arguments)
+          : _channel.invokeMethod<Object?>(method, arguments);
+      raw = timeout == null ? await future : await future.timeout(timeout);
     } catch (e) {
       debugPrint('[vpm] channel $method failed: $e');
       return VpmResult.failure(
