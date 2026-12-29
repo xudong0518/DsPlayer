@@ -240,7 +240,8 @@ class _DsFocusableState extends State<DsFocusable> {
     return KeyEventResult.handled;
   }
 
-  /// 自有键层白名单（debugLabel）：只有显式标记的键层才让行
+  /// 自有键层白名单（dsKeyLayerNode 注册表标记，release 有效；
+  /// debugLabel 在 release 恒 null 不可用，#15 真机实锤）：只有显式标记的键层才让行
   /// （Rail 循环/跨栏、设置侧栏、播放器控制栏、阅读器 chrome）。
   /// 2026-12-29 #14 真机：此前「任意祖先 Focus.onKeyEvent 都让行」，
   /// 壳内五页（点播/电视/搜索/实验室/我的）内容项祖先链上的框架/
@@ -264,7 +265,7 @@ class _DsFocusableState extends State<DsFocusable> {
     context.visitAncestorElements((e) {
       final w = e.widget;
       if (w is Focus && w.onKeyEvent != null) {
-        final label = w.focusNode?.debugLabel;
+        final label = dsKeyLayerLabelOf(w.focusNode);
         // 滚动区键层（PagedVodScrollView）只管上下翻页/对位，
         // 左右不让行（#13 回归）；上下仍让行保翻页语义
         if (label == 'dsScrollKey') {

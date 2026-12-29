@@ -26,6 +26,25 @@ import 'package:flutter/widgets.dart'
         Visibility,
         Widget;
 
+/// 自有键层标记注册表（2026-12-30 #15 真机日志实锤）：
+/// FocusNode.debugLabel 在 release 构建恒为 null（Flutter 文档明示），
+/// tvfocus9 的「debugLabel 白名单让行」在真机 release 包永不命中——
+/// Rail 项早期拦截不让行、右键被 dsDirectionalMove 几何吞掉报 none，
+/// _onRailKey 的右进内容永远等不到键。键层身份改走本注册表
+/// （Expando 挂节点，release 有效），debugLabel 只留作调试注释。
+final _dsKeyLayerLabels = Expando<String>('dsKeyLayer');
+
+/// 创建并标记自有键层节点（Rail/设置侧栏/播放器/阅读器/滚动区）
+FocusNode dsKeyLayerNode(String label, {bool canRequestFocus = true}) {
+  final node = FocusNode(canRequestFocus: canRequestFocus, debugLabel: label);
+  _dsKeyLayerLabels[node] = label;
+  return node;
+}
+
+/// 节点的键层标记（未标记返回 null；release 有效）
+String? dsKeyLayerLabelOf(FocusNode? node) =>
+    node == null ? null : _dsKeyLayerLabels[node];
+
 /// 分区边界回调：返回 true = 已接管（焦点已交相邻分区）；false = 不接管，
 /// 继续向外层 scope 的边界回调冒泡（如搜索键盘子域只接右、不接左，
 /// 左边再冒泡到壳内容区 → 回 Rail）
@@ -306,7 +325,7 @@ abstract final class DsDirectionalGeometry {
 /// 同键 800ms 内节流防长按刷屏
 String _dsNodeId(FocusNode? n) {
   if (n == null) return 'null';
-  final label = n.debugLabel;
+  final label = dsKeyLayerLabelOf(n) ?? n.debugLabel;
   final type = n.context?.widget.runtimeType;
   final r = dsFocusRectOf(n);
   final rect = r == null
@@ -356,13 +375,23 @@ bool dsDirectionalMove(
     return true;
   }
   final route = cur.context == null ? null : ModalRoute.of(cur.context!);
+  var rootTotal = 0, routeFiltered = 0, invisible = 0;
+  final rootCandidates = <FocusNode>[];
+  for (final n in FocusManager.instance.rootScope.traversalDescendants) {
+    rootTotal++;
+    if (route != null &&
+        n.context != null &&
+        !identical(ModalRoute.of(n.context!), route)) {
+      routeFiltered++;
+      continue;
+    }
+    if (!dsFocusNodeVisible(n)) invisible++;
+    rootCandidates.add(n);
+  }
   final root = DsDirectionalGeometry.nearest(
     cur,
     dir,
-    FocusManager.instance.rootScope.traversalDescendants.where((n) {
-      if (route == null || n.context == null) return true;
-      return identical(ModalRoute.of(n.context!), route);
-    }),
+    rootCandidates,
     viewport: viewport,
   );
   if (root != null) {
@@ -371,6 +400,8 @@ bool dsDirectionalMove(
     return true;
   }
   dsDirKeyLog('$dir ${_dsNodeId(cur)} -> none '
-      '(scope=${scope?.debugLabel} curVisible=${dsFocusNodeVisible(cur)})');
+      '(scope=${scope?.debugLabel} curVisible=${dsFocusNodeVisible(cur)} '
+      'rootTotal=$rootTotal routeFiltered=$routeFiltered '
+      'invisible=$invisible)');
   return false;
 }
