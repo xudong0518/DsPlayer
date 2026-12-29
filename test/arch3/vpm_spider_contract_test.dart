@@ -76,7 +76,7 @@ void main() {
     });
 
     test('模块更新同 key 热替换 api', () {
-      final updated = VpmModuleInfo(
+      final updated = const VpmModuleInfo(
         id: 'org.jmwpower.duojudrama',
         enabled: true,
         sources: const [
@@ -123,7 +123,7 @@ void main() {
     test('spiderCall 入参与 data 原文回传', () async {
       Map<String, Object?>? seen;
       VpmPluginManager.debugInvokerOverride = (method, args) async {
-        seen = {'method': method, ...args};
+        seen = {'channelMethod': method, ...args};
         return {'ok': true, 'data': '{"list":[]}'};
       };
       final r = await VpmPluginManager.spiderCall(
@@ -134,7 +134,8 @@ void main() {
       );
       expect(r.ok, isTrue);
       expect(r.value, '{"list":[]}');
-      expect(seen?['method'], 'spiderCall');
+      expect(seen?['channelMethod'], 'spiderCall');
+      expect(seen?['method'], 'home');
       expect(seen?['instanceId'], 'main');
       expect(seen?['args'], ['1']);
     });
