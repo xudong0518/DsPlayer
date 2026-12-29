@@ -12,7 +12,6 @@ import 'package:flutter/widgets.dart'
         BuildContext,
         DirectionalFocusAction,
         DirectionalFocusIntent,
-        EditableText,
         FocusManager,
         FocusNode,
         FocusScope,
@@ -20,6 +19,7 @@ import 'package:flutter/widgets.dart'
         Intent,
         KeyEventResult,
         MediaQuery,
+        ModalRoute,
         Offset,
         Rect,
         RenderBox,
@@ -55,11 +55,14 @@ class PageFirstFocus extends StatefulWidget {
   /// 切到本 tab（false→true）时才落首焦
   final bool active;
 
-  /// 域边界逃逸（2026-12-29 插件中心真机：body 独立 scope 与
-  /// AppBar/TabBar 不互通，列表顶再按上回不到 tab 栏、右上工具图标
-  /// 也到不了）：true 时方向移动在域内无候选 → 按几何找域外最近
-  /// 可聚焦项接管（仅视口内候选，TabBarView 相邻预构建页在屏外
-  /// 不误选）。弹层类（登录弹窗）保持 false，焦点不逃出弹层
+  /// 域边界逃逸 + 行序遍历（2026-12-29 插件中心真机两轮：body
+  /// 独立 scope 与 AppBar/TabBar 不互通；随后几何逃逸/顶栏 SDK
+  /// 全局几何又把焦点送到路由下层壳子与相邻 tab——「左右移到
+  /// 上一层看不到光标、上下对不到也出去」）：true 时本页方向键
+  /// 全走行序遍历——左右只在同行内逐格、行边停住不跳层；上下
+  /// 按行序对位（AppBar↔TabBar↔横幅↔卡片行）；候选只限本路由
+  /// 顶栏/FAB + 本域（相邻 tab 与下层壳子节点不参与）。弹层类
+  /// （登录弹窗）保持 false，焦点不逃出弹层
   final bool escapeToOutside;
 
   @override
@@ -91,14 +94,11 @@ class _PageFirstFocusState extends State<PageFirstFocus> {
     if (widget.active) _arm();
   }
 
-  /// 边界逃逸早期拦截（2026-12-29 真机：模块 tab 横幅刷新钮只能
-  /// 下移、上不到 TabBar/AppBar）：此前逃逸挂 scope 级 Actions，
-  /// 方向键须先穿到根 Shortcuts 转 DirectionalFocusIntent 才触发，
-  /// 途中被任一祖先绑定先消费就永不逃逸（与 DsFocusable
-  /// onDirection 左移失效同类）。改早期处理器：焦点在本域内时
-  /// 方向键先域内几何移动，移动失败（已在边界）即几何逃逸；
-  /// 两者都无落点才放行原链路。仅 escapeToOutside 域（插件
-  /// 中心五 tab）启用，弹层不逃逸口径不变。
+  /// 行序遍历早期拦截（2026-12-29 真机两轮）：方向键须在键链
+  /// 最前端接管（挂 Actions 层会被途中绑定先消费，#11 实锤），
+  /// 且本页全部方向键统一行序（顶栏焦点也不放行 SDK 全局几何，
+  /// 否则跳下层壳子/相邻 tab 看不见光标）。仅 escapeToOutside
+  /// 域（插件中心五 tab）启用，弹层不逃逸口径不变。
   KeyEventResult _earlyEscapeKey(KeyEvent event) {
     if (!mounted || !widget.active || !PlatformUtils.tvLike) {
       return KeyEventResult.ignored;
@@ -115,33 +115,42 @@ class _PageFirstFocusState extends State<PageFirstFocus> {
     };
     if (dir == null) return KeyEventResult.ignored;
     final cur = FocusManager.instance.primaryFocus;
-    if (cur == null || !_scope.descendants.contains(cur)) {
+    if (cur == null || cur.context == null) {
       return KeyEventResult.ignored;
+    }
+    // 本页不是顶层路由（弹层/对话框在上）不抢键
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) {
+      return KeyEventResult.ignored;
+    }
+    final inScope = _scope.descendants.contains(cur);
+    if (!inScope) {
+      final curRoute = ModalRoute.of(cur.context!);
+      if (curRoute != null && !identical(curRoute, route)) {
+        // 焦点已逃到下层壳子（上一层看不见光标）：方向键先救回
+        // 本域首项，不再任其在下层游走
+        for (final c in _candidates()) {
+          if (c.inScope) {
+            c.node.requestFocus();
+            break;
+          }
+        }
+        return KeyEventResult.handled;
+      }
+      // 同路由顶栏/FAB 焦点：落入下方行序遍历统一管辖
     }
     // 域内项自带 onDirection（DsFocusable 早期处理器）时让它先行：
     // 本处理器只兜底无显式方向语义的原生按钮（横幅刷新/导入等）
     if (_hasDirectionHandler(cur)) return KeyEventResult.ignored;
-    // 输入框方向键归 ClearableTextField TV 接管早期处理器（移焦+
-    // 同行兜底），本层不抢、不误逃逸到顶栏
-    var inTextField = false;
-    cur.context?.visitAncestorElements((e) {
-      if (e.widget is EditableText) {
-        inTextField = true;
-        return false;
-      }
-      return true;
-    });
-    if (inTextField) return KeyEventResult.ignored;
-    cur.focusInDirection(dir);
-    if (!identical(cur, FocusManager.instance.primaryFocus)) {
-      return KeyEventResult.handled;
-    }
-    if (_escape(dir)) {
-      debugPrint('[DSDEBUG] pageFirstFocus escape dir=$dir '
-          'to=${FocusManager.instance.primaryFocus?.debugLabel}');
-      return KeyEventResult.handled;
-    }
-    return KeyEventResult.ignored;
+    // 输入框（tab 内搜索条）同样走行序：ClearableTextField 自身
+    // 兜底限最近 scope，搜索条按上到不了 TabBar；行序候选含
+    // 输入框节点，左右同行、上下对位与其它项同口径。编辑键盘
+    // 弹层打开时本页非顶层路由，上面已放行不抢
+    // 行序遍历接管（含顶栏/FAB 焦点：cur 不在本域但同路由时同样
+    // 走行序，防顶栏 SDK 全局几何跳到下层壳子/相邻 tab）。
+    // 无落点（行边/首末行）也 handled 停住，绝不放行几何乱跳
+    _orderedMove(dir);
+    return KeyEventResult.handled;
   }
 
   /// 焦点项是否 DsFocusable 且带 onDirection（其早期处理器自理）
@@ -197,62 +206,175 @@ class _PageFirstFocusState extends State<PageFirstFocus> {
     );
   }
 
-  /// 域边界逃逸：几何找域外最近可聚焦项（方向过滤 + 主轴间距 +
-  /// 横轴偏移加权）。候选限视口内，防 TabBarView 相邻页屏外节点截胡
+  /// 域边界逃逸（注册表回调，DsFocusable onDirection 项到边界时
+  /// 通知）：只许上下跨行对位，左右到行边停住不逃逸——旧几何
+  /// 逃逸左右也逃、且候选含下层壳子，是「移到上一层」的根源
   bool _escape(TraversalDirection direction) {
-    if (!mounted || !widget.active) return false;
-    final cur = FocusManager.instance.primaryFocus;
-    final curRect = _rectOf(cur);
-    if (cur == null || curRect == null) return false;
+    if (direction == TraversalDirection.left ||
+        direction == TraversalDirection.right) {
+      return false;
+    }
+    return _orderedMove(direction);
+  }
+
+  /// 行序遍历候选：本域节点 + 同路由顶栏/FAB 节点。相邻 tab
+  /// （其它 PageFirstFocus 域内）与下层路由（壳子）节点一律排除；
+  /// 同心重复节点（Tab InkWell 与内层 DsFocusBox 等）只留
+  /// DsFocusable 可见框一份，防落点看不见
+  List<_OrderedCandidate> _candidates() {
+    final route = ModalRoute.of(context);
     final view = MediaQuery.maybeOf(context)?.size ?? Size.zero;
-    FocusNode? best;
-    var bestScore = double.infinity;
-    for (final n
-        in FocusManager.instance.rootScope.traversalDescendants) {
+    final raw = <_OrderedCandidate>[];
+    for (final n in FocusManager.instance.rootScope.traversalDescendants) {
       if (!n.canRequestFocus || n.skipTraversal || n.context == null) {
         continue;
       }
-      if (_scope.descendants.contains(n)) continue;
-      final r = _rectOf(n);
-      if (r == null || r.isEmpty) continue;
-      if (view != Size.zero &&
-          (r.right <= 0 ||
-              r.bottom <= 0 ||
-              r.left >= view.width ||
-              r.top >= view.height)) {
+      // 最近 PageFirstFocus 祖先定归属：是本域 = tab 内容；是
+      // 其它域 = 相邻 tab 预构建，排除；无 = 顶栏/FAB（须同路由，
+      // 下层壳子节点路由不同排除）
+      PageFirstFocus? owner;
+      n.context!.visitAncestorElements((e) {
+        if (e.widget is PageFirstFocus) {
+          owner = e.widget as PageFirstFocus;
+          return false;
+        }
+        return true;
+      });
+      final inScope = identical(owner, widget);
+      if (owner != null && !inScope) continue;
+      if (!inScope &&
+          route != null &&
+          !identical(ModalRoute.of(n.context!), route)) {
         continue;
       }
-      final (gap, cross) = switch (direction) {
-        TraversalDirection.up => (
-            curRect.top - r.bottom,
-            (r.center.dx - curRect.center.dx).abs(),
-          ),
-        TraversalDirection.down => (
-            r.top - curRect.bottom,
-            (r.center.dx - curRect.center.dx).abs(),
-          ),
-        TraversalDirection.left => (
-            curRect.left - r.right,
-            (r.center.dy - curRect.center.dy).abs(),
-          ),
-        TraversalDirection.right => (
-            r.left - curRect.right,
-            (r.center.dy - curRect.center.dy).abs(),
-          ),
-      };
-      if (gap < -1) continue;
-      // 可见焦点优先：TabBar 标签/AppBar 图标等原生项焦点视觉极弱，
-      // 逃逸落上去主人看不见落点（表象「上不到顶部」）。同几何量级
-      // 优先 DsFocusable 包裹项（描边光晕可见），原生项加罚分兜底
-      final visiblePenalty = _isDsFocusableNode(n) ? 0.0 : 400.0;
-      final score = gap + cross * 1.5 + visiblePenalty;
-      if (score < bestScore) {
-        bestScore = score;
-        best = n;
+      final r = _rectOf(n);
+      if (r == null || r.isEmpty) continue;
+      // 顶栏/FAB 须在视口内；域内滚动内容允许屏外（横向 chips /
+      // 纵向 cache 行，获焦滚入视野），但横向不得漂到相邻页位置
+      if (view != Size.zero) {
+        if (!inScope &&
+            (r.right <= 0 ||
+                r.bottom <= 0 ||
+                r.left >= view.width ||
+                r.top >= view.height)) {
+          continue;
+        }
+        if (inScope &&
+            (r.center.dx < -view.width || r.center.dx > view.width * 2)) {
+          continue;
+        }
+      }
+      raw.add(_OrderedCandidate(n, r, inScope, _isDsFocusableNode(n)));
+    }
+    // 同心去重：中心距 <12 的重复节点留 DsFocusable 份
+    raw.sort((a, b) => (b.visible ? 1 : 0).compareTo(a.visible ? 1 : 0));
+    final kept = <_OrderedCandidate>[];
+    for (final c in raw) {
+      final dup = kept.any((k) =>
+          (k.rect.center - c.rect.center).distance < 12 &&
+          k.inScope == c.inScope);
+      if (!dup) kept.add(c);
+    }
+    kept.sort((a, b) {
+      final dy = a.rect.center.dy.compareTo(b.rect.center.dy);
+      return dy != 0 ? dy : a.rect.center.dx.compareTo(b.rect.center.dx);
+    });
+    return kept;
+  }
+
+  /// 行分组：纵向重叠过半或中心距 ≤18 视为同行，行内按 x 排序
+  List<List<_OrderedCandidate>> _rows(List<_OrderedCandidate> cands) {
+    final rows = <List<_OrderedCandidate>>[];
+    for (final c in cands) {
+      var placed = false;
+      for (final row in rows) {
+        final ref = row.first.rect;
+        final overlap = (ref.bottom < c.rect.bottom ? ref.bottom : c.rect.bottom) -
+            (ref.top > c.rect.top ? ref.top : c.rect.top);
+        final minH = ref.height < c.rect.height ? ref.height : c.rect.height;
+        if (overlap > minH * 0.5 ||
+            (ref.center.dy - c.rect.center.dy).abs() <= 18) {
+          row.add(c);
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) rows.add([c]);
+    }
+    for (final row in rows) {
+      row.sort((a, b) => a.rect.center.dx.compareTo(b.rect.center.dx));
+    }
+    rows.sort((a, b) =>
+        a.first.rect.center.dy.compareTo(b.first.rect.center.dy));
+    return rows;
+  }
+
+  /// 行序移动：左右同行逐格（行边停住）；上下到相邻行内横向
+  /// 最对位项（首末行停住）。返回是否真的移了焦
+  bool _orderedMove(TraversalDirection dir) {
+    if (!mounted || !widget.active) return false;
+    final cur = FocusManager.instance.primaryFocus;
+    if (cur == null) return false;
+    final cands = _candidates();
+    if (cands.isEmpty) return false;
+    final rows = _rows(cands);
+    // 当前项定位：本身在候选内取之；被去重的同心节点取同心份；
+    // 都不在（顶栏裸项等）按最近中心锚定行列
+    var rowIdx = -1;
+    var colIdx = -1;
+    for (var i = 0; i < rows.length && rowIdx < 0; i++) {
+      for (var j = 0; j < rows[i].length; j++) {
+        if (identical(rows[i][j].node, cur)) {
+          rowIdx = i;
+          colIdx = j;
+          break;
+        }
       }
     }
-    if (best == null) return false;
-    best.requestFocus();
+    final curRect = _rectOf(cur);
+    if (rowIdx < 0) {
+      if (curRect == null) return false;
+      var bestDist = double.infinity;
+      for (var i = 0; i < rows.length; i++) {
+        for (var j = 0; j < rows[i].length; j++) {
+          final d = (rows[i][j].rect.center - curRect.center).distance;
+          if (d < bestDist) {
+            bestDist = d;
+            rowIdx = i;
+            colIdx = j;
+          }
+        }
+      }
+      // 锚点不是当前焦点本身时，本次先落锚点（看得见的落点）
+      rows[rowIdx][colIdx].node.requestFocus();
+      return true;
+    }
+    final row = rows[rowIdx];
+    final curCenter = row[colIdx].rect.center;
+    _OrderedCandidate? target;
+    switch (dir) {
+      case TraversalDirection.left:
+        if (colIdx > 0) target = row[colIdx - 1];
+      case TraversalDirection.right:
+        if (colIdx < row.length - 1) target = row[colIdx + 1];
+      case TraversalDirection.up:
+      case TraversalDirection.down:
+        final next = dir == TraversalDirection.up ? rowIdx - 1 : rowIdx + 1;
+        if (next >= 0 && next < rows.length) {
+          var bestDx = double.infinity;
+          for (final c in rows[next]) {
+            final dx = (c.rect.center.dx - curCenter.dx).abs();
+            if (dx < bestDx) {
+              bestDx = dx;
+              target = c;
+            }
+          }
+        }
+    }
+    if (target == null) return false;
+    target.node.requestFocus();
+    debugPrint('[DSDEBUG] pageFirstFocus ordered dir=$dir '
+        'to=${target.node.debugLabel}');
     return true;
   }
 
@@ -289,13 +411,11 @@ class _PageFirstFocusState extends State<PageFirstFocus> {
   Widget build(BuildContext context) {
     Widget scope = FocusScope(node: _scope, child: widget.child);
     if (widget.escapeToOutside) {
-      // 原生按钮（Switch/TextButton/IconButton）走 SDK 默认方向移动，
-      // 不经 DsFocusable 的边界通知——scope 级 Actions 兜底：移焦
-      // 失败（焦点未变）即几何逃逸。DsFocusable 子项自带 Actions
-      // 最近者胜、走注册表，不双发
+      // scope 级 Actions 兜底（自动化 Actions.invoke 派发不经早期
+      // 键处理器）：同样走行序遍历，不回落 SDK 几何乱跳
       scope = Actions(
         actions: <Type, Action<Intent>>{
-          DirectionalFocusIntent: _EscapeDirectionalAction(_escape),
+          DirectionalFocusIntent: _EscapeDirectionalAction(_orderedMove),
         },
         child: scope,
       );
@@ -304,18 +424,24 @@ class _PageFirstFocusState extends State<PageFirstFocus> {
   }
 }
 
-/// 原生焦点项的方向移动兜底：域内移动失败 → 边界逃逸接管
+/// 方向移动 Actions 兜底：行序遍历（左右同行、上下对位）
 class _EscapeDirectionalAction extends DirectionalFocusAction {
-  _EscapeDirectionalAction(this.onBoundary);
+  _EscapeDirectionalAction(this.onMove);
 
-  final bool Function(TraversalDirection) onBoundary;
+  final bool Function(TraversalDirection) onMove;
 
   @override
   void invoke(DirectionalFocusIntent intent) {
-    final before = FocusManager.instance.primaryFocus;
-    super.invoke(intent);
-    if (identical(before, FocusManager.instance.primaryFocus)) {
-      onBoundary(intent.direction);
-    }
+    onMove(intent.direction);
   }
+}
+
+/// 行序遍历候选（节点 + 全局 rect + 是否本域 + 是否可见焦点框）
+class _OrderedCandidate {
+  const _OrderedCandidate(this.node, this.rect, this.inScope, this.visible);
+
+  final FocusNode node;
+  final Rect rect;
+  final bool inScope;
+  final bool visible;
 }
