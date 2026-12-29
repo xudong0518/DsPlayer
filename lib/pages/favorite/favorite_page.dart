@@ -11,6 +11,8 @@ import 'package:ds_player/router/app_pages.dart';
 import 'package:ds_player/services/history_service.dart';
 import 'package:ds_player/services/site/site_service.dart';
 import 'package:ds_player/services/automation/ui_actions.dart';
+import 'package:ds_player/pages/common/focus/ds_focusable.dart';
+import 'package:ds_player/utils/platform_utils.dart';
 import 'package:ds_player/utils/storage_pref.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -25,6 +27,44 @@ class FavoritePage extends StatefulWidget {
 
 class _FavoritePageState extends State<FavoritePage> with ScopeArgsMixin {
   final FavoriteService service = Get.find<FavoriteService>();
+
+  /// 条目焦点节点表（entryKey → 节点，页面内最小焦点记忆实现；
+  /// A 线 FocusMemory 落地后可收编）：首条 autofocus 落首焦，进详情
+  /// 返回后按原节点恢复，删除后落邻位。节点随页面 dispose 全释放
+  final Map<String, FocusNode> _entryNodes = {};
+
+  FocusNode _nodeFor(String key) => _entryNodes.putIfAbsent(
+        key,
+        () => FocusNode(debugLabel: 'favorite:$key'),
+      );
+
+  @override
+  void dispose() {
+    for (final n in _entryNodes.values) {
+      n.dispose();
+    }
+    super.dispose();
+  }
+
+  /// 删除条目后焦点落邻位（下一条优先，无则上一条/首条）
+  void _removeEntry(String entryKey, int index, List<String> keys) {
+    service.remove(entryKey);
+    if (!PlatformUtils.tvLike) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      for (final k in [
+        if (index + 1 < keys.length) keys[index + 1],
+        if (index > 0) keys[index - 1],
+        if (keys.isNotEmpty) keys.first,
+      ]) {
+        final n = _entryNodes[k];
+        if (n != null && n.context != null && n.canRequestFocus) {
+          n.requestFocus();
+          return;
+        }
+      }
+    });
+  }
 
   @override
   String get scopeFullRoute => Routes.favorite;
@@ -129,7 +169,8 @@ class _FavoritePageState extends State<FavoritePage> with ScopeArgsMixin {
               layout == VodCardLayout.posterLarge ||
               layout == VodCardLayout.still;
 
-          Widget entryCard(Map item, String entryKey) {
+          final entryKeys = [for (final e in entries) e.key];
+          Widget entryCard(Map item, String entryKey, int index) {
             final site = SiteController.to.byKey(
               (item['site'] is Map ? item['site']['key']?.toString() : null) ??
                   '',
@@ -144,7 +185,7 @@ class _FavoritePageState extends State<FavoritePage> with ScopeArgsMixin {
               vodPic: item['vodPic']?.toString() ?? '',
               vodRemarks: item['vodRemarks']?.toString() ?? '',
             );
-            void open() {
+            Future<void> open() async {
               if (site == null) {
                 // VPM 站源随模块停用/卸载撤销：条目保留，启用模块后可打开
                 // （播放地址多为模块本地流，停用后失效，不硬开）
@@ -158,7 +199,14 @@ class _FavoritePageState extends State<FavoritePage> with ScopeArgsMixin {
               // 搜索页/收藏页现状丢弃 action 信号：传空闭包保持现状
               // （docs/t4/FOLDER-DESIGN.md §3.2）。folder 分支是防御性代码
               // （收藏只可能来自详情页，folder 到不了详情），openVod 统一后无害
-              openVod(context, site, vod, onAction: (_) {});
+              await openVod(context, site, vod, onAction: (_) {});
+              // 焦点记忆：详情/子页返回后恢复原条目（DsFocusable 获焦
+              // 自带滚入视野，列表滚动跟随焦点）
+              if (!mounted || !PlatformUtils.tvLike) return;
+              final n = _entryNodes[entryKey];
+              if (n != null && n.context != null && n.canRequestFocus) {
+                n.requestFocus();
+              }
             }
 
             final subtitle =
@@ -166,21 +214,31 @@ class _FavoritePageState extends State<FavoritePage> with ScopeArgsMixin {
                 ' · ${time.month}/${time.day}';
             // 长按删除（与历史页统一）：走卡片内建通道（OK 长按/触摸长按
             // 同源，2026-10-07 焦点审计——外层裸 GD 的长按遥控不可达）
-            return isGrid
+            final card = isGrid
                 ? vodGridCardOf(
                     layout,
                     vod,
                     onTap: (_) => open(),
                     subtitle: sourceName,
-                    onLongPress: () => service.remove(entryKey),
+                    onLongPress: () => _removeEntry(entryKey, index, entryKeys),
                   )
                 : vodListCardOf(
                     layout,
                     vod,
                     onTap: (_) => open(),
                     subtitle: subtitle,
-                    onLongPress: () => service.remove(entryKey),
+                    onLongPress: () => _removeEntry(entryKey, index, entryKeys),
                   );
+            // 外层 DsFocusable 统一持焦（节点表记忆 + 首条首焦），
+            // 内层卡片焦点原子化让位；触摸形态视觉透传零变化
+            return DsFocusable(
+              focusNode: _nodeFor(entryKey),
+              autofocus: index == 0 && PlatformUtils.tvLike,
+              onActivate: open,
+              onLongPressActivate: () =>
+                  _removeEntry(entryKey, index, entryKeys),
+              child: card,
+            );
           }
 
           return isGrid
@@ -193,14 +251,14 @@ class _FavoritePageState extends State<FavoritePage> with ScopeArgsMixin {
                   ),
                   itemCount: entries.length,
                   itemBuilder: (context, i) =>
-                      entryCard(entries[i].value, entries[i].key),
+                      entryCard(entries[i].value, entries[i].key, i),
                 )
               : ListView.separated(
                   padding: const EdgeInsets.all(8),
                   itemCount: entries.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 8),
                   itemBuilder: (context, i) =>
-                      entryCard(entries[i].value, entries[i].key),
+                      entryCard(entries[i].value, entries[i].key, i),
                 );
         }),
       ),
