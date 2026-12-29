@@ -7,6 +7,8 @@ import 'package:dio/dio.dart' show CancelToken;
 import 'package:ds_player/models/t4/t4.dart';
 import 'package:ds_player/common/widgets/app_sheet.dart'
     show showAppSheet, sheetScrollBody;
+import 'package:ds_player/pages/common/focus/ds_focus_scope.dart'
+    show dsKeyLayerNode;
 import 'package:ds_player/pages/common/focus/ds_focusable.dart';
 import 'package:ds_player/pages/reader/reader_controller.dart';
 import 'package:ds_player/utils/tv_keys.dart';
@@ -90,7 +92,7 @@ class _ComicReaderViewState extends State<ComicReaderView>
   bool _chromeBackSwallow = false;
 
   /// TV 焦点锚点（autofocus 进页即持焦点，遥控器 OK 可呼出工具栏）
-  final _comicFocus = FocusNode(debugLabel: 'comicReaderKeys');
+  final _comicFocus = dsKeyLayerNode('comicReaderKeys');
 
   /// chrome 焦点移交种子（升级稿 §8.2，与小说版同款）：OK 唤出 chrome
   /// 时焦点落顶栏首个可见按钮，方向键自然落入 SDK 默认遍历
@@ -99,8 +101,8 @@ class _ComicReaderViewState extends State<ComicReaderView>
   /// chrome 顶/底栏 Focus 显式节点（五/六期）：_chromeOrderedNodes 以此
   /// 收集 chrome 子树内可焦按钮——底栏不挂显式节点则不在序列里，全屏态
   /// 「上一章/下一章」焦点不可达（六期用户实锤）
-  final _chromeTopNode = FocusNode(debugLabel: 'comicChromeTop');
-  final _chromeBottomNode = FocusNode(debugLabel: 'comicChromeBottom');
+  final _chromeTopNode = dsKeyLayerNode('comicChromeTop');
+  final _chromeBottomNode = dsKeyLayerNode('comicChromeBottom');
 
   /// 阅读区控制器（阅读区交给父级驱动遥控键位）：滚动模式的 ScrollController /
   /// 翻页模式的 PageController，由两个 reader 构建时经 onControllerReady 交出

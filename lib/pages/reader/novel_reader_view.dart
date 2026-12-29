@@ -18,6 +18,8 @@ import 'package:ds_player/services/site/site_service.dart';
 import 'package:ds_player/services/automation/ui_actions.dart';
 import 'package:ds_player/utils/app_background.dart';
 import 'package:ds_player/utils/reader_theme.dart';
+import 'package:ds_player/pages/common/focus/ds_focus_scope.dart'
+    show dsKeyLayerNode;
 import 'package:ds_player/utils/tv_keys.dart';
 import 'package:flutter/services.dart'
     show KeyDownEvent, KeyRepeatEvent, KeyUpEvent;
@@ -62,15 +64,13 @@ class _NovelReaderViewState extends State<NovelReaderView>
   bool _chromeBackSwallow = false;
 
   /// TV 键位焦点层（正文态收键）；chrome 唤出后焦点移交顶栏首按钮
-  final FocusNode _readerFocus = FocusNode(debugLabel: 'novelReaderKeys');
+  final FocusNode _readerFocus = dsKeyLayerNode('novelReaderKeys');
   final FocusNode _chromeSeed = FocusNode(debugLabel: 'novelChromeSeed');
 
   /// chrome 顶/底栏 Focus 显式节点（五期）：_chromeOrderedNodes 以此
   /// 收集 chrome 子树内可焦按钮
-  final FocusNode _chromeTopNode = FocusNode(debugLabel: 'novelChromeTop');
-  final FocusNode _chromeBottomNode = FocusNode(
-    debugLabel: 'novelChromeBottom',
-  );
+  final FocusNode _chromeTopNode = dsKeyLayerNode('novelChromeTop');
+  final FocusNode _chromeBottomNode = dsKeyLayerNode('novelChromeBottom');
 
   /// 进度恢复：进入/翻章时按滚动比例定位（滚动模式消费；翻页模式在
   /// 排版时直接读 _reader.novelScrollRatio 换算 initialPage）
