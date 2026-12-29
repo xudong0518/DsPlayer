@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:ds_player/services/gateway/push_inbox.dart';
+import 'package:ds_player/services/gateway/qr_setting_session.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter/foundation.dart';
 
@@ -68,6 +69,14 @@ abstract final class PushRouter {
     }
     final inbox = PushInbox.instance;
     final doWhat = params['do'] ?? '';
+    // 扫码添加接口：带 tok 的 setting 必须过一次性会话校验（过期/
+    // 已消费/不匹配 403，手机页提示回电视刷新二维码）；无 tok 的
+    // 旧推送行为不变（第三方兼容，电视人工确认兜底）。
+    if (doWhat == 'setting' && params.containsKey('tok')) {
+      if (!QrSettingSession.instance.consume(params['tok'])) {
+        return _json(req, 403, 'qr token expired or invalid');
+      }
+    }
     final ok = switch (doWhat) {
       'search' => inbox.search(params['word'] ?? ''),
       'push' => inbox.push(params['url'] ?? ''),
@@ -92,7 +101,7 @@ abstract final class PushRouter {
 
   // ============ 公共 ============
 
-  /// 本机局域网 IPv4（推送引导页二维码地址用）；多网卡取首个非回环
+  /// 本机局域网 IPv4（推送/扫码页二维码地址用）；多网卡优先 wlan
   static Future<String?> lanAddress() async {
     try {
       final ifs = await NetworkInterface.list(
@@ -100,13 +109,12 @@ abstract final class PushRouter {
         includeLoopback: false,
         includeLinkLocal: false,
       );
-      for (final it in ifs) {
-        for (final a in it.addresses) {
-          // 169.254 已被 includeLinkLocal 排除；172.16x/192.168/10 等私网
-          // 直接纳第一个（TV/手机场景单 LAN 网卡是常态）
-          return a.address;
-        }
-      }
+      // 169.254 已被 includeLinkLocal 排除；多网卡优先 wlan/eth
+      // （电视同时开热点/虚拟网卡时首个地址可能手机不可达）
+      return pickLanAddress([
+        for (final it in ifs)
+          for (final a in it.addresses) (it.name, a.address),
+      ]);
     } catch (e) {
       debugPrint('[push-router] lanAddress failed: $e');
     }

@@ -2,6 +2,7 @@ import 'package:ds_player/pages/search/search_controller.dart';
 import 'package:ds_player/pages/vod/widgets/push_sheet.dart';
 import 'package:ds_player/router/app_pages.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter/widgets.dart' show EditableTextState, FocusManager, SelectionChangedCause, TextEditingValue, TextSelection;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
@@ -61,8 +62,13 @@ class PushInbox {
     if (url.trim().isEmpty) return false;
     _defer(() {
       PendingSitePreset.put(name.trim(), url.trim());
-      Get.toNamed(Routes.settings, arguments: 0);
-      SmartDialog.showToast('已收到接口推送');
+      // 已停在设置页（含扫码页之上）时不再重复 push 设置路由：
+      // 预填由 PendingSitePreset 事件驱动消费（源管理 tab 监听），
+      // 扫码页监听会话消费后自动关闭露出设置页弹确认表单。
+      if (Get.currentRoute != Routes.settings) {
+        Get.toNamed(Routes.settings, arguments: 0);
+      }
+      SmartDialog.showToast('已收到接口推送，请在电视上确认');
     });
     return true;
   }
@@ -99,16 +105,22 @@ class PushInbox {
 }
 
 /// 手机「设定」推送的待预填接口（do=setting）：PushInbox 写入，
-/// SiteManageTab 进入时 consume 弹「接口配置·添加接口」对话框预填。
+/// SiteManageTab consume 弹「接口配置·添加接口」对话框预填。
+/// 事件驱动（revision 递增通知监听方）：已停在设置页时也能即时
+/// 消费，不再只靠首帧（扫码添加接口时设置页已在栈下）。
 /// 静态单例足够——预填是低频一次性语义，无多实例需求。
 class PendingSitePreset {
   PendingSitePreset._();
   static String? _name;
   static String? _url;
 
+  /// 待填修订号：put 时递增，源管理 tab 监听后 consume 弹表单
+  static final ValueNotifier<int> revision = ValueNotifier<int>(0);
+
   static void put(String name, String url) {
     _name = name;
     _url = url;
+    revision.value++;
   }
 
   /// 取出并清空（一次性消费）；url 空视为无待填
