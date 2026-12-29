@@ -24,6 +24,11 @@ const String kMarketTypeLive = 'live';
 const String kMarketTypeServer = 'server';
 const String kMarketTypeSource = 'source';
 
+/// vpm = VPM 模块包（.vpm，2026-12-29 JLPlay-market 接入）：下载后走
+/// 现有 vpm 导入流程（inspectPackage 预检 → 首装信任确认 → install），
+/// 不走 PluginCenter.installFromFile；Android 专属。
+const String kMarketTypeVpm = 'vpm';
+
 /// 条目类别（2026-09-19 todo4#9）：env = 环境（引擎/运行时，给壳子供能力，
 /// 默认）；app = 应用（整合包/电视源包等面向完整使用场景的条目）；
 /// res = 资源（2026-12 二级细分：源包/电视源包等「内容资源」形态，从原
@@ -31,6 +36,10 @@ const String kMarketTypeSource = 'source';
 const String kMarketCategoryEnv = 'env';
 const String kMarketCategoryApp = 'app';
 const String kMarketCategoryRes = 'res';
+
+/// vpm = vpm应用（2026-12-29）：VPM 模块条目专属类目，chips 排在
+/// 「应用」之后（全类别/环境/资源/应用/vpm应用）。
+const String kMarketCategoryVpm = 'vpm';
 
 /// 用户添加的市场来源（marketList 持久化形态）
 class MarketSource {
@@ -107,6 +116,15 @@ class MarketEntry {
   /// 插件（有 Descriptor）无需声明（走 Descriptor.probe）。
   final String? pkg;
 
+  /// VPM 模块 id（type=vpm 专属，如 org.jmwpower.duojudrama）：已安装
+  /// 判定按此与 VpmPluginManager 已装模块 id 匹配；未声明则不判已装
+  /// （不误报）。JLPlay catalog 的 `moduleId` 字段适配至此。
+  final String? moduleId;
+
+  /// 包校验和（sha256，64 位 hex；可选，type=vpm 的 JLPlay catalog
+  /// 全量声明）。声明后下载强制校验，不符拒装（与 md5 同口径）。
+  final String? sha256;
+
   /// 条目平台语义（PC-PLUGIN-DESIGN §4.3-2，可选）：词表对齐 binary 平台键
   /// （`android` / `win32`，预留 `linux`）；缺省 = 不限平台。索引字段只做
   /// UI 预判与徽标（防「下载完才报不支持」浪费流量），安装时以包内
@@ -140,6 +158,7 @@ class MarketEntry {
 
   bool get isEnvCategory => category == kMarketCategoryEnv;
   bool get isAppCategory => category == kMarketCategoryApp;
+  bool get isVpmCategory => displayCategory == kMarketCategoryVpm;
 
   /// 展示类别（市场 chips 的二级细分口径，2026-12）：
   /// - 索引显式声明 `res` → 资源；
@@ -147,10 +166,12 @@ class MarketEntry {
   ///   资源（存量索引仍写 app，此处按类型自动归类，不必等市场侧改数据）；
   /// - 其余保持声明值（env 环境 / app 应用）。
   /// 归类单一出口，市场 chips、计数与详情徽标共用，禁止各判一套。
-  String get displayCategory => category == kMarketCategoryRes ||
-          ((isSourceApp || isLive) && category == kMarketCategoryApp)
-      ? kMarketCategoryRes
-      : category;
+  String get displayCategory => isVpm || category == kMarketCategoryVpm
+      ? kMarketCategoryVpm
+      : category == kMarketCategoryRes ||
+              ((isSourceApp || isLive) && category == kMarketCategoryApp)
+          ? kMarketCategoryRes
+          : category;
 
   bool get isResCategory => displayCategory == kMarketCategoryRes;
 
@@ -170,6 +191,8 @@ class MarketEntry {
     this.tags = const [],
     this.category = kMarketCategoryEnv,
     this.pkg,
+    this.moduleId,
+    this.sha256,
     this.platforms = const [],
     this.abis = const ['arm64-v8a'],
     this.delisted = false,
@@ -177,6 +200,9 @@ class MarketEntry {
   });
 
   bool get isApk => type == kMarketTypeApk;
+
+  /// VPM 模块包（.vpm）：安装走 vpm 导入流程（信任确认），Android 专属
+  bool get isVpm => type == kMarketTypeVpm;
 
   /// 电视源包（todo4#19）：包体 JSON {lives:[{name,url,ua,epg}]}，安装动作 =
   /// 写入 liveProfiles + 启用；出处声明写在条目 desc（详情页可见）
@@ -215,7 +241,7 @@ class MarketEntry {
   /// - platforms 声明：含当前平台键（android/win32，词表对齐
   ///   BinaryPluginInfo.platformKeyOf）才 true
   bool adaptsToCurrentPlatform() {
-    if (isApk) return Platform.isAndroid;
+    if (isApk || isVpm) return Platform.isAndroid;
     if (platforms.isEmpty) return true;
     final key = BinaryPluginInfo.platformKeyOf(Platform.operatingSystem);
     if (key == null) return false;
@@ -267,15 +293,14 @@ class MarketEntry {
       author: v['author']?.toString() ?? '',
       desc: v['desc']?.toString() ?? '',
       version: version,
-      type: (v['type']?.toString() == kMarketTypeApk
-          ? kMarketTypeApk
-          : v['type']?.toString() == kMarketTypeLive
-              ? kMarketTypeLive
-              : v['type']?.toString() == kMarketTypeServer
-                  ? kMarketTypeServer
-                  : v['type']?.toString() == kMarketTypeSource
-                      ? kMarketTypeSource
-                      : kMarketTypeImport),
+      type: switch (v['type']?.toString()) {
+        kMarketTypeApk => kMarketTypeApk,
+        kMarketTypeLive => kMarketTypeLive,
+        kMarketTypeServer => kMarketTypeServer,
+        kMarketTypeSource => kMarketTypeSource,
+        kMarketTypeVpm => kMarketTypeVpm,
+        _ => kMarketTypeImport,
+      },
       url: url,
       size: int.tryParse(v['size']?.toString() ?? ''),
       md5: _nonEmpty(v['md5']),
@@ -289,9 +314,12 @@ class MarketEntry {
       category: switch (v['category']?.toString()) {
         kMarketCategoryApp => kMarketCategoryApp,
         kMarketCategoryRes => kMarketCategoryRes,
+        kMarketCategoryVpm => kMarketCategoryVpm,
         _ => kMarketCategoryEnv,
       },
       pkg: _nonEmpty(v['pkg']),
+      moduleId: _nonEmpty(v['moduleId']),
+      sha256: _nonEmpty(v['sha256']),
       platforms: [
         if (v['platforms'] is List)
           for (final p in v['platforms'] as List) p.toString(),
@@ -336,8 +364,14 @@ class MarketIndex {
     this.plugins = const [],
   });
 
-  /// 解析索引 JSON 原文；无 plugins 数组或全坏条目仍返回索引（空列表）
-  static MarketIndex? parse(String raw) {
+  /// 解析索引 JSON 原文；无 plugins 数组或全坏条目仍返回索引（空列表）。
+  /// 兼容 JLPlay-market catalog schema（2026-12-29 适配层）：顶层
+  /// `entries[]`、条目 `kind`（plugin/vpm）+ `versions[]`（多版本多架构）。
+  /// 只收 `kind=vpm` 条目——kind=plugin 是 JLPlay 本体 koreplugin 包，
+  /// DsPlayer 装不了，收进来只会误导；vpm 条目按 [processAbi] 选版本
+  /// （abi=any 或与进程 ABI 一致者中版本最高；无匹配时仍出条目并带
+  /// abis 声明，由列表架构过滤隐藏/置灰，空态可见）。
+  static MarketIndex? parse(String raw, {String? processAbi}) {
     final v = JsonUtils.parseMap(raw);
     if (v == null) return null;
     final plugins = <MarketEntry>[];
@@ -349,12 +383,76 @@ class MarketIndex {
         }
       }
     }
+    if (v['entries'] is List) {
+      for (final e in v['entries'] as List) {
+        if (e is Map) {
+          final entry = _parseJlPlayVpmEntry(
+            e.cast<String, dynamic>(),
+            processAbi: processAbi,
+          );
+          if (entry != null) plugins.add(entry);
+        }
+      }
+    }
     return MarketIndex(
       name: v['name']?.toString() ?? '',
-      desc: v['desc']?.toString() ?? '',
+      desc: v['desc']?.toString() ?? v['description']?.toString() ?? '',
       updatedAt: v['updatedAt']?.toString() ?? '',
       logo: MarketEntry._nonEmpty(v['logo']) ?? '',
       plugins: plugins,
+    );
+  }
+
+  /// JLPlay catalog 的 kind=vpm 条目 → MarketEntry（适配层单点）。
+  /// id 加 `vpm:` 前缀防与官方市场同名 id 归并串台（如 ktv）；
+  /// 已安装匹配走 moduleId，不依赖条目 id。
+  static MarketEntry? _parseJlPlayVpmEntry(
+    Map<String, dynamic> e, {
+    String? processAbi,
+  }) {
+    if (e['kind']?.toString() != 'vpm') return null;
+    final id = e['id']?.toString() ?? '';
+    final name = e['name']?.toString() ?? '';
+    if (id.isEmpty || name.isEmpty) return null;
+    final versions = <Map<String, dynamic>>[
+      if (e['versions'] is List)
+        for (final ver in e['versions'] as List)
+          if (ver is Map) ver.cast<String, dynamic>(),
+    ].where((ver) =>
+        (ver['version']?.toString() ?? '').isNotEmpty &&
+        (ver['url']?.toString() ?? '').isNotEmpty).toList();
+    if (versions.isEmpty) return null;
+    bool abiFits(Map<String, dynamic> ver) {
+      final abi = ver['abi']?.toString() ?? 'any';
+      return abi == 'any' || processAbi == null || abi == processAbi;
+    }
+
+    final fitting = versions.where(abiFits).toList();
+    final pool = fitting.isNotEmpty ? fitting : versions;
+    pool.sort((a, b) => PluginCenter.compareVersions(
+        b['version'].toString(), a['version'].toString()));
+    final ver = pool.first;
+    final abi = ver['abi']?.toString() ?? 'any';
+    var icon = MarketEntry._nonEmpty(e['icon']);
+    if (icon != null && icon.startsWith('./')) icon = icon.substring(2);
+    return MarketEntry(
+      id: 'vpm:$id',
+      name: name,
+      author: 'JLPlay-market',
+      desc: e['description']?.toString() ?? '',
+      version: ver['version'].toString(),
+      type: kMarketTypeVpm,
+      url: ver['url'].toString(),
+      size: int.tryParse(ver['size']?.toString() ?? ''),
+      sha256: MarketEntry._nonEmpty(ver['sha256']),
+      changelog: MarketEntry._nonEmpty(ver['notes']),
+      icon: icon,
+      tags: const ['vpm'],
+      category: kMarketCategoryVpm,
+      moduleId: MarketEntry._nonEmpty(e['moduleId']),
+      platforms: const ['android'],
+      // abi=any = 不限架构（空数组语义）；具体 abi 按声明过滤
+      abis: abi == 'any' ? const [] : [abi],
     );
   }
 }
@@ -489,6 +587,20 @@ String? matchBinaryEntity({
     for (final (name, version) in entities) {
       if (name == recordName) return version;
     }
+  }
+  return null;
+}
+
+/// vpm 条目 ↔ 已装模块匹配（MarketManager.probeLocal 消费）：按
+/// moduleId 精确匹配已装模块 id，返回已装版本；moduleId 未声明或
+/// 未匹配返回 null（= 未安装，不误报）。
+String? matchVpmModule({
+  required String? moduleId,
+  required List<(String, String)> modules,
+}) {
+  if (moduleId == null || moduleId.isEmpty) return null;
+  for (final (id, version) in modules) {
+    if (id == moduleId) return version;
   }
   return null;
 }

@@ -18,6 +18,7 @@ import 'package:ds_player/services/plugin_center.dart';
 import 'package:ds_player/services/plugin_center/plugin_descriptor.dart';
 import 'package:ds_player/services/plugin_market/market_model.dart';
 import 'package:ds_player/services/qjs_plugin/qjs_plugin_manager.dart';
+import 'package:ds_player/services/vpm_plugin/vpm_plugin_manager.dart';
 import 'package:ds_player/utils/json_utils.dart';
 import 'package:ds_player/utils/site_backup.dart';
 import 'package:ds_player/utils/storage.dart';
@@ -33,6 +34,15 @@ abstract final class MarketManager {
   static const officialMarketUrl =
       'https://raw.githubusercontent.com/hjdhnx/dsplayer-plugin/main/market.json';
   static const officialMarketName = 'DsPlayer 官方市场';
+
+  /// JLPlay vpm 市场（2026-12-29 主人要求接入）：hjdhnx/JLPlay-market
+  /// 的 catalog.json，适配层只收 kind=vpm 条目（见
+  /// MarketIndex.parse），进市场 tab「vpm应用」类目。首启/升级 seed
+  /// 一次（[_vpmSeedKey] 防删后复活），用户可删可禁用。
+  static const vpmMarketUrl =
+      'https://raw.githubusercontent.com/hjdhnx/JLPlay-market/main/market/catalog.json';
+  static const vpmMarketName = 'JLPlay vpm 市场';
+  static const _vpmSeedKey = 'vpmMarketSeeded';
 
   static const _repoKey = 'marketList';
   static const _cachePrefix = 'marketCache:';
@@ -132,6 +142,23 @@ abstract final class MarketManager {
           addedAt: DateTime.now(),
         ),
       );
+      save();
+    }
+    // JLPlay vpm 市场 seed（2026-12-29）：存量用户（已有官方市场）也要
+    // 能看到「vpm应用」类目，故独立于官方 seed 一次性注入；删后靠
+    // _vpmSeedKey 不复活。仅 Android（vpm 模块 Android 专属）。
+    if (Platform.isAndroid &&
+        GStorage.setting.get(_vpmSeedKey) == null &&
+        !sources.any((s) => s.url == vpmMarketUrl)) {
+      sources.add(
+        MarketSource(
+          id: 'jlplay-vpm',
+          url: vpmMarketUrl,
+          name: vpmMarketName,
+          addedAt: DateTime.now(),
+        ),
+      );
+      GStorage.setting.put(_vpmSeedKey, true);
       save();
     }
     cacheSignal.value++; // 缓存回填完成，插件卡片「有更新」hints 重建
@@ -264,7 +291,8 @@ abstract final class MarketManager {
       // 失败回落：保留现有 indexes[id]（ensureLoaded 回填的缓存或上次成功结果）
       return '拉取失败：${e is DioException ? e.message ?? e.type.name : e}';
     }
-    final idx = MarketIndex.parse(raw);
+    final idx =
+        MarketIndex.parse(raw, processAbi: DeviceAbis.processAbi());
     if (idx == null) {
       return '索引解析失败：不是有效的市场 JSON';
     }
@@ -314,7 +342,8 @@ abstract final class MarketManager {
     } catch (e) {
       return (null, '拉取失败：${e is DioException ? e.message ?? e.type.name : e}');
     }
-    final idx = MarketIndex.parse(raw);
+    final idx =
+        MarketIndex.parse(raw, processAbi: DeviceAbis.processAbi());
     if (idx == null) return (null, '索引解析失败：不是有效的市场 JSON');
     return (idx, null);
   }
@@ -325,7 +354,8 @@ abstract final class MarketManager {
       if (raw == null || raw.isEmpty) return null;
       final v = JsonUtils.parseMap(raw);
       if (v == null) return null;
-      final idx = MarketIndex.parse(v['raw']?.toString() ?? '');
+      final idx = MarketIndex.parse(v['raw']?.toString() ?? '',
+          processAbi: DeviceAbis.processAbi());
       if (idx == null) return null;
       final t = DateTime.fromMillisecondsSinceEpoch(
         int.tryParse(v['fetchedAt']?.toString() ?? '') ?? 0,
@@ -481,14 +511,35 @@ abstract final class MarketManager {
           next[info.name] = (true, info.version);
         }
       } catch (_) {}
+      final mergedEntries = merged();
+      // vpm 条目已装判定（2026-12-29）：按 moduleId 匹配已装模块 id；
+      // 模块列表拉取失败则不判（不误报未装/已装）。无 vpm 条目不拉取。
+      var vpmModules = const <(String, String)>[];
+      if (Platform.isAndroid &&
+          mergedEntries.any((e) => e.best.entry.isVpm)) {
+        try {
+          final r = await VpmPluginManager.listModules();
+          if (r.ok) {
+            vpmModules = [
+              for (final m in r.value ?? const []) (m.id, m.version),
+            ];
+          }
+        } catch (_) {}
+      }
       // 第三方 apk 条目兜底（插件生态开放：不进内置 PluginDescriptors.all 的
       // 插件零壳子改动接入——条目声明 pkg 字段即走通用包探测判定已安装，
       // 可感知系统侧卸载；未声明 pkg 的条目回落安装记录，2026-09-29 实锤
       // 「三方市场插件已装、市场恒显示未安装」即无 pkg 又无记录可判）
-      for (final e in merged()) {
+      for (final e in mergedEntries) {
         if (next.containsKey(e.id)) continue;
         final entry = e.best.entry;
-        if (entry.isApk) {
+        if (entry.isVpm) {
+          final v = matchVpmModule(
+            moduleId: entry.moduleId,
+            modules: vpmModules,
+          );
+          if (v != null) next[e.id] = (true, v);
+        } else if (entry.isApk) {
           final pkg = entry.pkg;
           if (pkg == null || pkg.isEmpty) {
             final rec = apkInstalledVersion(e.id);
@@ -537,6 +588,56 @@ abstract final class MarketManager {
   static final Set<String> _installing = {};
   static bool isInstalling(String id) => _installing.contains(id);
 
+  /// 下载 vpm 条目包到临时文件并校验 sha256（声明即强制），返回路径。
+  /// 安装本体走 UI 层 vpm 导入流程（importVpmPackage：预检→首装信任
+  /// 确认→install），service 层不弹信任框；调用方用完删临时文件。
+  static Future<String> downloadVpmPackage(
+    MarketOffer offer, {
+    void Function(int, int)? onProgress,
+  }) async {
+    final e = offer.entry;
+    if (!e.isVpm) throw Exception('非 vpm 条目');
+    if (_installing.contains(e.id)) throw Exception('该插件正在安装中');
+    final mismatch = e.platformMismatchLabel();
+    if (mismatch != null) {
+      throw Exception('「${e.name}」$mismatch，当前设备不支持安装');
+    }
+    if (abiBlockedFor(e)) {
+      throw Exception('「${e.name}」当前设备架构不支持，无法安装');
+    }
+    _installing.add(e.id);
+    try {
+      final tmpDir = await getTemporaryDirectory();
+      final tmp = File('${tmpDir.path}/market_${e.id}.vpm');
+      if (offer.resolvedUrl.startsWith('http://') ||
+          offer.resolvedUrl.startsWith('https://')) {
+        await _dio.download(
+          applyGithubProxy(offer.resolvedUrl, activeGithubProxy),
+          tmp.path,
+          onReceiveProgress: onProgress,
+        );
+      } else {
+        final src = File(offer.resolvedUrl);
+        if (!src.existsSync()) {
+          throw Exception('包文件不存在：${offer.resolvedUrl}');
+        }
+        await src.copy(tmp.path);
+        onProgress?.call(1, 1);
+      }
+      if (e.sha256 != null) {
+        final digest =
+            crypto.sha256.convert(await tmp.readAsBytes()).toString();
+        if (digest != e.sha256!.toLowerCase()) {
+          if (tmp.existsSync()) tmp.deleteSync();
+          throw Exception('包校验失败（sha256 不符，文件可能被篡改），已放弃安装');
+        }
+      }
+      return tmp.path;
+    } finally {
+      _installing.remove(e.id);
+    }
+  }
+
   /// 安装/更新一条市场条目。[offer] 决定下载地址与类型。
   /// [onProgress] (received, total) 回调下载进度（total 可能为 -1）。
   static Future<void> install(
@@ -545,6 +646,11 @@ abstract final class MarketManager {
   }) async {
     final e = offer.entry;
     if (_installing.contains(e.id)) throw Exception('该插件正在安装中');
+    // vpm 条目必须走 UI 信任确认流（downloadVpmPackage +
+    // importVpmPackage），直调 install 等于绕过首装信任，统一拒绝
+    if (e.isVpm) {
+      throw Exception('vpm 模块需经信任确认安装，请从市场页点安装');
+    }
     // 平台守卫（MARKET-PLATFORM-ADAPT-DESIGN §五 安装拦截链的第四层前置）：
     // UI 三层（列表徽标/详情 footer/_installOffer toast 拒）之外的一切直调
     // 通道（debug_automation mktinstall / 未来新入口）统一在此拒绝——
