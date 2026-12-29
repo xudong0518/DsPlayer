@@ -121,6 +121,20 @@ void main() {
       expect(web, contains('if (consumed || dir == null) return;'));
     });
 
+    test('Web 左右键空间兜底在位：焦点未动移焦、无候选回 0 跨栏', () {
+      final web = _read('lib/pages/web/web_tv_keys.dart');
+      expect(web, contains('document.activeElement !== t'));
+      expect(web, contains('if(!best) return 0'));
+      expect(web, contains('data-ds-tv-fallback'));
+    });
+
+    test('TV 输入框四方向全移焦（搜索栏右到同行按钮）', () {
+      final field = _read('lib/common/widgets/clearable_text_field.dart');
+      expect(field, contains('TvKeys.isLeft(event.logicalKey)'));
+      expect(field, contains('TvKeys.isRight(event.logicalKey)'));
+      expect(field, isNot(contains('左右键留给')));
+    });
+
     test('搜索键盘子域右逃逸、左冒泡', () {
       final search = _read('lib/pages/search/search_page.dart');
       expect(search, contains('focusGeometricEscape(_kbScope, dir)'));
