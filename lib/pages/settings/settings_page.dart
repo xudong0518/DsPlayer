@@ -38,9 +38,10 @@ class _SettingsPageState extends State<SettingsPage>
   late final TabController _tabController =
       TabController(length: 6, vsync: this, initialIndex: widget.initialTab);
 
-  /// TV 档分区焦点（对标壳 Rail 定稿，docs/ui/TV-FOCUS-NAV-DESIGN.md
-  /// §十三）：侧栏/内容区各一个 scope；侧栏 ↑↓ 域内线性循环、→ 进内容
-  /// 区；内容区困域（按左不再几何逃回侧栏），唯一逃离通道 = 返回键
+  /// TV 档分区焦点（对标壳 Rail，docs/ui/TV-FOCUS-NAV-DESIGN.md
+  /// §十三）：侧栏/内容区各一个 scope；侧栏 ↑↓ 域内线性循环、→ 跨栏进
+  /// 内容区（记忆/首项）；内容区最左再按左回侧栏当前组项
+  /// （2026-12-29 主人真机纠正双向跨栏，返回键分层保留）
   final _tabsScope = FocusScopeNode();
   final _contentScope = FocusScopeNode();
 
@@ -133,9 +134,9 @@ class _SettingsPageState extends State<SettingsPage>
 
   /// 侧栏域键层拦截（挂侧栏容器 Focus.onKeyEvent，勿挂 scope Actions——
   /// 焦点项 DsFocusable 会先消费方向键，scope 级收不到，壳 Rail 同款实锤）：
-  /// ↑↓ 域内线性循环。**按右不再进内容区**（2026-09-27 用户拍板：没点
-  /// 确认键不该获得对应页面的焦点——进入唯一通道 = OK 激活，见
-  /// _activateTab）。← 与其余键放行（域内几何移动无候选自然不动）
+  /// ↑↓ 域内线性循环；→ 跨栏进内容区（2026-12-29 主人纠正，落记忆/首项，
+  /// 不切组——切组仍走 OK 激活 _activateTab）。
+  /// ← 与其余键放行（域内几何移动无候选自然不动）
   KeyEventResult _onTabsKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
@@ -147,6 +148,9 @@ class _SettingsPageState extends State<SettingsPage>
         return KeyEventResult.handled;
       case LogicalKeyboardKey.arrowDown:
         moveFocusWrapInScope(_tabsScope, forward: true);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowRight:
+        focusScopeMemoryOrFirst(_contentScope);
         return KeyEventResult.handled;
       default:
         return KeyEventResult.ignored;
@@ -234,7 +238,7 @@ class _SettingsPageState extends State<SettingsPage>
   /// TV 档体：左分组栏 196dp（原型 06 .snav，6 组固定遍历顺序）+
   /// 右侧当前组内容（TabBarView 无 TabBar 头照常工作）。
   /// 焦点分区对标壳 Rail（§十三）：侧栏 scope 键层拦截 ↑↓ 循环/→ 进
-  /// 内容；内容区独立 scope 困域，按左不逃回侧栏
+  /// 内容；内容区最左再按左回侧栏当前组项（双向跨栏）
   Widget _tvSettingsBody(BuildContext context, ColorScheme cs) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -274,10 +278,15 @@ class _SettingsPageState extends State<SettingsPage>
         ),
         const SizedBox(width: 18),
         Expanded(
-          // 内容区独立 scope 无边界回调：方向键到域边即停（焦点困域，
-          // 逃离唯一通道 = 返回键 → _onBackInvoked 交回侧栏当前组项）
+          // 内容区独立 scope + 左边界回调：最左再按左跨栏回侧栏当前组项
           child: DsFocusScope(
             node: _contentScope,
+            onBoundary: (dir) {
+              if (dir != TraversalDirection.left) return false;
+              final safe = _tabController.index.clamp(0, _tabs.length - 1);
+              _tabNodeFor(safe).requestFocus();
+              return true;
+            },
             child: TabBarView(
               controller: _tabController,
               children: const [
