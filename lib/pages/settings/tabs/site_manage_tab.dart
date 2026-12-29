@@ -13,6 +13,7 @@ import 'package:ds_player/pages/live/live_page.dart';
 import 'package:ds_player/services/drpy3/drpy3_source_store.dart';
 import 'package:ds_player/services/log/audit_log.dart';
 import 'package:ds_player/common/widgets/app_sheet.dart';
+import 'package:ds_player/pages/settings/interface_config_dialog.dart';
 import 'package:ds_player/pages/settings/manual_source_dialog.dart'
     show showManualSourceDialog;
 import 'package:ds_player/services/infra/path_picker.dart';
@@ -148,7 +149,10 @@ class _SiteManageTabState extends State<SiteManageTab> {
   bool _presetDialogOpen = false;
 
   void _onPendingPreset() {
-    if (!mounted || _presetDialogOpen) return;
+    // 合并弹窗已打开时由弹窗自己消费预填（手机扫码回传填入两行）
+    if (!mounted || _presetDialogOpen || InterfaceConfigDialog.isOpen) {
+      return;
+    }
     final preset = PendingSitePreset.consume();
     if (preset == null) return;
     _presetDialogOpen = true;
@@ -673,27 +677,10 @@ class _SiteManageTabState extends State<SiteManageTab> {
                   leading: const Icon(Icons.add, size: 18),
                   title: const Text('添加接口', style: TextStyle(fontSize: 13)),
                   subtitle: const Text(
-                    '一份配置 URL 一个接口，可单选启用、整体切换',
+                    '点播/直播合并配置，可扫码用手机填写',
                     style: TextStyle(fontSize: 11),
                   ),
                   onTap: _addProfile,
-                ),
-              ),
-              DsFocusable(
-                showBadge: false,
-                borderRadius: 12,
-                onActivate: () => Get.toNamed(Routes.qrSetting),
-                child: ListTile(
-                  dense: true,
-                  leading: const Icon(Icons.qr_code_2_rounded, size: 18),
-                  title:
-                      const Text('扫码添加接口', style: TextStyle(fontSize: 13)),
-                  subtitle: const Text(
-                    '电视出二维码，手机扫码填接口地址（同一 WiFi）',
-                    style: TextStyle(fontSize: 11),
-                  ),
-                  trailing: const Icon(Icons.chevron_right, size: 18),
-                  onTap: () => Get.toNamed(Routes.qrSetting),
                 ),
               ),
             ],
@@ -1967,29 +1954,50 @@ class _SiteManageTabState extends State<SiteManageTab> {
     if (err != null) setState(() {});
   }
 
-  /// 「接口配置·添加接口」：[preset] 非空 = 手机推送 do=setting 预填
-  /// （(名称, 地址) 预填进表单，TV 端确认后才真正添加并切换）
-  Future<void> _addProfile([(String, String)? preset]) async {
-    final r = await _nameUrlDialog(
-      title: '添加接口',
-      urlHint: '.../config/xxx?pwd=xxx',
-      nameLabel: '名称（留空取域名）',
-      confirmText: '添加',
-      pickFile: true,
-      name: preset?.$1 ?? '',
-      url: preset?.$2 ?? '',
+  /// 「接口配置·添加接口」合并弹窗（2026-12-30 主人需求）：
+  /// 点播+直播同弹窗，左二维码扫码填写；[preset] 非空 = 手机推送
+  /// do=setting 预填（名称/点播/直播），电视点「确定」才落盘
+  Future<void> _addProfile([(String, String, String)? preset]) async {
+    final activeProfile = site.profiles
+        .where((e) => e.id == site.activeProfileId.value)
+        .firstOrNull;
+    final historyLive = <({String name, String url})>[
+      for (final e in _liveProfiles()) (name: e.name, url: e.url),
+      for (final e in LiveSource.allFromConfig())
+        if (!_liveProfiles().any((p) => p.url == e.url))
+          (name: e.name, url: e.url),
+    ];
+    await showInterfaceConfigDialog(
+      context,
+      initialVod: (preset?.$2.isNotEmpty ?? false)
+          ? preset!.$2
+          : (activeProfile?.url ?? ''),
+      initialLive: (preset?.$3.isNotEmpty ?? false)
+          ? preset!.$3
+          : _activeLiveUrl,
+      historyLive: historyLive,
+      onConfirmVod: (url) async {
+        // 添加即启用：自动切换并拉取校验，失败回退原接口
+        final err = await site.addAndActivateProfile(
+          url,
+          name: preset?.$1 ?? '',
+        );
+        if (mounted) setState(() {});
+        return err;
+      },
+      onConfirmLive: (url) async {
+        final list = _liveProfiles();
+        if (!list.any((e) => e.url == url)) {
+          final name = url.split('/').last.split('.').first;
+          list.add((name: name, url: url, ua: '', epg: ''));
+          _saveLiveProfiles(list);
+        }
+        _activateLiveUrl(url);
+        if (mounted) setState(() {});
+        return null;
+      },
     );
-    if (r == null || r.url.isEmpty) return;
-    // 添加即启用（2026-09-17 需求）：自动切换到新接口并拉取校验（10s 超时），
-    // 失败（超时/网络错/0 源）自动回退原接口；失败接口保留可重试/删除
-    SmartDialog.showLoading(msg: '添加并切换中…');
-    final err = await site.addAndActivateProfile(r.url, name: r.name);
-    SmartDialog.dismiss(status: SmartStatus.loading);
-    SmartDialog.showToast(
-      err ?? '已添加并启用，共 ${site.profileSiteCount(site.activeProfileId.value)} 个源',
-    );
-    if (!mounted) return;
-    setState(() {});
+    if (mounted) setState(() {});
   }
 
   /// 手动源 添加/编辑 双模式弹窗（docs/ui/SITE-MANUAL-SPLIT-DESIGN.md §五）：
