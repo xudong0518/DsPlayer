@@ -1,5 +1,6 @@
 import 'dart:async' show unawaited;
 
+import 'package:ds_player/pages/common/focus/ds_focus_scope.dart';
 import 'package:ds_player/utils/app_colors.dart';
 import 'package:ds_player/utils/motion.dart';
 import 'package:ds_player/utils/platform_utils.dart';
@@ -31,6 +32,7 @@ import 'package:flutter/widgets.dart'
         DirectionalFocusIntent,
         EdgeInsets,
         Focus,
+        FocusManager,
         FocusNode,
         FontWeight,
         Intent,
@@ -439,7 +441,12 @@ class _DirectionalAction extends CallbackAction<DirectionalFocusIntent> {
   @override
   void invoke(DirectionalFocusIntent intent) {
     if (_handler(intent.direction) == true) return;
+    final before = FocusManager.instance.primaryFocus;
     _fallback.invoke(intent);
+    // 域内无候选（焦点未变）= 已到分区边界：通知相邻分区接管
+    // （内容区最左按左 → 左导航、设置右列最左按左 → 左菜单）。
+    // scope 级 Actions 收不到此事件（本 Actions 最近者胜），必须在此发
+    DsFocusBoundary.notifyIfAtBoundary(before, intent.direction);
   }
 }
 
