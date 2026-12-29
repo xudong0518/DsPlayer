@@ -184,7 +184,7 @@ void main() {
       final s = _src(_client);
       expect(s, contains("_callRaw('call', {"));
       expect(s, contains("'method': method"));
-      expect(s, contains("'args': args"));
+      expect(s, contains("'args': [for (final a in args) sanitizeLoneSurrogates(a)],"));
       expect(s, contains("'siteKey': site.key"));
       for (final x in [
         "'api': site.api",

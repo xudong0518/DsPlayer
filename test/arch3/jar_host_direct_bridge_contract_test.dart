@@ -209,7 +209,7 @@ void main() {
       }
       expect(s, contains("MethodChannel('com.dsplayer/jar_spider')"));
       expect(s, contains("await _invokeNative('load', {'dir': dir, 'apk': false});"));
-      expect(s, contains('return parsed ?? data;'));
+      expect(s, contains('return parsed ?? sanitizeLoneSurrogates(data);'));
       expect(s, contains('static Object? _decodeResponse(Object resp)'));
     });
   });

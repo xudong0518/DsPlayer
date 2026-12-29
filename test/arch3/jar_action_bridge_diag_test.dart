@@ -74,14 +74,16 @@ void main() {
       expect(s, contains('if (data == null || data.isEmpty) return null;'));
       // 普通字符串不得被 JsonUtils.parse 的 null 吞掉
       expect(s, contains('final parsed = JsonUtils.parse(data);'));
-      expect(s, contains('return parsed ?? data;'));
+      expect(s, contains('return parsed ?? sanitizeLoneSurrogates(data);'));
       expect(s, isNot(contains('_logActionDiag')));
       expect(s, isNot(contains('2525')));
     });
 
     test('call 请求只带 v1.4.3 handle 读取的 key', () {
       final s = _src('lib/services/jar_plugin/jar_spider_client.dart');
-      expect(s, contains("'method': method,\n      'args': args,\n      'siteKey': site.key,\n    });"));
+      expect(s, contains("'method': method,"));
+      expect(s, contains("'args': [for (final a in args) sanitizeLoneSurrogates(a)],"));
+      expect(s, contains("'siteKey': sanitizeLoneSurrogates(site.key),"));
       expect(s, contains('Future<String?> _call(String method, List<String> args)'));
       expect(s, isNot(contains("'spider': site.spider")));
       expect(s, isNot(contains("'value': value")));
