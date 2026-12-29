@@ -871,6 +871,12 @@ class _PluginsPageState extends State<PluginsPage>
       ? DsFocusBox(borderRadius: 10, onActivate: w.onPressed, child: w)
       : w;
 
+  /// FAB TV 焦点可见框：裸 FAB 焦点 overlay 弱且在行序遍历里是
+  /// 末行落点，须看得见（2026-12-29 焦点秩序修复）
+  Widget? _fabFocus(Widget? w) => w is FloatingActionButton
+      ? DsFocusBox(borderRadius: 16, onActivate: w.onPressed, child: w)
+      : w;
+
   /// Tab 标签 TV 焦点可见框：同上，逃逸落 Tab 须看得见；OK 切 tab
   /// （触摸仍走 TabBar 自身 InkWell，零变化）
   Widget _tabLabel(int i, String text) => Tab(
@@ -969,6 +975,17 @@ class _PluginsPageState extends State<PluginsPage>
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 16,
+        // 返回钮显式包可见焦点框（自动 leading 是裸 IconButton，
+        // 行序遍历落上去看不见光标，2026-12-29 焦点秩序修复）
+        leading: DsFocusBox(
+          borderRadius: 10,
+          onActivate: () => Navigator.of(context).maybePop(),
+          child: IconButton(
+            tooltip: '返回',
+            icon: const Icon(Icons.arrow_back),
+            onPressed: () => Navigator.of(context).maybePop(),
+          ),
+        ),
         title: const Text('插件中心'),
         actions: [
           ...switch (_tabIndex) {
@@ -1060,7 +1077,7 @@ class _PluginsPageState extends State<PluginsPage>
       // 统一右下角 FAB（原型：三 tab 同位同形同图标，点击动作随 tab）；
       // 服务 tab 的添加服务 FAB 由 ServicesTab 内部提供（历史形态，
       // 位置参数与 Scaffold FAB 对齐）。PC-PLUGIN-DESIGN §4.2：全平台启用
-      floatingActionButton: switch (_tabIndex) {
+      floatingActionButton: _fabFocus(switch (_tabIndex) {
         0 => FloatingActionButton(
           tooltip: '导入插件包',
           onPressed: _importing ? null : _askImport,
@@ -1089,7 +1106,7 @@ class _PluginsPageState extends State<PluginsPage>
           child: const Icon(Icons.add),
         ),
         _ => null,
-      },
+      }),
       // 页级首焦（_tabFocus）：进页/切 tab 落该 tab 首个可聚焦项；
       // 弹层关闭回焦由 ModalRoute.restoreFocus 恢复原卡（市场记忆）
       body: TabBarView(
