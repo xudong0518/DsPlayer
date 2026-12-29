@@ -5,17 +5,22 @@ import 'package:ds_player/app/catalog.dart' show ProCatalog;
 import 'package:ds_player/common/widgets/clearable_text_field.dart';
 import 'package:ds_player/pages/browser/browser_controller.dart'
     show BrowserController;
+import 'package:ds_player/pages/common/focus/ds_focusable.dart'
+    show DsFocusable;
 import 'package:ds_player/pages/lab/lab_sniff_page.dart' show LabSniffPageArgs;
 import 'package:ds_player/pages/shell/shell_page.dart' show ShellController;
 import 'package:ds_player/pages/sniff/sniff_runner.dart'
     show SniffRunner, SniffOutcome;
 import 'package:ds_player/pages/vod/widgets/push_sheet.dart'
     show pushContentViaAgent;
+import 'package:ds_player/plugin/player_kernel/utils/fullscreen.dart'
+    show applyUiFormOrientation;
 import 'package:ds_player/router/app_pages.dart';
 import 'package:ds_player/services/automation/ui_actions.dart';
 import 'package:ds_player/utils/app_colors.dart';
 import 'package:ds_player/utils/platform_utils.dart';
 import 'package:ds_player/utils/storage_pref.dart';
+import 'package:ds_player/utils/theme_utils.dart' show ThemeUtils;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
@@ -39,9 +44,11 @@ import 'package:material_ui/material_ui.dart';
 /// 网盘管理按用户要求（2026-12-24）移到实验室最下面。
 /// 本页同时作为常驻底部导航 tab（`showLabTab`，默认关）与路由页
 /// `Routes.lab` 存在——tab 形态下由壳提供底栏，路由形态下自带 AppBar 返回。
+/// ⑩ 强制 TV 模式（遥控基建）：手机上按电视遥控口径走焦点测试，桌面
+/// 隐藏（桌面走 tvLike 对齐 TV，不需要也不生效）。
 /// UiActions id：lab.autosniff / lab.autosniff.toggle / lab.proxy /
 /// lab.voicepack / lab.pan / lab.sniff / lab.playground / lab.sandbox /
-/// lab.pysources / lab.t4
+/// lab.pysources / lab.t4 / lab.forcetv.toggle
 class LabPage extends StatefulWidget {
   const LabPage({super.key});
 
@@ -65,6 +72,10 @@ class _LabPageState extends State<LabPage> {
   /// 浏览器自动嗅探总开关（v1.3.10 对照；与 Pref 双写）
   bool _autoSniff = Pref.browserAutoSniff;
 
+  /// 强制 TV 模式开关（与 Pref 双写；setter 内已双写 PlatformUtils
+  /// 镜像，切换即时生效，重启由 main 回填同样生效）
+  bool _forceTv = Pref.forceTvMode;
+
   @override
   void initState() {
     super.initState();
@@ -81,6 +92,7 @@ class _LabPageState extends State<LabPage> {
       'lab.sandbox': _openSandbox,
       'lab.pysources': _openPySources,
       'lab.t4': _openShellT4,
+      'lab.forcetv.toggle': () => _setForceTv(!_forceTv),
     });
     // 剪贴板预填：恰为 http(s) 链接时省一次粘贴（push_sheet 同款语义）
     () async {
@@ -112,6 +124,23 @@ class _LabPageState extends State<LabPage> {
       Get.find<BrowserController>().notifyAutoSniffChanged();
     }
     SmartDialog.showToast(v ? '已开启浏览器自动嗅探' : '已关闭浏览器自动嗅探');
+  }
+
+  /// 切换强制 TV 模式并即时生效：落盘（setter 双写 PlatformUtils
+  /// 镜像 + 焦点高亮策略）→ 方向锁按新形态重算（界面模式 auto 时
+  /// 强制 TV=横屏、关=回竖屏；手动选过竖/横屏则尊重手动值）→
+  /// bumpRevision 全树重建刷新各页形态分叉（isTv 是普通 bool 读，
+  /// 不重建已构建页面不会自己变）。真 TV 上开关无副作用（原生判定
+  /// 本就 true，关掉也仍是 TV）。
+  void _setForceTv(bool v) {
+    if (_forceTv == v) return;
+    setState(() => _forceTv = v);
+    Pref.forceTvMode = v;
+    applyUiFormOrientation();
+    ThemeUtils.bumpRevision();
+    SmartDialog.showToast(
+      v ? '已开启强制 TV 模式（即时生效）' : '已关闭强制 TV 模式，恢复自动判定',
+    );
   }
 
   /// 浏览器自动嗅探：网址交给首页浏览器打开（必要时切到浏览器模式与首页
@@ -255,6 +284,12 @@ class _LabPageState extends State<LabPage> {
         padding: EdgeInsets.fromLTRB(12, 12, 12, 24 + safeBottom),
         children: [
           _banner(cs),
+          // 强制 TV 模式置顶（遥控测试入口）；桌面隐藏——桌面走 tvLike
+          // 对齐 TV 且 isTv 汇口排除强制开关，显示了也无效
+          if (!PlatformUtils.isDesktop) ...[
+            const SizedBox(height: 8),
+            _forceTvCard(cs),
+          ],
           const SizedBox(height: 8),
           // v1.3.10 对照新增：浏览器自动嗅探 → 源代理设置 → 朗读音色包
           _autoSniffCard(cs),
@@ -330,6 +365,48 @@ class _LabPageState extends State<LabPage> {
           ),
         ],
       ],
+    );
+  }
+
+  /// ⑩ 强制 TV 模式：整行 DsFocusable 包裹——强制开启后本行仍可被
+  /// 遥控/键盘方向键聚焦、OK/回车切换（Switch 本身被焦点原子化，
+  /// 触摸点按开关不受影响）；桌面不渲染本卡（见 build）。
+  Widget _forceTvCard(ColorScheme cs) {
+    return _card(
+      cs,
+      child: DsFocusable(
+        borderRadius: 12,
+        onActivate: () => _setForceTv(!_forceTv),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.tv_outlined, size: 20, color: cs.primary),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    '强制 TV 模式',
+                    style:
+                        TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
+                  ),
+                ),
+                Switch(
+                  value: _forceTv,
+                  onChanged: _setForceTv,
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '手机上按电视遥控口径走焦点，配蓝牙键盘方向键/回车/Esc 测试；'
+              '切换即时生效（界面模式为「跟随设备」时一并切横屏布局），'
+              '重启后保持；关闭恢复自动判定。真电视上开关无副作用。',
+              style: TextStyle(fontSize: 11, color: cs.outline),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
