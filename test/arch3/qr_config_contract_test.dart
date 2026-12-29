@@ -99,7 +99,77 @@ void main() {
     expect(live, 'http://p/live');
   });
 
-  test('源码契约：入口合并+手机面板直播项+版本 1.3.48', () {
+
+  testWidgets('手机横屏左右分栏：二维码在左、表单在右不裁切', (t) async {
+    // 真机截图逻辑宽约 800：旧断点 520+默认边距触发堆叠裁切
+    t.view.physicalSize = const Size(800, 360);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(
+      MaterialApp(
+        builder: FlutterSmartDialog.init(),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showInterfaceConfigDialog(
+                context,
+                initialVod: 'http://a/vod.json',
+                initialLive: 'http://a/live.txt',
+                historyLive: const [],
+                onConfirmVod: (_) async => null,
+                onConfirmLive: (_) async => null,
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.tap(find.text('open'));
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+    final qr = t.getCenter(find.text('暂不可扫码'));
+    final history = t.getCenter(find.text('历史直播'));
+    expect(qr.dx, lessThan(history.dx), reason: '二维码须在表单左侧');
+    expect(find.text('确定'), findsNWidgets(2));
+  });
+
+
+  testWidgets('手机竖屏上下堆叠：二维码居中在上、表单在下', (t) async {
+    t.view.physicalSize = const Size(390, 844);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(
+      MaterialApp(
+        builder: FlutterSmartDialog.init(),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showInterfaceConfigDialog(
+                context,
+                initialVod: 'http://a/vod.json',
+                initialLive: 'http://a/live.txt',
+                historyLive: const [],
+                onConfirmVod: (_) async => null,
+                onConfirmLive: (_) async => null,
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.tap(find.text('open'));
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+    final qr = t.getCenter(find.text('暂不可扫码'));
+    final history = t.getCenter(find.text('历史直播'));
+    expect(qr.dy, lessThan(history.dy), reason: '竖屏二维码须在表单上方堆叠');
+    expect((qr.dx - 195).abs(), lessThan(2), reason: '竖屏二维码须居中');
+    expect(find.text('确定'), findsNWidgets(2));
+  });
+
+  test('源码契约：入口合并+手机面板直播项+版本 1.3.49', () {
     final tab = src('lib/pages/settings/tabs/site_manage_tab.dart');
     expect(tab, contains('showInterfaceConfigDialog'));
     expect(tab, isNot(contains('Routes.qrSetting')),
@@ -110,10 +180,14 @@ void main() {
     final router = src('lib/services/gateway/push_router.dart');
     expect(router, contains("live: params['live']"));
     final pubspec = src('pubspec.yaml');
-    expect(pubspec, contains('version: 1.3.48+176'));
-    expect(pubspec, contains('- path: docs/changelog/v1.3.48.md'));
-    expect(src('docs/changelog/v1.3.48.md'), contains('v1.3.48'));
-    expect(src('docs/changelog/README.md'), contains('[v1.3.48]'));
-    expect(src('docs/README.md'), contains('v1.3.48.md'));
+    expect(pubspec, contains('version: 1.3.49+177'));
+    expect(pubspec, contains('- path: docs/changelog/v1.3.49.md'));
+    expect(src('docs/changelog/v1.3.49.md'), contains('v1.3.49'));
+    expect(src('docs/changelog/README.md'), contains('[v1.3.49]'));
+    expect(src('docs/README.md'), contains('v1.3.49.md'));
+    final dialog = src('lib/pages/settings/interface_config_dialog.dart');
+    expect(dialog, contains('screen.width > screen.height'));
+    expect(dialog, contains('constraints.maxWidth < 440'));
+    expect(dialog, contains('insetPadding'));
   });
 }
