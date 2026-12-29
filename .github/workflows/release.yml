@@ -70,23 +70,24 @@ jobs:
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
         run: |
-          if [ -z "$KEYSTORE_B64" ]; then
-            echo "::error::缺 Secret ANDROID_DEBUG_KEYSTORE_B64（debug.keystore 的 Base64）。本机生成：[Convert]::ToBase64String([IO.File]::ReadAllBytes(\"$env:USERPROFILE\.android\debug.keystore\"))，粘到仓库 Settings → Secrets and variables → Actions"
-            exit 1
-          fi
           mkdir -p ~/.android
-          printf '%s' "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::warning::缺 Secret ANDROID_DEBUG_KEYSTORE_B64，生成一次性测试 debug keystore（签名与存量版本不一致，仅供测试，不可覆盖升级）"
+            keytool -genkeypair -v -keystore ~/.android/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Android Debug,O=Android,C=US"
+          else
+            printf '%s' "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+          fi
           # AGP 9.x 的 debug keystore 走 XDG 规范：$XDG_CONFIG_HOME/.android
           # （默认 ~/.config/.android，2026-12-01 CI find 实证）——旧路径
           # ~/.android 只有老式解析（插件 convention 手写 signingConfig）会读。
           # 三路写入全盖住，签名自证步验证产物证书兜底。
           xdg="${XDG_CONFIG_HOME:-$HOME/.config}"
           mkdir -p "$xdg/.android"
-          printf '%s' "$KEYSTORE_B64" | base64 -d > "$xdg/.android/debug.keystore"
+          cp ~/.android/debug.keystore "$xdg/.android/debug.keystore"
           if [ -n "$ANDROID_USER_HOME" ] && [ "$ANDROID_USER_HOME" != "$HOME/.android" ] \
              && [ "$ANDROID_USER_HOME" != "$xdg/.android" ]; then
             mkdir -p "$ANDROID_USER_HOME"
-            printf '%s' "$KEYSTORE_B64" | base64 -d > "$ANDROID_USER_HOME/debug.keystore"
+            cp ~/.android/debug.keystore "$ANDROID_USER_HOME/debug.keystore"
           fi
           # 指纹自证：应与维护者本机 debug.keystore 一致（发布说明/RELEASE.md 可查）
           keytool -list -v -keystore ~/.android/debug.keystore -storepass android 2>/dev/null \
