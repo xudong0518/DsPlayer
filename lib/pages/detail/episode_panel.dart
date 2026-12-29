@@ -395,6 +395,10 @@ class _EpisodeLayoutSheetState extends State<_EpisodeLayoutSheet> {
 class _EpisodeGridState extends State<EpisodeGrid> {
   int _pageGroup = 0;
 
+  /// 当前集首焦武装窗（挂载后约 1s）：窗外当前集变化（自动连播切集/
+  /// 分页组跳转致当前集格重挂）不再抢焦，防打断用户正在操作的焦点
+  bool _focusArmed = true;
+
   int get _groupCount => (widget.episodes.length / kEpisodePageSize).ceil();
 
   @override
@@ -411,9 +415,23 @@ class _EpisodeGridState extends State<EpisodeGrid> {
   void initState() {
     super.initState();
     _pageGroup = widget.currentIndex ~/ kEpisodePageSize;
+    _armInitialFocusWindow();
     UiActions.bindScope('episode_grid', {
       'episode.layout': () => showEpisodeLayoutPicker(context),
       'episode_grid.merge_retry': () => widget.onRetryMerge?.call(),
+    });
+  }
+
+  /// 武装窗计时：逐帧递减至 0 后解除（不用 Timer，fake-async 测试
+  /// 环境下 Timer 悬挂会报 pending；帧回调随页面销毁自然停）
+  void _armInitialFocusWindow([int frames = 60]) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_focusArmed) return;
+      if (frames <= 0) {
+        setState(() => _focusArmed = false);
+      } else {
+        _armInitialFocusWindow(frames - 1);
+      }
     });
   }
 
@@ -512,9 +530,12 @@ class _EpisodeGridState extends State<EpisodeGrid> {
             name: widget.episodes[slice[i]].name,
             selected: slice[i] == widget.currentIndex,
             onTap: () => widget.onSelected(slice[i]),
-            // 横屏详情进页焦点落选集首格（评估拍板：消除「第一下方向键
-            // 盲走」）；数据到达首格 mount 时触发，element 复用不重复抢
-            autofocus: i == 0 && isLandscapeUiForm,
+            // 横屏进页/开弹层焦点落**当前集**格（分页组已定位到当前集
+            // 所在组，slice 内必含当前集）；当前集格 mount 时触发，
+            // element 复用不重复抢。倒序时同理按集号命中而非位置
+            autofocus: _focusArmed &&
+                slice[i] == widget.currentIndex &&
+                isLandscapeUiForm,
           ),
         );
         }),
@@ -566,6 +587,9 @@ class EpisodeBoard extends StatefulWidget {
 class _EpisodeBoardState extends State<EpisodeBoard> {
   int _pageGroup = 0;
 
+  /// 当前集首焦武装窗（同 _EpisodeGridState）：窗外切集不抢焦
+  bool _focusArmed = true;
+
   /// 有线路就显示线路行（单线路也显示名字，用户可感知当前线路来源）
   bool get _hasMultiLines => widget.lines != null && widget.lines!.isNotEmpty;
 
@@ -584,9 +608,23 @@ class _EpisodeBoardState extends State<EpisodeBoard> {
   void initState() {
     super.initState();
     _pageGroup = widget.currentIndex ~/ kEpisodePageSize;
+    _armInitialFocusWindow();
     UiActions.bindScope('episode_board', {
       'episode.layout': () => showEpisodeLayoutPicker(context),
       'episode_board.merge_retry': () => widget.onRetryMerge?.call(),
+    });
+  }
+
+  /// 武装窗计时：逐帧递减至 0 后解除（不用 Timer，fake-async 测试
+  /// 环境下 Timer 悬挂会报 pending；帧回调随页面销毁自然停）
+  void _armInitialFocusWindow([int frames = 60]) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_focusArmed) return;
+      if (frames <= 0) {
+        setState(() => _focusArmed = false);
+      } else {
+        _armInitialFocusWindow(frames - 1);
+      }
     });
   }
 
@@ -712,6 +750,13 @@ class _EpisodeBoardState extends State<EpisodeBoard> {
               name: widget.episodes[slice[i]].name,
               selected: slice[i] == widget.currentIndex,
               onTap: () => widget.onSelected(slice[i]),
+              // 详情内嵌选集首焦落当前集（此前无 autofocus，进详情
+              // 焦点无落点）；分页组已定位当前集组，slice 内必含。
+              // 当前集格不在首屏构建范围时 mount 后再抢（DsFocusable
+              // autofocus 首帧后强制），获焦自带滚入视野
+              autofocus: _focusArmed &&
+                  slice[i] == widget.currentIndex &&
+                  isLandscapeUiForm,
             ),
           );
           }),
