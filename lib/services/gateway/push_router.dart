@@ -80,7 +80,8 @@ abstract final class PushRouter {
     final ok = switch (doWhat) {
       'search' => inbox.search(params['word'] ?? ''),
       'push' => inbox.push(params['url'] ?? ''),
-      'setting' => inbox.setting(params['name'] ?? '', params['text'] ?? ''),
+      'setting' => inbox.setting(params['name'] ?? '', params['text'] ?? '',
+            live: params['live'] ?? ''),
       // 远程输入：text 插入电视端焦点输入框；无焦点 → 409（网页 toast 引导）
       'input' => inbox.input(params['text'] ?? ''),
       // 协议位已留（do=danmaku/control/file/... 设计文档 §六 待议）

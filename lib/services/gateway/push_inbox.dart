@@ -58,10 +58,10 @@ class PushInbox {
 
   /// 推接口配置：暂存待填 + 跳源管理 tab，「接口配置·添加接口」对话框
   /// 自动弹出预填（2026-09-27 纠偏：推的是接口配置，非单条手动源）
-  bool setting(String name, String url) {
-    if (url.trim().isEmpty) return false;
+  bool setting(String name, String url, {String live = ''}) {
+    if (url.trim().isEmpty && live.trim().isEmpty) return false;
     _defer(() {
-      PendingSitePreset.put(name.trim(), url.trim());
+      PendingSitePreset.put(name.trim(), url.trim(), live: live.trim());
       // 已停在设置页（含扫码页之上）时不再重复 push 设置路由：
       // 预填由 PendingSitePreset 事件驱动消费（源管理 tab 监听），
       // 扫码页监听会话消费后自动关闭露出设置页弹确认表单。
@@ -113,23 +113,28 @@ class PendingSitePreset {
   PendingSitePreset._();
   static String? _name;
   static String? _url;
+  static String? _live;
 
   /// 待填修订号：put 时递增，源管理 tab 监听后 consume 弹表单
   static final ValueNotifier<int> revision = ValueNotifier<int>(0);
 
-  static void put(String name, String url) {
+  static void put(String name, String url, {String live = ''}) {
     _name = name;
     _url = url;
+    _live = live;
     revision.value++;
   }
 
-  /// 取出并清空（一次性消费）；url 空视为无待填
-  static (String, String)? consume() {
+  /// 取出并清空（一次性消费）；点播/直播都空视为无待填。
+  /// 返回 (名称, 点播接口, 直播接口)，任一项可为空串
+  static (String, String, String)? consume() {
     final n = _name;
     final u = _url;
+    final l = _live;
     _name = null;
     _url = null;
-    if (u == null || u.isEmpty) return null;
-    return (n ?? '推送接口', u);
+    _live = null;
+    if ((u == null || u.isEmpty) && (l == null || l.isEmpty)) return null;
+    return (n ?? '推送接口', u ?? '', l ?? '');
   }
 }
