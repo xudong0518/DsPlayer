@@ -2,6 +2,7 @@ import 'package:ds_player/services/log/log_bus.dart';
 import 'package:ds_player/services/log/log_level.dart';
 import 'package:ds_player/services/pan/pan_resolver.dart';
 import 'package:ds_player/services/pan/pan_share.dart';
+import 'package:ds_player/services/pan/pan_store.dart';
 
 /// 播放链路「内置网盘优先」的一次命中：单集直链 + 防盗链头。
 class PanPlayHit {
@@ -16,6 +17,24 @@ class PanPlayHit {
   final Map<String, String> headers;
   final String providerName;
   final int episodeCount;
+}
+
+/// 内置网盘没接管成的原因引导（2026-12-29 真机：识别到分享但壳子侧
+/// 条件不满足时界面只有源的「请到配置中心登录」一句，用户无从下手）。
+/// 播放链最终失败时由详情页取走：toast 明说原因 + 跳网盘管理。
+/// 只在最终失败时露面，源配置中心能播时不打扰。
+class PanPlayGuidance {
+  const PanPlayGuidance({
+    required this.providerName,
+    required this.message,
+    required this.atMs,
+  });
+
+  final String providerName;
+
+  /// 给用户看的一句话（已含下一步动作）
+  final String message;
+  final int atMs;
 }
 
 class _DirCache {
@@ -43,6 +62,52 @@ class PanPlayFirst {
 
   final PanResolver _resolver;
   final Duration directoryTtl;
+
+  PanPlayGuidance? _guidance;
+
+  /// 取走最近一次「识别到分享但没接管成」的引导（30 秒内有效，取走即清）。
+  /// 详情页在播放链最终失败时调用；成功播放不调用、自然过期。
+  PanPlayGuidance? takeGuidance() {
+    final g = _guidance;
+    _guidance = null;
+    if (g == null) return null;
+    if (DateTime.now().millisecondsSinceEpoch - g.atMs > 30000) return null;
+    return g;
+  }
+
+  void _setGuidance(String providerName, String message) {
+    _guidance = PanPlayGuidance(
+      providerName: providerName,
+      message: message,
+      atMs: DateTime.now().millisecondsSinceEpoch,
+    );
+  }
+
+  /// 推送内容脱敏形态（只记长度/类型/分隔符计数，不记内容本身）：
+  /// 下次真机日志凭此判型——是编码串、裸 id 还是文本带链接。
+  static String describeShape(String content) {
+    final c = content.trim();
+    if (c.isEmpty) return '空内容';
+    final scheme = RegExp(r'^([A-Za-z][A-Za-z0-9+.-]*)://').firstMatch(c);
+    final kind = scheme != null
+        ? 'scheme=${scheme.group(1)}'
+        : c.contains('%')
+            ? '含%编码'
+            : RegExp(r'^[A-Za-z0-9+/=_-]+$').hasMatch(c) && c.length >= 24
+                ? 'base64样长串'
+                : RegExp(r'^[A-Za-z0-9_@.-]+$').hasMatch(c)
+                    ? '裸id样'
+                    : '文本';
+    final hints = <String>[
+      if (c.contains('quark')) '含quark字样',
+      if (c.contains('夸克')) '含夸克字样',
+      if (c.contains('pan.')) '含pan.字样',
+      if (c.contains(r'$')) '含\$分隔',
+      if (c.contains('#')) '含#分隔',
+      if (c.contains(' ')) '含空格',
+    ];
+    return '长${c.length} · $kind${hints.isEmpty ? '' : ' · ${hints.join('/')}'}';
+  }
 
   /// 分享目录缓存（key = 家/链接/提取码）：整部分享只 list 一次，点集时
   /// 只取当前集直链，避免每集重跑整部分享解析 + 逐集取链。
@@ -78,15 +143,32 @@ class PanPlayFirst {
       // 配置中心。只记原因不记 content（可能含凭据/长文本），便于真机
       // 日志判定「网盘优先没生效」是没识别到还是没登录。
       if (playUrl.startsWith('push://')) {
+        final content = playUrl.substring('push://'.length);
         LogBus.instance.log(LogLevel.info, 'play',
-            '内置网盘跳过 · 推送内容未识别为网盘分享 → 源配置中心');
+            '内置网盘跳过 · 推送内容未识别为网盘分享 → 源配置中心 · '
+            '形态 ${describeShape(content)}');
       }
       return null;
     }
     // 未登录 / 接管开关关闭 / 适配未接入：原样交回源配置中心链路
+    // 同时留一条引导——源那边也播不了时，详情页 toast 明说原因并
+    // 跳网盘管理，不再只剩源的「请到配置中心登录」。
     if (!_resolver.shouldTakeover(link)) {
+      final store = PanStore.instance;
+      final account = store.accountOf(link.provider.key);
+      final String reason;
+      if (!link.provider.adapterReady) {
+        reason = '内置${link.provider.name}暂不支持分享解析';
+      } else if (account == null || !account.hasCredential) {
+        reason = '内置${link.provider.name}未登录';
+      } else if (account.invalid) {
+        reason = '内置${link.provider.name}登录已失效';
+      } else {
+        reason = '内置${link.provider.name}接管开关已关闭';
+      }
+      _setGuidance(link.provider.name, '$reason，已为你打开网盘管理');
       LogBus.instance.log(LogLevel.info, 'play',
-          '内置网盘未接管 · ${link.provider.name} · 未登录或接管开关关闭 → 源配置中心');
+          '内置网盘未接管 · ${link.provider.name} · $reason → 源配置中心');
       return null;
     }
     final adapter = _resolver.adapterOf(link.provider.key);
@@ -111,6 +193,12 @@ class PanPlayFirst {
     } catch (e) {
       // 缓存的目录可能对应已失效的分享会话：清掉后回退，下次重新 list
       _dirs.remove(key);
+      // 驱动未装/未启动/登录失效：留引导，源也失败时明说 + 跳网盘管理
+      final msg = '$e';
+      if (msg.contains('网盘驱动') || msg.contains('登录')) {
+        _setGuidance(link.provider.name,
+            '内置${link.provider.name}取流失败：$msg，已为你打开网盘管理');
+      }
       LogBus.instance.log(LogLevel.warn, 'play',
           '内置网盘优先解析失败，回退源链路 · ${link.provider.name} · $e');
       return null;

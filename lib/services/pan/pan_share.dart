@@ -1,3 +1,4 @@
+import 'dart:convert' show base64, utf8;
 import 'dart:math' show min;
 
 import 'package:ds_player/services/pan/pan_provider.dart';
@@ -28,32 +29,111 @@ class PanShareLink {
 /// URL 字面量（遇空白/中英文标点即止，防把「提取码:abcd」粘进链接）
 final RegExp _urlRe = RegExp(r'''https?://[^\s，,。、；;"'）)】\]】>》]+''');
 
-/// 链接内嵌提取码：`?pwd=abcd`
-final RegExp _pwdInUrl = RegExp(r'[?&]pwd=([0-9A-Za-z]{1,8})');
+/// 无 scheme 的裸域名链接（`pan.quark.cn/s/xxxx`）：聚合源集地址常见
+/// 形态，补 https:// 后再按登记域名判定，非网盘域名自然落空。
+final RegExp _bareHostRe = RegExp(
+    r'''(?:[A-Za-z0-9-]+\.)+(?:cn|com|net|cc|io|me|top|xyz)(?:/[^\s，,。、；;"'）)】\]】>》]*)?''');
+
+/// 链接内嵌提取码：`?pwd=abcd` / `#pwd=abcd` / `&passcode=abcd`
+final RegExp _pwdInUrl =
+    RegExp(r'[?&#](?:pwd|passcode|code)=([0-9A-Za-z]{1,8})');
 
 /// 文本内提取码：「提取码: abcd」「访问码 abcd」「密码：abcd」
 final RegExp _pwdInText =
     RegExp(r'(?:提取码|访问码|密码|pwd)\s*[:：=]?\s*([0-9A-Za-z]{4,8})');
 
+/// base64/base64url 长串（push content 把整条分享链接编码一层的形态）
+final RegExp _b64Re = RegExp(r'[A-Za-z0-9+/=_-]{24,}');
+
+String _decodeSafe(String s) {
+  try {
+    return Uri.decodeFull(s);
+  } catch (_) {
+    return s;
+  }
+}
+
+/// 识别候选文本：原文 + URL 解码（至多两层，防双重编码）+ 反斜杠转义
+/// 还原（JSON 残留的 `https:\/\/pan.quark.cn...`）。
+List<String> _candidates(String text) {
+  final out = <String>[text];
+  var cur = text;
+  for (var i = 0; i < 2; i++) {
+    final decoded = _decodeSafe(cur).replaceAll(r'\/', '/');
+    if (decoded == cur) break;
+    out.add(decoded);
+    cur = decoded;
+  }
+  return out;
+}
+
+PanShareLink? _matchIn(String text, String wholeText) {
+  // 逐个 URL 试：文本里第一个链接可能是跳转/说明页，分享在后面
+  // （旧实现只看第一个，2026-12-29 真机未识别的候选根因之一）。
+  for (final m in _urlRe.allMatches(text)) {
+    var url = m.group(0) ?? '';
+    url = url.replaceAll(RegExp(r'[.,;:!?。，；：！？]+$'), '');
+    final provider = panProviderOfUrl(url);
+    if (provider == null) continue;
+    return PanShareLink(
+      provider: provider,
+      url: url,
+      pwd: _pwdOf(url, wholeText),
+    );
+  }
+  // 无 scheme 裸域名：补 https:// 后按登记域名判定
+  for (final m in _bareHostRe.allMatches(text)) {
+    var bare = m.group(0) ?? '';
+    bare = bare.replaceAll(RegExp(r'[.,;:!?。，；：！？]+$'), '');
+    final url = 'https://$bare';
+    final provider = panProviderOfUrl(url);
+    if (provider == null) continue;
+    return PanShareLink(
+      provider: provider,
+      url: url,
+      pwd: _pwdOf(url, wholeText),
+    );
+  }
+  return null;
+}
+
+String _pwdOf(String url, String wholeText) {
+  final fromUrl = _pwdInUrl.firstMatch(url)?.group(1) ?? '';
+  if (fromUrl.isNotEmpty) return fromUrl;
+  return _pwdInText.firstMatch(wholeText)?.group(1) ?? '';
+}
+
 /// 从任意粘贴文本里识别网盘分享（多行/带说明/带提取码都能吃）。
-/// 返回 null = 不是已登记的网盘分享（调用方按原链路交给 push_agent）。
-PanShareLink? parsePanShare(String text) {
+///
+/// 扩围（2026-12-29 真机日志：推送内容未识别 → 源配置中心）：URL 编码
+/// （含双重编码）、无 scheme 裸域名、文本中多链接逐个试、base64 编码
+/// 的整条链接、提取码在 query/hash/文本三种位置。返回 null = 不是已
+/// 登记的网盘分享（调用方按原链路交给 push_agent / 源配置中心）。
+PanShareLink? parsePanShare(String text) => _parsePanShare(text, 0);
+
+PanShareLink? _parsePanShare(String text, int depth) {
   final trimmed = text.trim();
   if (trimmed.isEmpty) return null;
-  final m = _urlRe.firstMatch(trimmed);
-  if (m == null) return null;
-  var url = m.group(0) ?? '';
-  // 句末标点粘连（"看这个 https://x.com/s/abc。"）按标点切掉
-  url = url.replaceAll(RegExp(r'[.,;:!?。，；：！？]+$'), '');
-  final provider = panProviderOfUrl(url);
-  if (provider == null) return null;
-  final fromUrl = _pwdInUrl.firstMatch(url)?.group(1) ?? '';
-  final fromText = _pwdInText.firstMatch(trimmed)?.group(1) ?? '';
-  return PanShareLink(
-    provider: provider,
-    url: url,
-    pwd: fromUrl.isNotEmpty ? fromUrl : fromText,
-  );
+  for (final candidate in _candidates(trimmed)) {
+    final hit = _matchIn(candidate, candidate);
+    if (hit != null) return hit;
+  }
+  // base64 一层：解出文本里再识别（只递归一层防环）
+  if (depth == 0) {
+    for (final m in _b64Re.allMatches(trimmed)) {
+      final token = (m.group(0) ?? '').replaceAll('-', '+').replaceAll('_', '/');
+      final padded = token.padRight((token.length + 3) ~/ 4 * 4, '=');
+      try {
+        final decoded = utf8.decode(base64.decode(padded));
+        if (!decoded.contains('://') && !decoded.contains('.cn/')) continue;
+        final hit = _parsePanShare(decoded, depth + 1);
+        if (hit != null) return hit;
+      } catch (_) {
+        // 不是 base64 文本，继续试下一个
+      }
+    }
+  }
+  return null;
 }
 
 /// 网盘分享里的一个条目（骨架期字段够选集排序用）

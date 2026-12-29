@@ -63,7 +63,7 @@ const List<PanProvider> panProviders = [
   PanProvider(
     key: 'quark',
     name: '夸克网盘',
-    hosts: ['pan.quark.cn'],
+    hosts: ['pan.quark.cn', 'drive.quark.cn'],
     logins: [
       PanLoginKind.web,
       PanLoginKind.qrcode,
@@ -97,7 +97,14 @@ const List<PanProvider> panProviders = [
   PanProvider(
     key: '123',
     name: '123网盘',
-    hosts: ['123pan.com', '123684.com', '123865.com', '123pan.cn'],
+    hosts: [
+      '123pan.com',
+      '123684.com',
+      '123865.com',
+      '123pan.cn',
+      '123912.com',
+      '123592.com',
+    ],
     logins: [PanLoginKind.web, PanLoginKind.password, PanLoginKind.token],
   ),
   PanProvider(
