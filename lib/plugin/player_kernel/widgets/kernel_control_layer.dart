@@ -17,6 +17,8 @@ import 'package:ds_player/plugin/player_kernel/widgets/kernel_progress_bar.dart'
 import 'package:ds_player/plugin/player_kernel/widgets/kernel_top_bar.dart';
 import 'package:ds_player/services/subtitle/external_sub_controller.dart';
 import 'package:ds_player/services/automation/ui_actions.dart';
+import 'package:ds_player/pages/common/focus/ds_focus_scope.dart'
+    show dsKeyLayerNode;
 import 'package:ds_player/utils/platform_utils.dart';
 import 'package:ds_player/utils/storage_pref.dart';
 import 'package:ds_player/utils/tv_keys.dart';
@@ -132,7 +134,7 @@ class _KernelControlLayerState extends State<KernelControlLayer> {
   /// OK 播放、播放器小窗 OK 进全屏），杜绝内嵌层抢焦把页面方向键当成
   /// 「上下切集」的串台（DBBOX5C 实锤：选集板移动即播放、未对准播放器
   /// 却操作到播放器）。
-  final FocusNode _tvFocus = FocusNode(debugLabel: 'tvPlayerKeys');
+  final FocusNode _tvFocus = dsKeyLayerNode('tvPlayerKeys');
 
   /// 宿主身份快照：本实例构建时 kernel 是否已处于全屏态（内嵌实例恒
   /// false；全屏页实例恒 true——push 前触发器已置位）。isFullScreen 是
