@@ -12,6 +12,7 @@ import 'package:ds_player/services/drpy3/drpy3_spider_client.dart';
 import 'package:ds_player/services/web/web_resolvers.dart' show WebVodRegistry;
 import 'package:ds_player/services/qjs_plugin/qjs_spider_client.dart';
 import 'package:ds_player/services/jar_plugin/jar_spider_client.dart';
+import 'package:ds_player/services/vpm_plugin/vpm_spider_client.dart';
 import 'package:ds_player/services/pan/pan_site_client.dart';
 import 'package:ds_player/services/proxy/source_proxy.dart';
 import 'package:ds_player/services/t4/cms_client.dart';
@@ -41,6 +42,9 @@ class T4Client {
   JarSpiderClient? _jar;
   JarSpiderClient get jar => _jar ??= JarSpiderClient(site);
 
+  VpmSpiderClient? _vpm;
+  VpmSpiderClient get vpm => _vpm ??= VpmSpiderClient(site);
+
   CmsClient? _cms;
   CmsClient get cms => _cms ??= CmsClient(site);
 
@@ -52,7 +56,7 @@ class T4Client {
   static const _slowMs = 5000;
 
   String get _srcLabel =>
-      '${site.name}${site.isPy ? '[py]' : site.isQjs ? '[qjs]' : site.isDrpy3 ? '[drpy3]' : site.isJar ? '[jar]' : site.isCms ? '[cms${site.cmsType}]' : site.isPan ? '[pan]' : ''}';
+      '${site.name}${site.isPy ? '[py]' : site.isQjs ? '[qjs]' : site.isDrpy3 ? '[drpy3]' : site.isJar ? '[jar]' : site.isVpm ? '[vpm]' : site.isCms ? '[cms${site.cmsType}]' : site.isPan ? '[pan]' : ''}';
 
   /// 接口计时+日志包装（成功 I / 失败 E / >5s W；traceId 由 LogBus 快照
   /// 自动关联当前操作链）。所有源类型（http/py Binder/qjs 引擎）的耗时
@@ -173,6 +177,7 @@ class T4Client {
     if (site.isQjs) return qjs.home();
     if (site.isDrpy3) return drpy3.home();
     if (site.isJar) return jar.home();
+    if (site.isVpm) return vpm.home();
     if (site.isCms) return cms.home();
     // Web 源无协议层（UI 即源，docs/web/WEB-SOURCE-DESIGN.md）：内容区
     // 整体让位 WebPane，协议方法短路空页防误调（切源竞态窗口的 home 拉取）。
@@ -229,6 +234,7 @@ class T4Client {
     if (site.isQjs) return qjs.category(tid: tid, pg: pg, ext: ext);
     if (site.isDrpy3) return drpy3.category(tid: tid, pg: pg, ext: ext);
     if (site.isJar) return jar.category(tid: tid, pg: pg, ext: ext);
+    if (site.isVpm) return vpm.category(tid: tid, pg: pg, ext: ext);
     if (site.isCms) return cms.category(tid: tid, pg: pg, ext: ext);
     if (site.isWeb) return T4Page(list: <T4Vod>[], page: pg, hasNext: false);
     if (site.isPan) return pan.category(tid: tid, pg: pg);
@@ -307,6 +313,7 @@ class T4Client {
     if (site.isQjs) return qjs.detail(vodId);
     if (site.isDrpy3) return drpy3.detail(vodId);
     if (site.isJar) return jar.detail(vodId);
+    if (site.isVpm) return vpm.detail(vodId);
     if (site.isCms) return cms.detail(vodId);
     // Web 源：详情 = ds.openVod 推入的静态数据（WebVodRegistry，无协议层）
     if (site.isWeb) return WebVodRegistry.lookup(site.key, vodId);
@@ -338,6 +345,7 @@ class T4Client {
     if (site.isQjs) return qjs.search(keyword, pg: pg);
     if (site.isDrpy3) return drpy3.search(keyword, pg: pg);
     if (site.isJar) return jar.search(keyword, pg: pg);
+    if (site.isVpm) return vpm.search(keyword, pg: pg);
     if (site.isCms) return cms.search(keyword, pg: pg);
     if (site.isWeb) return T4Page(list: <T4Vod>[], page: pg, hasNext: false);
     if (site.isPan) return T4Page(list: <T4Vod>[], page: pg, hasNext: false);
@@ -368,6 +376,7 @@ class T4Client {
     if (site.isQjs) return qjs.playRaw(playUrl: playUrl, flag: flag);
     if (site.isDrpy3) return drpy3.playRaw(playUrl: playUrl, flag: flag);
     if (site.isJar) return jar.playRaw(playUrl: playUrl, flag: flag);
+    if (site.isVpm) return vpm.playRaw(playUrl: playUrl, flag: flag);
     // Web 源：直链集（电视 HLS/FLV 等无 resolve 标记）无 play 协议——
     // null → PlayResolver 直链兜底；webresolve:// 哨兵在 resolver 前置拦截
     if (site.isWeb) return Future.value(null);
@@ -404,6 +413,7 @@ class T4Client {
     // 只发 [action]，不伪造第二参数、不改变跨包契约。顶层 spider 由
     // JarStore 解析为 jarPath。
     if (site.isJar) return jar.action(action);
+    if (site.isVpm) return vpm.action(action);
     if (site.isPan) return Future<dynamic>.value(null);
     final params = <String, String>{'ac': 'action', 'action': action};
     // 拉配置形态（value 空）**不带 value 参数**：ACTION-INTEGRATION-GUIDE
@@ -448,8 +458,8 @@ class T4Client {
         return false;
       }
     }
-    if (site.isJar) {
-      // jar 源测活与 dr3 同口径（api 是 csp_ 哨兵，无 HTTP 探活语义）
+    if (site.isJar || site.isVpm) {
+      // jar/vpm 源测活与 dr3 同口径（api 是 csp_ 哨兵，无 HTTP 探活语义）
       try {
         final r = await home();
         return r != null && (r.list.isNotEmpty || r.classes.isNotEmpty);
