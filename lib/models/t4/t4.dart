@@ -123,6 +123,28 @@ class T4Site {
   /// （目录逐层浏览 + 直链播放，services/pan/pan_site_client.dart）
   bool get isPan => sourceType == 'pan';
 
+  /// VPM 模块站源：key 形如 `module:<moduleId>:<instanceId>`（模块
+  /// registerSource 的 sourceKey 口径），api/ext 存 ModuleSource 的
+  /// api/extension；T4Client 据此把六方法转发给 VpmSpiderClient
+  /// （MethodChannel spiderCall → 模块 engine().create() 的 Spider）。
+  /// 站源由 SiteController 从已启用模块运行时派生，不落 profile，
+  /// 模块停用/卸载即撤销（仿 pan 虚拟源）。
+  bool get isVpm => sourceType == 'vpm';
+
+  /// VPM 站源的模块 id（key 解析；非 vpm 源返回空串）
+  String get vpmModuleId {
+    if (!isVpm) return '';
+    final parts = key.split(':');
+    return parts.length >= 3 ? parts.sublist(1, parts.length - 1).join(':') : '';
+  }
+
+  /// VPM 站源的实例 id（key 末段；非 vpm 源返回空串）
+  String get vpmInstanceId {
+    if (!isVpm) return '';
+    final parts = key.split(':');
+    return parts.length >= 3 ? parts.last : '';
+  }
+
   /// 反解为 TVBox 配置 type 数字（源配置查看/导出口径，2026-10-11 换源
   /// 长按菜单）：cms0→0 / cms1→1 / type=3 家族（py/qjs/drpy3/web）→ 3 / t4→4
   int get tvboxType => switch (sourceType) {
@@ -135,6 +157,7 @@ class T4Site {
         'drpy3-online' ||
         'drpy3-local' ||
         'jar' ||
+        'vpm' ||
         'web' => 3,
         _ => 4,
       };
@@ -151,7 +174,7 @@ class T4Site {
   /// web 的 api 是 HTML 页面地址），
   /// 入口过滤（如聚合搜索「可搜索源」）不得拿 api 空否挡它们。
   bool get usesHttpApi =>
-      !isPy && !isQjs && !isDrpy3 && !isCms && !isWeb && !isJar && !isPan;
+      !isPy && !isQjs && !isDrpy3 && !isCms && !isWeb && !isJar && !isPan && !isVpm;
 
   factory T4Site.fromJson(Map<String, dynamic> json) {
     final ext = json['ext'];
