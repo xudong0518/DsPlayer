@@ -6,6 +6,7 @@ import 'package:ds_player/services/diag/device_env.dart';
 import 'package:ds_player/services/player/kernel_plugin.dart';
 import 'package:ds_player/services/log/log_bus.dart';
 import 'package:ds_player/utils/storage_pref.dart';
+import 'package:ds_player/utils/text_sanitize.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart'
     show kDebugMode, visibleForTesting;
@@ -122,7 +123,7 @@ abstract final class PlayDiag {
     if (s == null || s.isClosed) return;
     final scrubbed = LogBus.redact(data);
     s.events.add(DiagEvent(DateTime.now(), type,
-        scrubbed.length > 200 ? '${scrubbed.substring(0, 200)}…' : scrubbed));
+        safeEllipsis(scrubbed, 200)));
     while (s.events.length > _eventCap) {
       s.events.removeFirst();
     }
