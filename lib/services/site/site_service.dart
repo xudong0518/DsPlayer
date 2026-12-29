@@ -3,6 +3,7 @@ import 'dart:io' show Directory, File;
 import 'dart:async' show unawaited;
 
 import 'package:ds_player/utils/json_utils.dart';
+import 'package:ds_player/utils/text_sanitize.dart';
 
 import 'package:ds_player/http/init.dart' show T4Request;
 import 'package:ds_player/models/common/custom_tab.dart';
@@ -1287,7 +1288,11 @@ class SiteController extends GetxController {
   /// 字符串——这里统一落 JsonUtils 容错解析兜底（失败返回 null）
   @visibleForTesting
   static Map<String, dynamic>? configMapOf(dynamic data) {
-    if (data is Map) return Map<String, dynamic>.from(data);
+    if (data is Map) {
+      // dio 自动解码的 Map 不经 JsonUtils.parse，孤立代理在此消毒
+      return Map<String, dynamic>.from(
+          sanitizeDecoded(data) as Map<dynamic, dynamic>);
+    }
     if (data is String) {
       final json = JsonUtils.parse(data);
       if (json is Map) return Map<String, dynamic>.from(json);
