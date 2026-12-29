@@ -22,6 +22,7 @@ import 'package:ds_player/services/pan/pan_provider.dart';
 import 'package:ds_player/utils/app_background.dart';
 import 'package:ds_player/utils/app_colors.dart';
 import 'package:ds_player/utils/json_utils.dart';
+import 'package:ds_player/utils/text_sanitize.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart' as iaw;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:material_ui/material_ui.dart';
@@ -886,7 +887,7 @@ class _PanWebLoginPageState extends State<PanWebLoginPage> {
   /// 错误页里的可读诊断：截图能直接带出 URL / UA 档 / 页面 JS 错误，
   /// 便于下一轮精确定位，而不是只有一句「打不开」。
   String _diagnosticText() {
-    String clip(String s) => s.length > 120 ? '${s.substring(0, 120)}…' : s;
+    String clip(String s) => safeEllipsis(s, 120);
     return <String>[
       if (_currentUrl.isNotEmpty)
         '地址：${clip(sanitizeUrlForLog(_currentUrl))}',
