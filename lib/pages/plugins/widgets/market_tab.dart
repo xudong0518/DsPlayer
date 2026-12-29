@@ -1,4 +1,4 @@
-import 'dart:io' show Platform;
+import 'dart:io' show File, Platform;
 
 import 'package:collection/collection.dart';
 import 'package:ds_player/common/constants.dart';
@@ -11,6 +11,7 @@ import 'package:ds_player/pages/common/focus/ds_focusable.dart';
 import 'package:ds_player/common/widgets/spin_loading_view.dart';
 import 'package:ds_player/pages/live/live_page.dart';
 import 'package:ds_player/pages/plugins/widgets/plugin_search_bar.dart';
+import 'package:ds_player/pages/plugins/widgets/vpm_import_flow.dart';
 import 'package:ds_player/services/player/kernel_plugin.dart';
 import 'package:ds_player/services/binary_plugin/service_manager.dart';
 import 'package:ds_player/services/plugin_market/market_manager.dart';
@@ -38,7 +39,7 @@ class _MarketTabState extends State<MarketTab> {
   String _filter = 'all'; // all / update / installed / notinst
   // 类别默认选中「环境」（2026-09-20 用户拍板：市场主体是引擎/运行时，
   // 应用类条目少，默认聚焦环境；todo4#9）
-  String _category = 'env'; // all / env（环境）/ res（资源）/ app（应用）
+  String _category = 'env'; // all / env（环境）/ res（资源）/ app（应用）/ vpm（vpm应用）
 
   /// 搜索词（2026-10-13 三 tab 统一搜索；与类别/安装态 chips 叠加过滤）。
   /// 搜索框默认收起（横幅放大镜按钮唤出，2026-10-13 用户拍板）
@@ -82,7 +83,11 @@ class _MarketTabState extends State<MarketTab> {
         SmartDialog.showToast('$fails 个市场拉取失败，已展示缓存索引');
       }
     } else if (MarketManager.sources.isNotEmpty &&
-        MarketManager.merged().isEmpty) {
+        (MarketManager.merged().isEmpty ||
+            // 新 seed 的市场源（如 JLPlay vpm）无缓存索引时也要自动拉
+            // 一次，否则类目计数恒 0、要用户手动刷新才出现
+            MarketManager.sources
+                .any((s) => s.enabled && MarketManager.indexes[s.id] == null))) {
       setState(() => _loading = true);
       final fails = await MarketManager.refreshAll();
       if (mounted) setState(() {});
@@ -128,6 +133,7 @@ class _MarketTabState extends State<MarketTab> {
       'market.filter.catEnv': () => setState(() => _category = 'env'),
       'market.filter.catRes': () => setState(() => _category = 'res'),
       'market.filter.catApp': () => setState(() => _category = 'app'),
+      'market.filter.catVpm': () => setState(() => _category = 'vpm'),
       // 全部架构开关（自动化 toggle；_installOffer 兜底拒直驱不适配条目）
       'market.filter.allArch': () => setState(
           () => Pref.showAllPlatformPlugins = !Pref.showAllPlatformPlugins),
@@ -145,6 +151,7 @@ class _MarketTabState extends State<MarketTab> {
         'res' => m.best.entry.isResCategory,
         'app' => m.best.entry.isAppCategory &&
             !m.best.entry.isResCategory, // 资源包即使声明 app 也归资源
+        'vpm' => m.best.entry.isVpmCategory,
         _ => true,
       };
       if (!byCategory) return false;
@@ -190,7 +197,10 @@ class _MarketTabState extends State<MarketTab> {
                               padding: const EdgeInsets.only(top: 120),
                               child: Center(
                                 child: Text(
-                                  '该筛选下暂无插件',
+                                  _category == 'vpm'
+                                      ? '暂无适配当前设备架构的 vpm 应用\n（市场未拉取时下拉刷新重试）'
+                                      : '该筛选下暂无插件',
+                                  textAlign: TextAlign.center,
                                   style: TextStyle(
                                     fontSize: 13,
                                     color: cs.onSurfaceVariant,
@@ -391,6 +401,7 @@ class _MarketTabState extends State<MarketTab> {
     final envCount = catCount((e) => e.isEnvCategory);
     final resCount = catCount((e) => e.isResCategory);
     final appCount = catCount((e) => e.isAppCategory && !e.isResCategory);
+    final vpmCount = catCount((e) => e.isVpmCategory);
     // 类别 chip：与安装态 chips 并列的第二维度（todo4#9；2026-12 拆出资源）
     Widget catChip(String key, String label, int count) => _choiceChip(
       cs,
@@ -450,6 +461,7 @@ class _MarketTabState extends State<MarketTab> {
               catChip('env', '环境', envCount),
               catChip('res', '资源', resCount),
               catChip('app', '应用', appCount),
+              catChip('vpm', 'vpm应用', vpmCount),
             ],
           ),
         ],
@@ -613,6 +625,7 @@ class _MarketTabState extends State<MarketTab> {
                           switch (e.displayCategory) {
                             kMarketCategoryRes => '资源',
                             kMarketCategoryApp => '应用',
+                            kMarketCategoryVpm => 'vpm应用',
                             _ => '环境',
                           },
                           if (e.tags.isNotEmpty) e.tags.join('/'),
@@ -812,6 +825,12 @@ class _MarketTabState extends State<MarketTab> {
       SmartDialog.showToast('需升级 App 至 v${e.minApp} 后再安装');
       return;
     }
+    // vpm 模块：下载（sha256 校验）→ 现有 vpm 导入流程（预检→首装
+    // 信任确认→安装→模块 tab 可打开站源），不走 MarketManager.install
+    if (e.isVpm) {
+      await _runVpmInstall(offer);
+      return;
+    }
     // APK 直装：确认说明 + 未知应用授权引导（§6.2）
     if (e.isApk && Platform.isAndroid) {
       final ok = await confirmAction(
@@ -834,6 +853,48 @@ class _MarketTabState extends State<MarketTab> {
       }
     }
     await _runInstall(offer);
+  }
+
+  /// vpm 条目安装：下载带进度 → importVpmPackage 信任流 → 刷新已装态。
+  /// 下载/校验失败 toast 明示可重试，不影响其它市场条目。
+  Future<void> _runVpmInstall(MarketOffer offer) async {
+    final e = offer.entry;
+    SmartDialog.showLoading(
+      builder: (_) => SpinLoadingView('准备下载 ${e.name}…'),
+    );
+    var lastPct = -1;
+    String? path;
+    try {
+      path = await MarketManager.downloadVpmPackage(
+        offer,
+        onProgress: (received, total) {
+          if (total <= 0) return;
+          final pct = (received * 100 ~/ total).clamp(0, 100);
+          if (pct != lastPct) {
+            lastPct = pct;
+            SmartDialog.showLoading(
+              builder: (_) => SpinLoadingView('下载 ${e.name} $pct%'),
+            );
+          }
+        },
+      );
+    } catch (err) {
+      SmartDialog.dismiss(status: SmartStatus.loading);
+      SmartDialog.showToast('下载失败：$err，可点安装重试');
+      if (mounted) setState(() {});
+      return;
+    }
+    SmartDialog.dismiss(status: SmartStatus.loading);
+    if (!mounted) return;
+    try {
+      // 成功/失败 toast 由 importVpmPackage 统一出（信任确认在内）
+      await importVpmPackage(context, path);
+    } finally {
+      final f = File(path);
+      if (f.existsSync()) f.deleteSync();
+    }
+    await MarketManager.probeLocal(); // 已安装/可更新态即时刷新
+    if (mounted) setState(() {});
   }
 
   Future<void> _runInstall(MarketOffer offer) async {
@@ -968,7 +1029,9 @@ class _MarketTabState extends State<MarketTab> {
                       children: [
                         _badge(
                           cs,
-                          e.isLive
+                          e.isVpm
+                              ? 'VPM 模块'
+                              : e.isLive
                               ? '电视源包'
                               : e.isServerApp
                               ? '服务包'
