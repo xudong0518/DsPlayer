@@ -575,9 +575,14 @@ class _VpmModulesTabState extends State<VpmModulesTab> {
                         ],
                       ),
                     ),
-                    Switch(
-                      value: m.configTakeover,
-                      onChanged: busy ? null : (v) => _grant(m, v),
+                    DsFocusBox(
+                      borderRadius: 16,
+                      onActivate:
+                          busy ? null : () => _grant(m, !m.configTakeover),
+                      child: Switch(
+                        value: m.configTakeover,
+                        onChanged: busy ? null : (v) => _grant(m, v),
+                      ),
                     ),
                   ],
                 ),

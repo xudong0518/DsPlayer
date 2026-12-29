@@ -5,6 +5,7 @@ import 'dart:typed_data' show Uint8List;
 
 import 'package:collection/collection.dart';
 import 'package:ds_player/common/widgets/confirm.dart';
+import 'package:ds_player/pages/common/focus/ds_focus_box.dart';
 import 'package:ds_player/pages/web/webview_page.dart';
 import 'package:ds_player/pages/plugins/widgets/binary_sheets.dart';
 import 'package:ds_player/pages/plugins/widgets/plugin_search_bar.dart';
@@ -253,7 +254,10 @@ class _ServicesTabState extends State<ServicesTab>
               maxLines: 1,
             ),
           ),
-          IconButton(
+          DsFocusBox(borderRadius: 8, onActivate: () => setState(() {
+              _searchOpen = !_searchOpen;
+              if (!_searchOpen) _kw = '';
+            }), child: IconButton(
             tooltip: _searchOpen ? '收起搜索' : '搜索服务',
             visualDensity: const VisualDensity(horizontal: -4, vertical: -2),
             constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
@@ -267,25 +271,25 @@ class _ServicesTabState extends State<ServicesTab>
               size: 18,
               color: cs.onPrimaryContainer,
             ),
-          ),
-          TextButton.icon(
+          )),
+          DsFocusBox(borderRadius: 8, onActivate: _addPresets, child: TextButton.icon(
             onPressed: _addPresets,
             style: compactBtn(cs),
             icon: const Icon(Icons.diamond_outlined, size: 16),
             label: const Text('示例', style: TextStyle(fontSize: 12.5)),
-          ),
-          TextButton.icon(
+          )),
+          DsFocusBox(borderRadius: 8, onActivate: _importFlow, child: TextButton.icon(
             onPressed: _importFlow,
             style: compactBtn(cs),
             icon: const Icon(Icons.file_upload_outlined, size: 16),
             label: const Text('导入', style: TextStyle(fontSize: 12.5)),
-          ),
-          TextButton.icon(
+          )),
+          DsFocusBox(borderRadius: 8, onActivate: () => _exportServices(ServiceManager.all), child: TextButton.icon(
             onPressed: () => _exportServices(ServiceManager.all),
             style: compactBtn(cs),
             icon: const Icon(Icons.file_download_outlined, size: 16),
             label: const Text('导出', style: TextStyle(fontSize: 12.5)),
-          ),
+          )),
         ],
       ),
     );
@@ -306,25 +310,25 @@ class _ServicesTabState extends State<ServicesTab>
               style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
             ),
             const SizedBox(height: 16),
-            FilledButton.icon(
+            DsFocusBox(borderRadius: 8, onActivate: _addFlow, child: FilledButton.icon(
               onPressed: _addFlow,
               icon: const Icon(Icons.add, size: 18),
               label: const Text('添加第一个服务'),
-            ),
+            )),
             if (Platform.isAndroid)
-              TextButton.icon(
+              DsFocusBox(borderRadius: 8, onActivate: _demoFlow, child: TextButton.icon(
                 onPressed: _demoFlow,
                 icon: const Icon(Icons.diamond_outlined, size: 16),
                 label: const Text('一键创建演示服务',
                     style: TextStyle(fontSize: 12.5)),
-              ),
+              )),
             const SizedBox(height: 8),
-            TextButton.icon(
+            DsFocusBox(borderRadius: 8, onActivate: _addPresets, child: TextButton.icon(
               onPressed: _addPresets,
               icon: const Icon(Icons.diamond_outlined, size: 16),
               label: const Text('导入示例服务（drpys / T4-PHP）',
                   style: TextStyle(fontSize: 12)),
-            ),
+            )),
           ],
         ),
       );
@@ -398,16 +402,31 @@ class _ServicesTabState extends State<ServicesTab>
                             color: cs.onSecondaryContainer,
                             fontFamily: 'monospace')),
                   ),
-                // 头部开关 = 自启动（原型语义）
-                Switch(
-                  value: c.autoStart,
-                  onChanged: (v) {
-                    ServiceManager.update(_withAutoStart(c, v));
+                // 头部开关 = 自启动（原型语义）；DsFocusBox 可见焦点
+                // 框 + OK 翻转（2026-12-29 焦点秩序修复，触摸不变）
+                DsFocusBox(
+                  borderRadius: 16,
+                  onActivate: () {
+                    ServiceManager.update(_withAutoStart(c, !c.autoStart));
                     setState(() {});
                   },
+                  child: Switch(
+                    value: c.autoStart,
+                    onChanged: (v) {
+                      ServiceManager.update(_withAutoStart(c, v));
+                      setState(() {});
+                    },
+                  ),
                 ),
-                // ⋮ 菜单（§七：编辑/复制/日志/导出/删除）
-                PopupMenuButton<String>(
+                // ⋮ 菜单（§七：编辑/复制/日志/导出/删除）；OK 经
+                // GlobalKey 开菜单，焦点框可见
+                Builder(builder: (context) {
+                  final menuKey = GlobalKey<PopupMenuButtonState<String>>();
+                  return DsFocusBox(
+                    borderRadius: 10,
+                    onActivate: () => menuKey.currentState?.showButtonMenu(),
+                    child: PopupMenuButton<String>(
+                      key: menuKey,
                   onSelected: (v) {
                     switch (v) {
                       case 'edit':
@@ -435,9 +454,11 @@ class _ServicesTabState extends State<ServicesTab>
                       const PopupMenuItem(value: 'stop', child: Text('停止服务')),
                     const PopupMenuItem(value: 'log', child: Text('日志')),
                     const PopupMenuItem(value: 'export', child: Text('导出')),
-                    const PopupMenuItem(value: 'delete', child: Text('删除')),
-                  ],
-                ),
+                      const PopupMenuItem(value: 'delete', child: Text('删除')),
+                      ],
+                    ),
+                  );
+                }),
               ],
             ),
             const SizedBox(height: 4),
@@ -510,23 +531,29 @@ class _ServicesTabState extends State<ServicesTab>
             // 动作行 Wrap 自适应换行（加「打开 Web」后 Row+Spacer 溢出实锤）
             Wrap(
               children: [
-                TextButton.icon(
+                DsFocusBox(borderRadius: 8, onActivate: busy ? null : () => _editFlow(c), child: TextButton.icon(
                   onPressed: busy ? null : () => _editFlow(c),
                   icon: const Icon(Icons.tune, size: 16),
                   label:
                       const Text('编辑配置', style: TextStyle(fontSize: 13)),
-                ),
-                TextButton.icon(
+                )),
+                DsFocusBox(borderRadius: 8, onActivate: () => _logSheet(c), child: TextButton.icon(
                   onPressed: () => _logSheet(c),
                   icon: const Icon(Icons.article_outlined, size: 16),
                   label:
                       const Text('查看日志', style: TextStyle(fontSize: 13)),
-                ),
+                )),
                 // 「打开 Web」恒显示（批次 #9：条件隐藏曾让用户误以为没有
                 // 该功能）；无端口置灰样式但可点，点击引导补端口。桌面同样
                 // 恒显——openServiceWeb 路由到的 WebView 页自带桌面降级
                 //（外部浏览器 + 退路由，webview_page 既有先例）
-                TextButton.icon(
+                DsFocusBox(borderRadius: 8, onActivate: port == null
+                      ? () => SmartDialog.showToast(
+                          '未配置端口，请编辑服务补充端口后重试')
+                      : isUp
+                          ? () =>
+                              openServiceWeb(context, title: c.name, port: port)
+                          : null, child: TextButton.icon(
                   onPressed: port == null
                       ? () => SmartDialog.showToast(
                           '未配置端口，请编辑服务补充端口后重试')
@@ -536,12 +563,12 @@ class _ServicesTabState extends State<ServicesTab>
                           : null,
                   icon: const Icon(Icons.language, size: 16),
                   label: const Text('打开 Web', style: TextStyle(fontSize: 13)),
-                ),
-                TextButton.icon(
+                )),
+                DsFocusBox(borderRadius: 8, onActivate: () => _exportServices([c]), child: TextButton.icon(
                   onPressed: () => _exportServices([c]),
                   icon: const Icon(Icons.file_download_outlined, size: 16),
                   label: const Text('导出', style: TextStyle(fontSize: 13)),
-                ),
+                )),
               ],
             ),
             // 启停主按钮全宽第二行（mediaProxy 两行形态）
@@ -549,7 +576,9 @@ class _ServicesTabState extends State<ServicesTab>
               padding: const EdgeInsets.only(right: 8),
               child: SizedBox(
                 width: double.infinity,
-                child: FilledButton.tonalIcon(
+                child: DsFocusBox(borderRadius: 8, onActivate: busy
+                      ? null
+                      : () => unhealthy ? _restart(c) : _toggle(c), child: FilledButton.tonalIcon(
                   onPressed: busy
                       ? null
                       : () => unhealthy ? _restart(c) : _toggle(c),
@@ -576,7 +605,7 @@ class _ServicesTabState extends State<ServicesTab>
                         fontSize: 13,
                         color: (isUp || unhealthy) ? AppColors.warning : null),
                   ),
-                ),
+                )),
               ),
             ),
           ],

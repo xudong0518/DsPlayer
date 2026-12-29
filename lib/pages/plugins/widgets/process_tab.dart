@@ -1,6 +1,7 @@
 import 'dart:async' show StreamSubscription;
 import 'dart:io' show File, Platform, pid;
 
+import 'package:ds_player/pages/common/focus/ds_focus_box.dart';
 import 'package:ds_player/pages/plugins/widgets/binary_sheets.dart'
     show showProcessLogSheet;
 import 'package:ds_player/services/automation/ui_actions.dart';
@@ -323,7 +324,7 @@ class _ProcessTabState extends State<ProcessTab> {
               maxLines: 1,
             ),
           ),
-          IconButton(
+          DsFocusBox(borderRadius: 8, onActivate: _refreshing ? null : _refresh, child: IconButton(
             tooltip: '刷新进程信息',
             visualDensity: const VisualDensity(horizontal: -4, vertical: -2),
             constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
@@ -334,7 +335,7 @@ class _ProcessTabState extends State<ProcessTab> {
               size: 18,
               color: cs.onPrimaryContainer,
             ),
-          ),
+          )),
         ],
       ),
     );
@@ -449,11 +450,11 @@ class _ProcessTabState extends State<ProcessTab> {
             const SizedBox(height: 4),
             Align(
               alignment: Alignment.centerLeft,
-              child: TextButton.icon(
+              child: DsFocusBox(borderRadius: 8, onActivate: _clearCache, child: TextButton.icon(
                 onPressed: _clearCache,
                 icon: const Icon(Icons.cleaning_services_outlined, size: 16),
                 label: const Text('清理缓存', style: TextStyle(fontSize: 13)),
-              ),
+              )),
             ),
           ],
         ),
@@ -494,7 +495,11 @@ class _ProcessTabState extends State<ProcessTab> {
                     ),
                   ),
                 ),
-                Switch(value: _qjsOn, onChanged: _toggleQjs),
+                DsFocusBox(
+                  borderRadius: 16,
+                  onActivate: () => _toggleQjs(!_qjsOn),
+                  child: Switch(value: _qjsOn, onChanged: _toggleQjs),
+                ),
               ],
             ),
             _hint(
@@ -586,7 +591,7 @@ class _ProcessTabState extends State<ProcessTab> {
     final err = c == null ? null : ServiceManager.lastErrorOf(c.id);
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
-      child: InkWell(
+      child: DsFocusBox(borderRadius: 8, onActivate: _openDrpysDetail, child: InkWell(
         borderRadius: BorderRadius.circular(12),
         onTap: _openDrpysDetail,
         child: Padding(
@@ -643,7 +648,7 @@ class _ProcessTabState extends State<ProcessTab> {
             ],
           ),
         ),
-      ),
+      )),
     );
   }
 
@@ -665,11 +670,11 @@ class _ProcessTabState extends State<ProcessTab> {
               ),
               const Spacer(),
               if (widget.onPortCleanup != null)
-                TextButton.icon(
+                DsFocusBox(borderRadius: 8, onActivate: () => widget.onPortCleanup!(), child: TextButton.icon(
                   onPressed: () => widget.onPortCleanup!(),
                   icon: const Icon(Icons.cleaning_services, size: 16),
                   label: const Text('端口清理', style: TextStyle(fontSize: 13)),
-                ),
+                )),
             ],
           ),
         ),

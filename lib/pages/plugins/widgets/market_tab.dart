@@ -324,13 +324,16 @@ class _MarketTabState extends State<MarketTab> {
             overflow: TextOverflow.ellipsis,
           ),
         ),
-        TextButton.icon(
+        DsFocusBox(borderRadius: 8, onActivate: () => _manageSheet(context), child: TextButton.icon(
           onPressed: () => _manageSheet(context),
           style: TextButton.styleFrom(foregroundColor: cs.onPrimaryContainer),
           icon: const Icon(Icons.tune, size: 16),
           label: const Text('管理', style: TextStyle(fontSize: 13)),
-        ),
-        IconButton(
+        )),
+        DsFocusBox(borderRadius: 10, onActivate: () => setState(() {
+            _searchOpen = !_searchOpen;
+            if (!_searchOpen) _kw = '';
+          }), child: IconButton(
           tooltip: _searchOpen ? '收起搜索' : '搜索市场插件',
           visualDensity: VisualDensity.compact,
           onPressed: () => setState(() {
@@ -342,7 +345,7 @@ class _MarketTabState extends State<MarketTab> {
             size: 18,
             color: cs.onPrimaryContainer,
           ),
-        ),
+        )),
       ],
     ),
   );
@@ -357,7 +360,12 @@ class _MarketTabState extends State<MarketTab> {
   }) {
     return Padding(
       padding: padding,
-      child: ChoiceChip(
+      // DsFocusBox 可见焦点框 + OK 选中（2026-12-29 焦点秩序修复；
+      // 原子化后 chip 内层焦点禁用，落点唯一且看得见）
+      child: DsFocusBox(
+        borderRadius: 16,
+        onActivate: onSelected,
+        child: ChoiceChip(
         label: Text(
           label,
           style: TextStyle(
@@ -372,7 +380,8 @@ class _MarketTabState extends State<MarketTab> {
         side: BorderSide(
           color: selected ? Colors.transparent : cs.outlineVariant,
         ),
-        onSelected: (_) => onSelected(),
+          onSelected: (_) => onSelected(),
+        ),
       ),
     );
   }
@@ -427,7 +436,12 @@ class _MarketTabState extends State<MarketTab> {
               // 默认关 = 平台预过滤；开 = 显示全部（不适配仍置灰禁装）
               Padding(
                 padding: const EdgeInsets.only(right: 8),
-                child: FilterChip(
+                child: DsFocusBox(
+                  borderRadius: 16,
+                  onActivate: () => setState(() =>
+                      Pref.showAllPlatformPlugins =
+                          !Pref.showAllPlatformPlugins),
+                  child: FilterChip(
                   label: Text(
                     '全部架构',
                     style: TextStyle(
@@ -448,8 +462,9 @@ class _MarketTabState extends State<MarketTab> {
                         ? Colors.transparent
                         : cs.outlineVariant,
                   ),
-                  onSelected: (v) => setState(
-                      () => Pref.showAllPlatformPlugins = v),
+                    onSelected: (v) => setState(
+                        () => Pref.showAllPlatformPlugins = v),
+                  ),
                 ),
               ),
             ],
@@ -778,13 +793,21 @@ class _MarketTabState extends State<MarketTab> {
           style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
         ),
         const SizedBox(height: 16),
-        FilledButton.icon(
+        DsFocusBox(borderRadius: 8, onActivate: () => showMarketAddSheet(context), child: FilledButton.icon(
           onPressed: () => showMarketAddSheet(context),
           icon: const Icon(Icons.add, size: 18),
           label: const Text('添加市场'),
-        ),
+        )),
         const SizedBox(height: 4),
-        TextButton.icon(
+        DsFocusBox(borderRadius: 8, onActivate: () async {
+            SmartDialog.showLoading(msg: '正在添加官方市场…');
+            final err = await MarketManager.addSource(
+              MarketManager.officialMarketUrl,
+            );
+            SmartDialog.dismiss(status: SmartStatus.loading);
+            SmartDialog.showToast(err ?? '已添加官方市场');
+            if (mounted) _refresh();
+          }, child: TextButton.icon(
           onPressed: () async {
             SmartDialog.showLoading(msg: '正在添加官方市场…');
             final err = await MarketManager.addSource(
@@ -796,7 +819,7 @@ class _MarketTabState extends State<MarketTab> {
           },
           icon: const Icon(Icons.verified_outlined, size: 16),
           label: const Text('一键添加官方市场', style: TextStyle(fontSize: 12.5)),
-        ),
+        )),
       ],
     ),
   );
