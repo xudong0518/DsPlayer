@@ -864,6 +864,26 @@ class _PluginsPageState extends State<PluginsPage>
         child: child,
       );
 
+  /// AppBar 动作钮 TV 焦点可见框：裸 IconButton 焦点 overlay 极弱，
+  /// 列表顶逃逸落到顶栏主人看不见落点（2026-12-29 真机「上不到
+  /// 顶部」）。DsFocusBox 原子化唯一落点 + OK 激活同 onPressed
+  Widget _appBarAction(Widget w) => w is IconButton
+      ? DsFocusBox(borderRadius: 10, onActivate: w.onPressed, child: w)
+      : w;
+
+  /// Tab 标签 TV 焦点可见框：同上，逃逸落 Tab 须看得见；OK 切 tab
+  /// （触摸仍走 TabBar 自身 InkWell，零变化）
+  Widget _tabLabel(int i, String text) => Tab(
+        child: DsFocusBox(
+          borderRadius: 8,
+          onActivate: () => _tabController.animateTo(i),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            child: Text(text),
+          ),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -1022,18 +1042,18 @@ class _PluginsPageState extends State<PluginsPage>
                 onPressed: VpmPluginManager.listModules,
               ),
             ],
-          },
+          }.map(_appBarAction),
           const SizedBox(width: 4),
         ],
         bottom: TabBar(
           controller: _tabController,
           dividerColor: cs.outlineVariant,
-          tabs: const [
-            Tab(text: '插件'),
-            Tab(text: '服务'),
-            Tab(text: '进程'),
-            Tab(text: '市场'),
-            Tab(text: '模块'),
+          tabs: [
+            _tabLabel(0, '插件'),
+            _tabLabel(1, '服务'),
+            _tabLabel(2, '进程'),
+            _tabLabel(3, '市场'),
+            _tabLabel(4, '模块'),
           ],
         ),
       ),
