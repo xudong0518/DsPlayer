@@ -107,7 +107,7 @@ void main() {
     expect(find.byType(PanBuiltinTab), findsNothing);
     expect(find.text('接管 17/17'), findsNothing);
     expect(find.byTooltip('刷新'), findsNothing);
-    expect(find.text('开：该家网盘链接由内置网盘解析播放；关：原样交给接口的网盘解析'),
+    expect(find.text('开：该家网盘链接由内置网盘解析播放，夸克登录态同步给接口；关：原样交给接口的网盘解析，不同步'),
         findsNothing);
     expect(find.text('还没有网盘账号'), findsOneWidget);
     expect(find.text('支持 WebDAV / Alist / Emby 三协议'), findsOneWidget);
@@ -134,7 +134,7 @@ void main() {
     expect(find.text('全部关闭'), findsOneWidget);
     expect(find.byTooltip('刷新'), findsOneWidget);
     expect(
-      find.text('开：该家网盘链接由内置网盘解析播放；关：原样交给接口的网盘解析'),
+      find.text('开：该家网盘链接由内置网盘解析播放，夸克登录态同步给接口；关：原样交给接口的网盘解析，不同步'),
       findsOneWidget,
     );
 

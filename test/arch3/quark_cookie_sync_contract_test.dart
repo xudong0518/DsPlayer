@@ -5,7 +5,10 @@
 // 锁定：①提取只认含非空 __puus 的 cookie 串（多种凭据形态）；
 // ②同步路径/内容/幂等（不一致才写）；③登出/失效清理、无账号
 // 保留 jar 原生登录、无 __puus 不覆盖；④cookie 原文不进日志；
-// ⑤三处时机钩子（PanStore 变更/启动/点集前）源码契约。
+// ⑤三处时机钩子（PanStore 变更/启动/点集前）源码契约；
+// ⑥方案 A 开关门控（2026-12-29 主人拍板）：夸克接管开关关=停
+// 同步+删我们写的文件（marker 指纹/旧版内容比对判归属），
+// jar 原生登录不误删，登出清理不受门控。
 import 'dart:io' show Directory, File;
 
 import 'package:ds_player/services/log/log_bus.dart';
@@ -189,6 +192,138 @@ void main() {
     });
   });
 
+
+  group('方案A：接管开关门控同步', () {
+    late Directory base;
+    late File target;
+    late File marker;
+
+    setUp(() async {
+      base = await Directory.systemTemp.createTemp('quark_switch_test');
+      target = File('${base.path}/${QuarkCookieSync.relativePath}');
+      marker = File('${base.path}/${QuarkCookieSync.markerRelativePath}');
+    });
+    tearDown(() async {
+      if (await base.exists()) await base.delete(recursive: true);
+    });
+
+    test('开关关不写；无文件时跳过', () async {
+      expect(
+        await QuarkCookieSync.sync(
+            account: _account(), baseDir: base, takeoverOn: false),
+        QuarkCookieSyncResult.skippedTakeoverOff,
+      );
+      expect(await target.exists(), isFalse);
+    });
+
+    test('开时写+落 marker 指纹（不含原文）；关时删文件与 marker', () async {
+      expect(
+        await QuarkCookieSync.sync(
+            account: _account(), baseDir: base, takeoverOn: true),
+        QuarkCookieSyncResult.written,
+      );
+      expect(await marker.exists(), isTrue);
+      final markerText = await marker.readAsString();
+      expect(markerText.startsWith('sha256:'), isTrue);
+      expect(markerText.contains('puus-secret-value'), isFalse);
+
+      expect(
+        await QuarkCookieSync.sync(
+            account: _account(), baseDir: base, takeoverOn: false),
+        QuarkCookieSyncResult.cleared,
+      );
+      expect(await target.exists(), isFalse);
+      expect(await marker.exists(), isFalse);
+
+      // 再开恢复写入（关→开立即同步的同一路径）
+      expect(
+        await QuarkCookieSync.sync(
+            account: _account(), baseDir: base, takeoverOn: true),
+        QuarkCookieSyncResult.written,
+      );
+      expect(await target.readAsString(), _cookie);
+    });
+
+    test('旧版无 marker 文件：内容与壳子 cookie 一致认领删除', () async {
+      await target.parent.create(recursive: true);
+      await target.writeAsString(_cookie);
+      expect(
+        await QuarkCookieSync.sync(
+            account: _account(), baseDir: base, takeoverOn: false),
+        QuarkCookieSyncResult.cleared,
+      );
+      expect(await target.exists(), isFalse);
+    });
+
+    test('旧版无 marker 文件：开时幂等认领补 marker，之后关可删', () async {
+      await target.parent.create(recursive: true);
+      await target.writeAsString(_cookie);
+      expect(
+        await QuarkCookieSync.sync(
+            account: _account(), baseDir: base, takeoverOn: true),
+        QuarkCookieSyncResult.unchanged,
+      );
+      expect(await marker.exists(), isTrue);
+      expect(
+        await QuarkCookieSync.sync(
+            account: null, baseDir: base, takeoverOn: false),
+        QuarkCookieSyncResult.cleared,
+      );
+      expect(await target.exists(), isFalse);
+    });
+
+    test('jar 原生登录（内容不同、无 marker）关时不误删', () async {
+      await target.parent.create(recursive: true);
+      await target.writeAsString('__pus=jar; __puus=jar-native');
+      expect(
+        await QuarkCookieSync.sync(
+            account: _account(), baseDir: base, takeoverOn: false),
+        QuarkCookieSyncResult.keptNativeLogin,
+      );
+      expect(await target.readAsString(), '__pus=jar; __puus=jar-native');
+    });
+
+    test('登出清理不受开关门控：关时登出照删文件与 marker', () async {
+      await QuarkCookieSync.sync(
+          account: _account(), baseDir: base, takeoverOn: true);
+      expect(
+        await QuarkCookieSync.sync(
+          account: null,
+          baseDir: base,
+          clearWhenNoAccount: true,
+          takeoverOn: false,
+        ),
+        QuarkCookieSyncResult.cleared,
+      );
+      expect(await target.exists(), isFalse);
+      expect(await marker.exists(), isFalse);
+    });
+
+    test('开关关跳过/删除各记一行 pan 日志且不含 cookie 原文', () async {
+      LogSettings.setEnabled(true);
+      LogBus.instance
+        ..collectPaused = false
+        ..clear();
+      addTearDown(() {
+        LogBus.instance.clear();
+        LogSettings.setEnabled(false);
+      });
+      await QuarkCookieSync.sync(
+          account: _account(), baseDir: base, takeoverOn: false);
+      await QuarkCookieSync.sync(
+          account: _account(), baseDir: base, takeoverOn: true);
+      await QuarkCookieSync.sync(
+          account: _account(), baseDir: base, takeoverOn: false);
+      final text = LogBus.instance
+          .snapshot()
+          .map((r) => '${r.message} ${r.detail ?? ''}')
+          .join('\n');
+      expect(text.contains('夸克接管开关已关闭，跳过 cookie 同步'), isTrue);
+      expect(text.contains('夸克接管开关已关闭，已删除同步的'), isTrue);
+      expect(text.contains('puus-secret-value'), isFalse);
+    });
+  });
+
   group('时机钩子源码契约', () {
     test('PanStore 变更汇口 + 启动 + 点集前兜底三处都在', () {
       final store = _src('lib/services/pan/pan_store.dart');
@@ -203,6 +338,15 @@ void main() {
       expect(
         _src('lib/services/t4/play_resolver.dart')
             .contains('await QuarkCookieSync.syncFromStore();'),
+        isTrue,
+      );
+      // 方案 A：接管开关切换（含一键全开/全关）触发同步门控，
+      // 同步内部现读夸克接管开关
+      expect(store.contains('unawaited(QuarkCookieSync.syncFromStore());'),
+          isTrue);
+      expect(
+        _src('lib/services/pan/quark_cookie_sync.dart')
+            .contains("PanStore.instance.rawTakeover('quark')"),
         isTrue,
       );
     });
