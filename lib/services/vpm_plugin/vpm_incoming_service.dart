@@ -120,7 +120,7 @@ class VpmIncomingService extends GetxService {
     _routeDetail(siteKey, vod);
   }
 
-  /// 站源 key 确认：优先 preferred，次 module:<id>:<instance>，
+  /// 站源 key 确认：优先 preferred，次 module:`id`:`instance`，
   /// 未注入先刷新模块列表触发派生注入再查；仍无 toast 说明。
   Future<String?> _ensureSiteKey(
     String moduleId,
