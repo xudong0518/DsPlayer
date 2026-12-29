@@ -272,12 +272,10 @@ flutter:
     - path: assets/tray/  # 桌面托盘图标（Windows Shell_NotifyIcon；16/32/48 三尺寸小 ico，desktop_tray.dart 消费）
     - path: DISCLAIMER.md  # 免责声明单一来源（仓库展示与 App 内阅读同一文件，disclaimer_page 加载）
     - path: PRIVACY.md  # 隐私政策单一来源（privacy_page 加载）
-    # 版本档案：随包最近若干版（更新日志页按版本倒序展示；2026-12-22 起每版一档）
+    # 版本档案：随包只含当前版本一篇（doc_check 检查 C；历史档案留仓库不随包）
     # ⚠️ 升版本必须在本列表加上 `docs/changelog/v<新版本>.md`：tools/doc_check.ps1
     # 检查漏改；若指向不存在的文件，flutter build 直接失败，不会静默带旧档案。
-    - path: docs/changelog/v1.3.38.md
-    - path: docs/changelog/v1.3.39.md
-    - path: docs/changelog/v1.3.40.md
+    - path: docs/changelog/v1.3.42.md
   fonts:
     - family: custom_icon
       fonts:
