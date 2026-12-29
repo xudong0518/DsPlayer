@@ -36,6 +36,12 @@ class ProfilePage extends StatefulWidget {
 class _ProfilePageState extends State<ProfilePage> {
   bool _clearing = false;
 
+  /// 快捷卡焦点节点表（最多 5 卡）：左右键显式逐格移焦，不走几何
+  /// 遍历——上方统计三连/下方主题段选与色点同屏，几何评分偶发
+  /// 跳格/串行，真机表现为左右移动不顺畅（2026-12-29 蓝牙键盘）
+  final List<FocusNode> _quickNodes =
+      List.generate(5, (i) => FocusNode(debugLabel: 'profileQuick$i'));
+
   /// 色带滚动：选中项滚进可视区（色点 35 + 右距 9）
   late final ScrollController _swatchCtrl = ScrollController(
     initialScrollOffset: (Pref.customColor * 44 - 120)
@@ -109,6 +115,9 @@ class _ProfilePageState extends State<ProfilePage> {
   @override
   void dispose() {
     UiActions.unbindOwner('profile');
+    for (final n in _quickNodes) {
+      n.dispose();
+    }
     _swatchCtrl.dispose();
     super.dispose();
   }
@@ -930,11 +939,27 @@ class _ProfilePageState extends State<ProfilePage> {
   Widget _buildQuickGrid(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
 
-    Widget tile(IconData icon, String label, VoidCallback onTap) {
+    // 授权门决定卡数（media 关时只剩音乐库/插件中心/手机推送 3 卡）
+    final media = ProCatalog.mediaVisible;
+    final total = media ? 5 : 3;
+    Widget tile(int index, IconData icon, String label, VoidCallback onTap) {
       return Expanded(
-        // TV：快捷宫格卡（DsFocusBox 补焦点视觉）
+        // TV：快捷宫格卡（DsFocusBox 补焦点视觉 + 左右显式逐格移焦；
+        // 首卡按左不消费 → 边界冒泡跨栏回左导航，末卡按右不消费）
         child: DsFocusBox(
           borderRadius: 14,
+          focusNode: _quickNodes[index],
+          onDirection: (dir) {
+            if (dir == TraversalDirection.left && index > 0) {
+              _quickNodes[index - 1].requestFocus();
+              return true;
+            }
+            if (dir == TraversalDirection.right && index < total - 1) {
+              _quickNodes[index + 1].requestFocus();
+              return true;
+            }
+            return false;
+          },
           onActivate: onTap,
           child: Material(
             color:
@@ -977,14 +1002,15 @@ class _ProfilePageState extends State<ProfilePage> {
     }
 
     // 授权门（2026-10-20）：观看历史/离线下载属于影视功能，未授权时不渲染；
-    // 音乐库/插件中心/手机推送保留（非影视入口）
-    final media = ProCatalog.mediaVisible;
+    // 音乐库/插件中心/手机推送保留（非影视入口）。下标按渲染序连续编号
+    var i = 0;
     return Row(
       children: [
         if (media) ...[
-          tile(Icons.history, '观看历史', () => Get.toNamed(Routes.history)),
+          tile(i++, Icons.history, '观看历史', () => Get.toNamed(Routes.history)),
           const SizedBox(width: 10),
           tile(
+            i++,
             Icons.download_outlined,
             '离线下载',
             () => Get.toNamed(Routes.downloads),
@@ -992,19 +1018,21 @@ class _ProfilePageState extends State<ProfilePage> {
           const SizedBox(width: 10),
         ],
         tile(
+          i++,
           Icons.music_note_outlined,
           '音乐库',
           () => Get.toNamed(Routes.musicLib),
         ),
         const SizedBox(width: 10),
         tile(
+          i++,
           Icons.extension_outlined,
           '插件中心',
           () => Get.toNamed(Routes.plugins),
         ),
         const SizedBox(width: 10),
         // 手机推送（docs/ui/TV-KEYBOARD-PUSH-DESIGN.md §5.4）：二维码引导页
-        tile(Icons.send_outlined, '手机推送', () => Get.toNamed(Routes.push)),
+        tile(i++, Icons.send_outlined, '手机推送', () => Get.toNamed(Routes.push)),
       ],
     );
   }
