@@ -247,7 +247,7 @@ class _PanBuiltinTabState extends State<PanBuiltinTab> {
             child: Align(
               alignment: Alignment.centerLeft,
               child: Text(
-                '开：该家网盘链接由内置网盘解析播放；关：原样交给接口的网盘解析',
+                '开：该家网盘链接由内置网盘解析播放，夸克登录态同步给接口；关：原样交给接口的网盘解析，不同步',
                 style: TextStyle(
                   fontSize: 12,
                   height: 1.35,
