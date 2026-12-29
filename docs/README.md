@@ -330,6 +330,7 @@
 | [docs/changelog/v0.4.2.md](changelog/v0.4.2.md) | v0.4.2 版本档案 | 版本档案 |
 | [docs/changelog/v0.4.3.md](changelog/v0.4.3.md) | v0.4.3 版本档案 | 版本档案 |
 | [docs/changelog/v0.4.5.md](changelog/v0.4.5.md) | v0.4.5 版本档案 | 版本档案 |
+| [docs/changelog/v1.3.49.md](changelog/v1.3.49.md) | v1.3.49 版本档案（添加接口弹窗横竖屏布局） | 版本档案 |
 | [docs/changelog/v1.3.48.md](changelog/v1.3.48.md) | v1.3.48 版本档案（源码瘦身 A 级） | 版本档案 |
 | [docs/changelog/v1.3.47.md](changelog/v1.3.47.md) | v1.3.47 版本档案（接口配置合并扫码页） | 版本档案 |
 | [docs/changelog/v1.3.46.md](changelog/v1.3.46.md) | v1.3.46 版本档案（TV 焦点可见判定误杀修复） | 版本档案 |
