@@ -512,6 +512,11 @@ class PlayResolver {
       );
     }
     final content = playUrl.substring('push://'.length);
+    if (content.trim().isEmpty) {
+      // 空内容调 push_agent 只会白跑一趟 detail 再报「未返回播放地址」
+      // （2026-12-29 真机：源 ac=play 返回空 url 被包成 push:// 兜底）。
+      throw const PushAgentMissingException('推送内容为空，源未返回播放地址');
+    }
     final agent = pushAgentFinder != null
         ? pushAgentFinder!()
         : SiteController.to.pushAgent;
@@ -520,6 +525,26 @@ class PlayResolver {
     }
     final agentClient = T4Client(agent);
     final vod = await agentClient.detail(content);
+    // push_agent 返回的任一集地址是网盘分享 → 先问内置网盘（分享可能
+    // 不在第一线路第一集，如多线路里只有一条是网盘线）。
+    for (final line in vod?.lines ?? const <T4PlayLine>[]) {
+      for (final ep in line.episodes) {
+        if (!ep.url.contains('.')) continue; // 裸 id 不可能是分享链接
+        if (panPlayFirst.detect(ep.url) == null) continue;
+        final hit = await _resolvePanFirst(
+          ep.url,
+          episodeIndex: panEpisodeIndex,
+          episodeName: panEpisodeName,
+        );
+        if (hit != null) {
+          return T4PlayResult(
+            type: PlayType.direct,
+            url: hit.url,
+            headers: hit.headers,
+          );
+        }
+      }
+    }
     String? firstUrl;
     for (final line in vod?.lines ?? const <T4PlayLine>[]) {
       if (line.episodes.isNotEmpty) {
@@ -531,7 +556,20 @@ class PlayResolver {
       throw const PushAgentMissingException('推送源未返回播放地址');
     }
     if (firstUrl.startsWith('push://')) {
-      // 防环：只递归一层
+      // 嵌套 push 的 content 若是可接管分享，内置网盘仍可直出；
+      // 否则防环：只递归一层
+      final nested = await _resolvePanFirst(
+        firstUrl,
+        episodeIndex: panEpisodeIndex,
+        episodeName: panEpisodeName,
+      );
+      if (nested != null) {
+        return T4PlayResult(
+          type: PlayType.direct,
+          url: nested.url,
+          headers: nested.headers,
+        );
+      }
       throw const PushAgentMissingException('推送地址嵌套过深（push:// 二层），暂不支持');
     }
     return resolve(
