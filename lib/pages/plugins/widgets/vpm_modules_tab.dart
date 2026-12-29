@@ -177,26 +177,41 @@ class _VpmModulesTabState extends State<VpmModulesTab> {
   /// 打开站源（第二期业务映射）：查注册站源 → 同步注入点播列表 →
   /// 选中该站源并切到点播页。未注册/停用给明确提示。
   Future<void> _openSource(VpmModuleInfo m) async {
-    final r = await VpmPluginManager.openSourceSites(m.id);
-    if (!r.ok) {
-      SmartDialog.showToast(r.displayError);
-      return;
+    // 点击必有可见反馈：任何失败/异常都 toast 说明，绝不静默
+    // （真机实证：旧版只切后台 tab 不退插件路由页，成功也像没反应）。
+    try {
+      final r = await VpmPluginManager.openSourceSites(m.id);
+      if (!mounted) return;
+      if (!r.ok) {
+        SmartDialog.showToast(r.displayError);
+        return;
+      }
+      final sources = r.value ?? const [];
+      if (sources.isEmpty) {
+        SmartDialog.showToast('该模块尚未注册站源');
+        return;
+      }
+      // 模块列表可能未含最新 sources：先刷新再派生注入
+      await VpmPluginManager.listModules();
+      if (!mounted) return;
+      final site = SiteController.to.byKey(sources.first.key);
+      if (site == null) {
+        SmartDialog.showToast('站源注入失败，请确认模块已启用后重试');
+        return;
+      }
+      SiteController.to.setCurrent(site);
+      // 插件中心是压在壳上的路由页：先退回壳再切点播 tab，
+      // 只 switchToId 会切后台 tab、当前页纹丝不动（假死感）。
+      Get.until((route) => route.isFirst);
+      final switched = ShellController.to.switchToId('nav.vod');
+      SmartDialog.showToast(
+        switched
+            ? '已切换到站源「${site.name}」，回点播页可见'
+            : '已切换到站源「${site.name}」，点播页未开启请在外观设置打开',
+      );
+    } catch (e) {
+      if (mounted) SmartDialog.showToast('打开站源失败：$e');
     }
-    final sources = r.value ?? const [];
-    if (sources.isEmpty) {
-      SmartDialog.showToast('该模块尚未注册站源');
-      return;
-    }
-    // 模块列表可能未含最新 sources：先刷新再派生注入
-    await VpmPluginManager.listModules();
-    if (!mounted) return;
-    final site = SiteController.to.byKey(sources.first.key);
-    if (site == null) {
-      SmartDialog.showToast('站源注入失败，请确认模块已启用后重试');
-      return;
-    }
-    SiteController.to.setCurrent(site);
-    ShellController.to.switchToId('nav.vod');
   }
 
   Future<void> _importConfig(VpmModuleInfo m) async {
