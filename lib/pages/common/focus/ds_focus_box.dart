@@ -15,6 +15,8 @@ class DsFocusBox extends StatelessWidget {
     this.onActivate,
     this.borderRadius = 6,
     this.focusScale = 1.0,
+    this.focusNode,
+    this.onDirection,
   });
 
   final VoidCallback? onActivate;
@@ -22,10 +24,17 @@ class DsFocusBox extends StatelessWidget {
   final double borderRadius;
   final double focusScale;
 
+  /// 外部焦点节点 / 方向键拦截（透传 DsFocusable）：行内逐格显式
+  /// 移焦（如「我的」快捷卡左右逐格，几何遍历顺序不稳时用）
+  final FocusNode? focusNode;
+  final bool? Function(TraversalDirection direction)? onDirection;
+
   @override
   Widget build(BuildContext context) {
     return DsFocusable(
       onActivate: onActivate,
+      focusNode: focusNode,
+      onDirection: onDirection,
       showBadge: false,
       focusScale: focusScale,
       borderRadius: borderRadius,
