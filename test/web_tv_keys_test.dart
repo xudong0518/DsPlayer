@@ -2,7 +2,8 @@
 // ① 遥控键 → 页面 key 名映射：OK 三键同义（select/enter/gameButtonA）、
 //    方向四键直传、**BACK/Escape 不外发**（必须交回宿主路由分层）；
 // ② 键名 → Flutter 遍历方向（页面未消费方向键时靠它把焦点移出 WebView）；
-// ③ 合成脚本只带键名、以 preventDefault 作为「页面已消费」回执。
+// ③ 合成脚本只带键名派发；回执以「DOM 焦点是否真的动了」为准，
+//    左右键焦点未动时壳子空间兜底移焦，无候选回 0 交跨栏。
 import 'package:ds_player/pages/web/web_tv_keys.dart';
 import 'package:flutter/services.dart'
     show
@@ -82,19 +83,43 @@ void main() {
   });
 
   group('webTvDispatchJs 合成脚本', () {
-    test('只带键名派发 keydown，preventDefault 即回执已消费', () {
+    test('只带键名派发 keydown，preventDefault 记为 prevented', () {
       final js = webTvDispatchJs('ArrowDown');
-      expect(js, contains("key:'ArrowDown'"));
+      expect(js, contains("key = 'ArrowDown'"));
       expect(js, contains('KeyboardEvent'));
       expect(js, contains('dispatchEvent'));
-      // dispatchEvent 返回 false = 页面 preventDefault（已消费）→ 回执 1
-      expect(js, contains('? 0 : 1'));
+      expect(js, contains('var prevented = !t.dispatchEvent(ev)'));
       // 不往页面塞任何全局变量（调试/宿主约定都走派发回执）
       expect(js, isNot(contains('window.__dsTv')));
     });
 
     test('键名直接内插，不含引号转义残留', () {
-      expect(webTvDispatchJs('Enter'), contains("key:'Enter',code:'Enter'"));
+      expect(webTvDispatchJs('Enter'), contains("key = 'Enter'"));
+      expect(webTvDispatchJs('Enter'), contains('{key:key,code:key'));
+    });
+
+    test('左右键空间兜底：焦点未动找同行可点元素，无候选回 0 跨栏', () {
+      final js = webTvDispatchJs('ArrowRight');
+      // 页面已移焦 → 回执 1 不兜底；上下键不兜底（滚动语义优先）
+      expect(js, contains('document.activeElement !== t'));
+      expect(js, contains("key !== 'ArrowLeft' && key !== 'ArrowRight'"));
+      // 语义控件 + cursor:pointer 小按钮（暂停/关闭常是 div+监听），
+      // 大块封面/横幅不算候选（左移不被封面截胡、直达跨栏）
+      expect(js, contains('[role="button"]'));
+      expect(js, contains("cursor === 'pointer'"));
+      expect(js, contains('b.width > 96'));
+      // 无候选回 0：Flutter 遍历无路 → DsFocusBoundary 跨左导航
+      expect(js, contains('if(!best) return 0'));
+      // 兜底落焦打标记，Enter 页面未消费时补 click
+      expect(js, contains('data-ds-tv-fallback'));
+      expect(js, contains('t.click()'));
+    });
+
+    test('输入框光标未到边缘不兜底，到边缘才移焦', () {
+      final js = webTvDispatchJs('ArrowLeft');
+      expect(js, contains('selectionStart'));
+      expect(js, contains('selectionEnd'));
+      expect(js, contains("tag === 'select'"));
     });
   });
 }

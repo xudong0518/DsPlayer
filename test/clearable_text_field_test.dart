@@ -1,8 +1,15 @@
 import 'package:ds_player/common/widgets/clearable_text_field.dart';
+import 'package:ds_player/utils/storage_pref.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'helpers/test_env.dart';
+
 void main() {
+  setUpAll(initTestEnv);
+  setUp(() => resetBoxes(const ['setting']));
+
   Future<void> pump(WidgetTester t, Widget child) async {
     // fork TextField 需要 fork Material 祖先（material_ui 重定义了
     // Material/MaterialApp，官方版不被识别），与真机 GetMaterialApp 同源
@@ -94,5 +101,55 @@ void main() {
     await t.tap(find.byIcon(Icons.cancel_rounded));
     await t.pump();
     expect(changed, isEmpty);
+  });
+
+  testWidgets('TV 接管态左右键移焦：搜索栏右到刷新/布局按钮、左回搜索栏',
+      (t) async {
+    // 2026-12-29 选择片源弹层实锤：只拦上下键时左右键被 readOnly
+    // 光标消费，搜索栏按右到不了同行刷新按钮
+    await t.runAsync(() async => Pref.debugTvKb = true);
+    final refreshNode = FocusNode(debugLabel: 'refresh');
+    final gridNode = FocusNode(debugLabel: 'grid');
+    addTearDown(refreshNode.dispose);
+    addTearDown(gridNode.dispose);
+    await pump(
+      t,
+      Row(
+        children: [
+          const Expanded(
+            child: ClearableTextField(
+              initialValue: 'kw',
+              autofocus: true,
+            ),
+          ),
+          IconButton(
+            focusNode: refreshNode,
+            onPressed: () {},
+            icon: const Icon(Icons.refresh_rounded),
+          ),
+          IconButton(
+            focusNode: gridNode,
+            onPressed: () {},
+            icon: const Icon(Icons.grid_view_outlined),
+          ),
+        ],
+      ),
+    );
+    await t.pump();
+    expect(refreshNode.hasFocus, isFalse);
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await t.pump();
+    // 有值时清除按钮在框内右侧，可能先落清除钮；再按右必到刷新钮
+    if (!refreshNode.hasFocus) {
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await t.pump();
+    }
+    expect(refreshNode.hasFocus, isTrue, reason: '搜索栏按右应到刷新按钮');
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await t.pump();
+    expect(gridNode.hasFocus, isTrue, reason: '刷新按钮按右应到布局按钮');
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await t.pump();
+    expect(refreshNode.hasFocus, isTrue, reason: '布局按钮按左应回刷新按钮');
   });
 }
