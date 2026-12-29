@@ -140,10 +140,32 @@ class _SiteManageTabState extends State<SiteManageTab> {
       final preset = PendingSitePreset.consume();
       if (preset != null) _addProfile(preset);
     });
+    // 事件驱动预填：已停在设置页（含扫码添加接口提交后）也能即时
+    // 消费弹确认表单，不再只靠首帧
+    PendingSitePreset.revision.addListener(_onPendingPreset);
+  }
+
+  bool _presetDialogOpen = false;
+
+  void _onPendingPreset() {
+    if (!mounted || _presetDialogOpen) return;
+    final preset = PendingSitePreset.consume();
+    if (preset == null) return;
+    _presetDialogOpen = true;
+    // 扫码页可能还在栈顶自动关闭中，延一帧等其退栈再弹确认表单
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) {
+        _presetDialogOpen = false;
+        return;
+      }
+      await _addProfile(preset);
+      _presetDialogOpen = false;
+    });
   }
 
   @override
   void dispose() {
+    PendingSitePreset.revision.removeListener(_onPendingPreset);
     UiActions.unbindOwner('site');
     _manualSearchCtrl.dispose();
     _siteSearchCtrl.dispose();
@@ -642,15 +664,37 @@ class _SiteManageTabState extends State<SiteManageTab> {
           margin: EdgeInsets.zero,
           child: Column(
             children: [
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.add, size: 18),
-                title: const Text('添加接口', style: TextStyle(fontSize: 13)),
-                subtitle: const Text(
-                  '一份配置 URL 一个接口，可单选启用、整体切换',
-                  style: TextStyle(fontSize: 11),
+              DsFocusable(
+                showBadge: false,
+                borderRadius: 12,
+                onActivate: _addProfile,
+                child: ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.add, size: 18),
+                  title: const Text('添加接口', style: TextStyle(fontSize: 13)),
+                  subtitle: const Text(
+                    '一份配置 URL 一个接口，可单选启用、整体切换',
+                    style: TextStyle(fontSize: 11),
+                  ),
+                  onTap: _addProfile,
                 ),
-                onTap: _addProfile,
+              ),
+              DsFocusable(
+                showBadge: false,
+                borderRadius: 12,
+                onActivate: () => Get.toNamed(Routes.qrSetting),
+                child: ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.qr_code_2_rounded, size: 18),
+                  title:
+                      const Text('扫码添加接口', style: TextStyle(fontSize: 13)),
+                  subtitle: const Text(
+                    '电视出二维码，手机扫码填接口地址（同一 WiFi）',
+                    style: TextStyle(fontSize: 11),
+                  ),
+                  trailing: const Icon(Icons.chevron_right, size: 18),
+                  onTap: () => Get.toNamed(Routes.qrSetting),
+                ),
               ),
             ],
           ),
