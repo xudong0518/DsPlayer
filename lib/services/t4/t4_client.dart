@@ -1,7 +1,7 @@
 import 'package:ds_player/utils/extension/num_ext.dart' show toIntOrNull;
 import 'package:ds_player/utils/json_utils.dart';
 import 'package:ds_player/utils/text_sanitize.dart';
-import 'dart:convert' show base64Encode, jsonEncode, utf8;
+import 'dart:convert' show base64Encode, utf8;
 
 import 'package:ds_player/http/init.dart';
 import 'package:ds_player/models/t4/t4.dart';
@@ -98,7 +98,7 @@ class T4Client {
 
   static String encodeExt(Map<String, String> filters) {
     if (filters.isEmpty) return '';
-    return base64Encode(utf8.encode(jsonEncode(filters)));
+    return base64Encode(utf8.encode(JsonUtils.encode(filters)));
   }
 
   Uri _uri(Map<String, String> params) {
@@ -106,9 +106,14 @@ class T4Client {
     // 已归一，此处防手改库/老数据漏网
     final base = Uri.parse(normalizeRelativeUrl(site.api, [site.fromProfile ?? '']));
     // 保留 site.api 自带 query（如 pwd=），再叠加业务参数与 extend
-    final p = <String, String>{...base.queryParameters, ...params};
+    // 参数消毒：tid/keyword/vodId 可能来自 Hive 存量，Uri 编码
+    // 孤立代理抛 UTF-16（home/category 前后刷屏残留）
+    final p = <String, String>{
+      for (final e in {...base.queryParameters, ...params}.entries)
+        sanitizeLoneSurrogates(e.key): sanitizeLoneSurrogates(e.value),
+    };
     if (site.ext.isNotEmpty) {
-      p['extend'] = site.ext;
+      p['extend'] = sanitizeLoneSurrogates(site.ext);
     }
     return base.replace(queryParameters: p);
   }

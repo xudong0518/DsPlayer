@@ -2,6 +2,7 @@ import 'package:ds_player/http/app_http_client.dart';
 import 'package:ds_player/services/t4/danmaku_service.dart';
 import 'package:ds_player/utils/json_utils.dart';
 import 'package:ds_player/utils/storage_pref.dart';
+import 'package:ds_player/utils/text_sanitize.dart';
 import 'package:ds_player/utils/vod_name_text.dart';
 import 'dart:convert' show utf8;
 import 'dart:io' show ContentType;
@@ -52,8 +53,8 @@ abstract final class DanmakuMatchService {
   static String oneShotUrl(String base, String name, String episode) {
     if (base.contains('{name}') || base.contains('{episode}')) {
       return base
-          .replaceAll('{name}', Uri.encodeQueryComponent(name))
-          .replaceAll('{episode}', Uri.encodeQueryComponent(episode));
+          .replaceAll('{name}', Uri.encodeQueryComponent(sanitizeLoneSurrogates(name)))
+          .replaceAll('{episode}', Uri.encodeQueryComponent(sanitizeLoneSurrogates(episode)));
     }
     final uri = Uri.tryParse(base);
     if (uri == null) return base;
@@ -234,7 +235,7 @@ abstract final class DanmakuMatchService {
     // 两跳式：弹弹play 协议
     try {
       final body = await _get(
-        '$base/api/v2/search/episodes?anime=${Uri.encodeQueryComponent(title.trim())}',
+        '$base/api/v2/search/episodes?anime=${Uri.encodeQueryComponent(sanitizeLoneSurrogates(title.trim()))}',
       );
       final json = JsonUtils.parse(body);
       if (json is! Map || json['animes'] is! List) return const [];
@@ -479,7 +480,7 @@ abstract final class DanmakuMatchService {
         Uri.parse(url),
         formBody: fields.entries
             .map((e) =>
-                '${Uri.encodeQueryComponent(e.key)}=${Uri.encodeQueryComponent(e.value)}')
+                '${Uri.encodeQueryComponent(sanitizeLoneSurrogates(e.key))}=${Uri.encodeQueryComponent(sanitizeLoneSurrogates(e.value))}')
             .join('&'),
       ))
           .$2;
@@ -508,14 +509,14 @@ abstract final class DanmakuMatchService {
             ? await _fetch(Uri.parse(url))
             : await _fetch(
                 Uri.parse(url),
-                formBody: 'name=${Uri.encodeQueryComponent(_probeTitle)}'
-                    '&episode=${Uri.encodeQueryComponent(_probeEpisode)}',
+                formBody: 'name=${Uri.encodeQueryComponent(sanitizeLoneSurrogates(_probeTitle))}'
+                    '&episode=${Uri.encodeQueryComponent(sanitizeLoneSurrogates(_probeEpisode))}',
               );
         status = r.$1;
         body = r.$2;
       } else {
         final r = await _fetch(Uri.parse('$b/api/v2/search/episodes'
-            '?anime=${Uri.encodeQueryComponent(_probeTitle)}'));
+            '?anime=${Uri.encodeQueryComponent(sanitizeLoneSurrogates(_probeTitle))}'));
         status = r.$1;
         body = r.$2;
       }

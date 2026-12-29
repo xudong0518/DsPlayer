@@ -1,6 +1,6 @@
 import 'package:ds_player/http/app_http_client.dart';
 import 'package:ds_player/utils/json_utils.dart';
-import 'dart:convert' show base64Url, jsonEncode, utf8;
+import 'dart:convert' show base64, base64Url, jsonEncode, utf8;
 import 'dart:io' show HttpClient, HttpClientResponse;
 
 import 'package:ds_player/models/t4/t4.dart';
@@ -8,6 +8,7 @@ import 'package:ds_player/services/gateway/fixad_m3u8.dart' show FixAdService;
 import 'package:ds_player/services/log/log_bus.dart';
 import 'package:ds_player/services/log/log_level.dart';
 import 'package:ds_player/services/pan/pan_play_first.dart';
+import 'package:ds_player/services/pan/quark_cookie_sync.dart';
 import 'package:ds_player/services/qjs_plugin/qjs_plugin_manager.dart'
     show LocalGatewayPort;
 import 'package:ds_player/services/site/site_service.dart';
@@ -64,6 +65,7 @@ class PlayResolver {
     int panEpisodeIndex = 0,
     String panEpisodeName = '',
     bool pushFallbackDone = false,
+    String vodId = '',
   }) async {
     final sw = Stopwatch()..start();
     // 点集入口必留一行（脱敏形态）：上一轮真机日志整段无 play 行，
@@ -72,6 +74,11 @@ class PlayResolver {
         '${client.site.name} · 解析入口 flag=$flag · 集地址形态 '
         '${PanPlayFirst.describeShape(playUrl)}'
         '${pushFallbackDone ? ' · push兜底后' : ''}');
+    // 点集播放前兜底：壳子夸克 cookie 与 jar 登录门文件不一致/缺失
+    // 才写（jar playerContent 现读文件，写完即过门）；同步永不抛
+    // 异常，不阻断播放。登录成功与 app 启动已各同步一次，这里防
+    // 文件被清/凭据刷新后未落盘等残差。
+    await QuarkCookieSync.syncFromStore();
     try {
       final result = await _resolveInner(
         playUrl: playUrl,
@@ -79,6 +86,7 @@ class PlayResolver {
         panEpisodeIndex: panEpisodeIndex,
         panEpisodeName: panEpisodeName,
         pushFallbackDone: pushFallbackDone,
+        vodId: vodId,
       );
       // 自定义阅读协议识别收口在出口（含 push 递归、画质分支之后），
       // detail_controller 只按 PlayType 分派，不做前缀判断
@@ -128,6 +136,7 @@ class PlayResolver {
     int panEpisodeIndex = 0,
     String panEpisodeName = '',
     bool pushFallbackDone = false,
+    String vodId = '',
   }) async {
     // 内置网盘优先（用户 2026-12-27）：源给的地址本身是可接管分享时，
     // 该家已登录 + 接管开关开启才由本机 pan-driver 出直链；未登录/开关
@@ -255,6 +264,11 @@ class PlayResolver {
           'push://$playUrl',
           panEpisodeIndex: panEpisodeIndex,
           panEpisodeName: panEpisodeName,
+          vodId: vodId,
+          flag: flag,
+          // 传了 vodId 的前台点集才多形态尝试；预取/批量不传 vodId，
+          // 保持单形态快失败，不拖后台预算
+          multiForm: vodId.isNotEmpty,
         );
         if (pushed != null && isUsableResult(pushed)) {
           return applyPlayRewrites(pushed, client.site.api);
@@ -546,10 +560,72 @@ class PlayResolver {
   /// push:// 协议解析：找 push_agent → ac=detail&ids=`<content>` →
   /// 取第一线路第一集 → 走常规状态机。只递归一层（二层 push:// 直接报错）。
   /// 非 push:// 返回 null。
+  /// push 多形态 ids 候选（2026-12-29 真机：集地址原文喂 push_agent
+  /// detail 拿不到分享，jar 认的 ids 形态未知）：集地址原文 → vod_id
+  /// → URL 解码 → 去 scheme 前缀 → 分隔符末段 → base64 解码 →
+  /// 线路名+集地址。去重保序、上限 8 种；标签只用于脱敏形态日志。
+  static List<({String label, String ids})> pushIdCandidates(
+    String content, {
+    String vodId = '',
+    String flag = '',
+  }) {
+    final out = <({String label, String ids})>[];
+    final seen = <String>{};
+    void add(String label, String ids) {
+      final v = ids.trim();
+      if (v.isNotEmpty && seen.add(v)) out.add((label: label, ids: v));
+    }
+
+    add('集地址原文', content);
+    add('vod_id', vodId);
+    if (content.contains('%')) {
+      add('集地址URL解码', _decodeFullSafe(content));
+    }
+    final scheme = RegExp(r'^[A-Za-z][A-Za-z0-9+.-]*://').firstMatch(content);
+    if (scheme != null) {
+      add('集地址去scheme前缀', content.substring(scheme.end));
+    }
+    for (final sep in [r'$', '|']) {
+      if (content.contains(sep)) {
+        add('集地址分隔符末段', content.split(sep).last);
+      }
+    }
+    if (content.length >= 24 &&
+        RegExp(r'^[A-Za-z0-9+/=_-]+$').hasMatch(content)) {
+      try {
+        var norm = content.replaceAll('-', '+').replaceAll('_', '/');
+        while (norm.length % 4 != 0) {
+          norm += '=';
+        }
+        final text = utf8.decode(base64.decode(norm));
+        if (text.trim().isNotEmpty &&
+            !text.contains('\uFFFD') &&
+            text.codeUnits.every((c) => c >= 0x20)) {
+          add('集地址base64解码', text);
+        }
+      } catch (_) {
+        // 不是 base64 串，跳过该形态
+      }
+    }
+    if (flag.trim().isNotEmpty) {
+      add('线路名+集地址', '$flag\$$content');
+      add('线路名|集地址', '$flag|$content');
+    }
+    return out.take(8).toList();
+  }
+
+  /// push 多形态总预算 / 单形态上限（防环与超时总预算：任一形态
+  /// 返回分享线路即走内置网盘，全失败才引导；不无限等 jar）
+  static const pushMultiFormBudget = Duration(seconds: 25);
+  static const pushAttemptTimeout = Duration(seconds: 8);
+
   Future<T4PlayResult?> resolvePush(
     String playUrl, {
     int panEpisodeIndex = 0,
     String panEpisodeName = '',
+    String vodId = '',
+    String flag = '',
+    bool multiForm = false,
   }) async {
     if (!playUrl.startsWith('push://')) return null;
     // 嗅探失败后的 push_agent 兜底会直接调本方法（不经 _resolveInner）：
@@ -577,78 +653,135 @@ class PlayResolver {
         : SiteController.to.pushAgent;
     LogBus.instance.log(LogLevel.info, 'play',
         'push 兜底 · content形态 ${PanPlayFirst.describeShape(content)} · '
-        'push_agent=${agent?.key ?? '无'}');
+        'push_agent=${agent?.key ?? '无'}${multiForm ? ' · 多形态尝试' : ''}');
     if (agent == null) {
       throw const PushAgentMissingException();
     }
     final agentClient = T4Client(agent);
-    final vod = await agentClient.detail(content);
-    final lineCount = vod?.lines.length ?? 0;
-    final epCount = (vod?.lines ?? const <T4PlayLine>[])
-        .fold<int>(0, (a, l) => a + l.episodes.length);
-    T4Episode? firstEp;
-    for (final l in vod?.lines ?? const <T4PlayLine>[]) {
-      if (l.episodes.isNotEmpty) {
-        firstEp = l.episodes.first;
-        break;
+    final candidates = multiForm
+        ? pushIdCandidates(content, vodId: vodId, flag: flag)
+        : [(label: '集地址原文', ids: content)];
+    final budget = Stopwatch()..start();
+    // 原文形态返回的非分享首集先留作兜底：继续试其它形态找分享，
+    // 全试完仍无分享才用它走常规状态机（不因多形态丢掉可播地址）
+    String? fallbackFirstUrl;
+    var sawNestedPush = false;
+    for (var i = 0; i < candidates.length; i++) {
+      final cand = candidates[i];
+      T4Vod? vod;
+      try {
+        if (multiForm) {
+          final remainMs =
+              pushMultiFormBudget.inMilliseconds - budget.elapsedMilliseconds;
+          if (remainMs <= 0) {
+            LogBus.instance.log(LogLevel.warn, 'play',
+                'push 多形态预算耗尽（${pushMultiFormBudget.inSeconds}s），'
+                '停在尝试 ${i + 1}/${candidates.length}');
+            break;
+          }
+          final capMs = remainMs < pushAttemptTimeout.inMilliseconds
+              ? remainMs
+              : pushAttemptTimeout.inMilliseconds;
+          vod = await agentClient
+              .detail(cand.ids)
+              .timeout(Duration(milliseconds: capMs));
+        } else {
+          vod = await agentClient.detail(cand.ids);
+        }
+      } catch (e) {
+        if (!multiForm) rethrow;
+        LogBus.instance.log(LogLevel.warn, 'play',
+            'push 多形态尝试 ${i + 1}/${candidates.length} '
+            '形态=${cand.label} 失败 · $e');
+        continue;
       }
-    }
-    LogBus.instance.log(LogLevel.info, 'play',
-        'push detail 返回 · 线路$lineCount 集$epCount · 首集形态 '
-        '${PanPlayFirst.describeShape(firstEp?.url ?? '')}');
-    // push_agent 返回的任一集地址是网盘分享 → 先问内置网盘（分享可能
-    // 不在第一线路第一集，如多线路里只有一条是网盘线）。
-    for (final line in vod?.lines ?? const <T4PlayLine>[]) {
-      for (final ep in line.episodes) {
-        if (!ep.url.contains('.')) continue; // 裸 id 不可能是分享链接
-        if (panPlayFirst.detect(ep.url) == null) continue;
-        final hit = await _resolvePanFirst(
-          ep.url,
-          episodeIndex: panEpisodeIndex,
-          episodeName: panEpisodeName,
-        );
-        if (hit != null) {
-          return T4PlayResult(
-            type: PlayType.direct,
-            url: hit.url,
-            headers: hit.headers,
-          );
+      final lines = vod?.lines ?? const <T4PlayLine>[];
+      final epCount =
+          lines.fold<int>(0, (a, l) => a + l.episodes.length);
+      var shareCount = 0;
+      T4Episode? firstEp;
+      for (final l in lines) {
+        for (final ep in l.episodes) {
+          firstEp ??= ep;
+          if (ep.url.contains('.') && panPlayFirst.detect(ep.url) != null) {
+            shareCount++;
+          }
         }
       }
-    }
-    String? firstUrl;
-    for (final line in vod?.lines ?? const <T4PlayLine>[]) {
-      if (line.episodes.isNotEmpty) {
-        firstUrl = line.episodes.first.url;
-        break;
+      // 每种尝试的形态与返回线路数必记（脱敏：只记标签/形态/计数）
+      LogBus.instance.log(LogLevel.info, 'play',
+          'push detail 返回 · 尝试${i + 1}/${candidates.length} '
+          '形态=${cand.label} ids形态 ${PanPlayFirst.describeShape(cand.ids)} · '
+          '线路${lines.length} 集$epCount 分享候选$shareCount · 首集形态 '
+          '${PanPlayFirst.describeShape(firstEp?.url ?? '')}');
+      // 任一集地址是网盘分享 → 先问内置网盘（分享可能不在第一线路
+      // 第一集，如多线路里只有一条是网盘线）
+      for (final line in lines) {
+        for (final ep in line.episodes) {
+          if (!ep.url.contains('.')) continue; // 裸 id 不可能是分享链接
+          if (panPlayFirst.detect(ep.url) == null) continue;
+          final hit = await _resolvePanFirst(
+            ep.url,
+            episodeIndex: panEpisodeIndex,
+            episodeName: panEpisodeName,
+          );
+          if (hit != null) {
+            return T4PlayResult(
+              type: PlayType.direct,
+              url: hit.url,
+              headers: hit.headers,
+            );
+          }
+        }
+      }
+      if (i == 0) {
+        if (firstEp != null && firstEp.url.isNotEmpty) {
+          if (firstEp.url.startsWith('push://')) {
+            // 嵌套 push 的 content 若是可接管分享，内置网盘仍可直出；
+            // 否则防环：只递归一层（多形态时先试完其它形态再报错）
+            final nested = await _resolvePanFirst(
+              firstEp.url,
+              episodeIndex: panEpisodeIndex,
+              episodeName: panEpisodeName,
+            );
+            if (nested != null) {
+              return T4PlayResult(
+                type: PlayType.direct,
+                url: nested.url,
+                headers: nested.headers,
+              );
+            }
+            sawNestedPush = true;
+            if (!multiForm) break;
+          } else {
+            fallbackFirstUrl = firstEp.url;
+            if (!multiForm) break;
+          }
+        } else if (!multiForm) {
+          break;
+        }
+      } else if (fallbackFirstUrl == null &&
+          lines.any((l) => l.episodes.any((ep) => ep.url == content))) {
+        // 其它形态（如 vod_id）返回的线路里含当前集地址：可作兜底，
+        // 避免拿整部剧第一集冒充当前集
+        fallbackFirstUrl = content;
       }
     }
-    if (firstUrl == null || firstUrl.isEmpty) {
-      throw const PushAgentMissingException('推送源未返回播放地址');
-    }
-    if (firstUrl.startsWith('push://')) {
-      // 嵌套 push 的 content 若是可接管分享，内置网盘仍可直出；
-      // 否则防环：只递归一层
-      final nested = await _resolvePanFirst(
-        firstUrl,
-        episodeIndex: panEpisodeIndex,
-        episodeName: panEpisodeName,
+    if (fallbackFirstUrl != null && fallbackFirstUrl.isNotEmpty) {
+      return resolve(
+        playUrl: fallbackFirstUrl,
+        panEpisodeIndex: panEpisodeIndex,
+        panEpisodeName: panEpisodeName,
+        pushFallbackDone: true,
+        vodId: vodId,
       );
-      if (nested != null) {
-        return T4PlayResult(
-          type: PlayType.direct,
-          url: nested.url,
-          headers: nested.headers,
-        );
-      }
+    }
+    if (sawNestedPush) {
       throw const PushAgentMissingException('推送地址嵌套过深（push:// 二层），暂不支持');
     }
-    return resolve(
-      playUrl: firstUrl,
-      panEpisodeIndex: panEpisodeIndex,
-      panEpisodeName: panEpisodeName,
-      pushFallbackDone: true,
-    );
+    throw PushAgentMissingException(multiForm
+        ? '推送源未返回播放地址（多形态尝试均无分享线路）'
+        : '推送源未返回播放地址');
   }
 
   /// 代理播放收口（docs/t4/PROXY-PLAY.md）：仅对 direct + http(s) 直链生效；
