@@ -45,6 +45,7 @@ import 'package:ds_player/services/infra/port_reaper.dart';
 import 'package:ds_player/services/infra/path_picker.dart';
 import 'package:ds_player/services/py_plugin/py_plugin_manager.dart';
 import 'package:ds_player/services/qjs_plugin/qjs_plugin_manager.dart';
+import 'package:ds_player/services/vpm_plugin/vpm_import_check.dart';
 import 'package:ds_player/services/vpm_plugin/vpm_plugin_manager.dart';
 import 'package:ds_player/services/infra/storage_permission.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -488,13 +489,21 @@ class _PluginsPageState extends State<PluginsPage>
   Future<void> _import() async {
     setState(() => _importing = true);
     try {
-      final res = await FilePicker.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: ['apk', 'zip', 'json', 'vpm'],
-      );
+      // FileType.any + 选后校验：.vpm 无注册 MIME，custom 扩展名
+      // 过滤会让系统选择器把 .vpm 置灰（见 vpm_import_check.dart）。
+      final res = await FilePicker.pickFiles(type: FileType.any);
       final file = res.singleOrNull;
       final path = file?.path;
       if (path == null) return;
+      if (!const {
+        'apk',
+        'zip',
+        'json',
+        'vpm',
+      }.contains(importExtensionOf(path))) {
+        SmartDialog.showToast('请选择 apk / zip / json / vpm 文件导入');
+        return;
+      }
       if (!mounted) return; // FilePicker async gap 后用 context 弹各类确认
       // —— 按包种类分流（2026-09-28 全类型本地导入：与市场安装同语义，
       // 整合包 APK 除外）。市场安装不走此路（有自己的更新语义）——
