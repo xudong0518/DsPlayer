@@ -6,6 +6,7 @@
 /// Dart 字符串本身能容纳孤立代理，但 `utf8.encode` / `Uri.encodeComponent`
 /// / 图片缓存 key 哈希等一碰就抛。消毒收口在共享层：解析入口把孤立
 /// 代理换成 U+FFFD，截断一律走代理安全截断，不在调用点打补丁。
+library;
 
 bool _isHighSurrogate(int c) => c >= 0xD800 && c <= 0xDBFF;
 bool _isLowSurrogate(int c) => c >= 0xDC00 && c <= 0xDFFF;
@@ -36,8 +37,9 @@ String sanitizeLoneSurrogates(String s) {
     if (_isHighSurrogate(c) &&
         i + 1 < s.length &&
         _isLowSurrogate(s.codeUnitAt(i + 1))) {
-      b.writeCharCode(c);
-      b.writeCharCode(s.codeUnitAt(i + 1));
+      b
+        ..writeCharCode(c)
+        ..writeCharCode(s.codeUnitAt(i + 1));
       i++;
     } else if (_isHighSurrogate(c) || _isLowSurrogate(c)) {
       b.writeCharCode(0xFFFD);

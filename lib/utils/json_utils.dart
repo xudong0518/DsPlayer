@@ -51,14 +51,21 @@ abstract final class JsonUtils {
 
   /// 严格标准 JSON 解析（不走 JSON5 兜底）：仅用于自有存储等可信标准
   /// JSON，失败由调用方 catch 或直接抛出
-  static dynamic parseStrict(String raw) => jsonDecode(raw);
+  static dynamic parseStrict(String raw) {
+    final v = jsonDecode(raw);
+    // 存量存储可能在消毒上线前写入孤立代理，读回同样消毒
+    return (_surrogateEscapeRe.hasMatch(raw) || hasLoneSurrogate(raw))
+        ? sanitizeDecoded(v)
+        : v;
+  }
 
   /// 序列化（标准 JSON）
-  static String encode(Object? value) => jsonEncode(value);
+  static String encode(Object? value) =>
+      jsonEncode(sanitizeDecoded(value));
 
   /// 序列化（2 空格缩进美化——源配置查看等人读场景）
   static String encodePretty(Object? value) =>
-      const JsonEncoder.withIndent('  ').convert(value);
+      const JsonEncoder.withIndent('  ').convert(sanitizeDecoded(value));
 
   /// 大文本容错解析降载（PERF B1-2，模式源自 py T13 推广）：>256KB 走
   /// compute isolate——引擎大响应（home/分类/proxy 五元组）的解析不再占
