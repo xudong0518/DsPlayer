@@ -479,7 +479,7 @@ class _ShellPageState extends State<ShellPage> {
       case LogicalKeyboardKey.arrowRight:
         final entered = focusScopeMemoryOrFirst(_contentScope);
         dsDirKeyLog('right rail -> content entered=$entered '
-            'focus=${FocusManager.instance.primaryFocus?.debugLabel}');
+            'focus=${dsFocusNodeId(FocusManager.instance.primaryFocus)}');
         return KeyEventResult.handled;
       default:
         return KeyEventResult.ignored;
@@ -638,9 +638,10 @@ class _ShellPageState extends State<ShellPage> {
     if (isWideLayout) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _contentScope.context != null) {
-          _contentScope
-            ..requestFocus()
-            ..nextFocus();
+          // 与 Rail 右进内容同口径落焦（可见候选+阅读序首项+校验）：
+          // 旧 requestFocus+nextFocus 遍历序首项可能是保活页/顶栏
+          // 图标，落焦后记忆被污染、右进内容反复落顶栏（v1.3.43 日志）
+          focusScopeMemoryOrFirst(_contentScope);
         }
       });
     }
