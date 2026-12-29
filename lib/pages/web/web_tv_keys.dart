@@ -1,5 +1,6 @@
 import 'dart:async' show unawaited;
 
+import 'package:ds_player/pages/common/focus/ds_focus_scope.dart';
 import 'package:ds_player/utils/platform_utils.dart';
 import 'package:ds_player/utils/tv_keys.dart';
 import 'package:flutter/services.dart' show KeyDownEvent, KeyEvent;
@@ -101,6 +102,10 @@ class WebTvKeyForwarder extends StatelessWidget {
     if (consumed || dir == null) return;
     if (!focusNode.hasFocus) return;
     focusNode.focusInDirection(dir);
+    // 域内无候选（已在内容区最左等边界）：通知分区边界接管跨栏
+    // （左 → 壳左导航）。页面已消费的方向键不走到这里，网页内
+    // 导航/滚动语义不变；只有页面未消费且壳内也无路时才跨栏
+    DsFocusBoundary.notifyIfAtBoundary(focusNode, dir);
   }
 
   @override
