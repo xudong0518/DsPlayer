@@ -1,4 +1,9 @@
 import 'package:ds_player/pages/common/focus/ds_focus_scope.dart';
+import 'package:ds_player/pages/common/focus/ds_focusable.dart';
+import 'package:ds_player/utils/tv_keys.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/services.dart'
+    show KeyDownEvent, KeyEvent, KeyRepeatEvent;
 import 'package:ds_player/utils/platform_utils.dart';
 import 'package:flutter/widgets.dart'
     show
@@ -7,11 +12,13 @@ import 'package:flutter/widgets.dart'
         BuildContext,
         DirectionalFocusAction,
         DirectionalFocusIntent,
+        EditableText,
         FocusManager,
         FocusNode,
         FocusScope,
         FocusScopeNode,
         Intent,
+        KeyEventResult,
         MediaQuery,
         Offset,
         Rect,
@@ -79,8 +86,76 @@ class _PageFirstFocusState extends State<PageFirstFocus> {
     super.initState();
     if (widget.escapeToOutside) {
       DsFocusBoundary.register(_scope, _escape);
+      FocusManager.instance.addEarlyKeyEventHandler(_earlyEscapeKey);
     }
     if (widget.active) _arm();
+  }
+
+  /// 边界逃逸早期拦截（2026-12-29 真机：模块 tab 横幅刷新钮只能
+  /// 下移、上不到 TabBar/AppBar）：此前逃逸挂 scope 级 Actions，
+  /// 方向键须先穿到根 Shortcuts 转 DirectionalFocusIntent 才触发，
+  /// 途中被任一祖先绑定先消费就永不逃逸（与 DsFocusable
+  /// onDirection 左移失效同类）。改早期处理器：焦点在本域内时
+  /// 方向键先域内几何移动，移动失败（已在边界）即几何逃逸；
+  /// 两者都无落点才放行原链路。仅 escapeToOutside 域（插件
+  /// 中心五 tab）启用，弹层不逃逸口径不变。
+  KeyEventResult _earlyEscapeKey(KeyEvent event) {
+    if (!mounted || !widget.active || !PlatformUtils.tvLike) {
+      return KeyEventResult.ignored;
+    }
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final dir = switch (event.logicalKey) {
+      _ when TvKeys.isUp(event.logicalKey) => TraversalDirection.up,
+      _ when TvKeys.isDown(event.logicalKey) => TraversalDirection.down,
+      _ when TvKeys.isLeft(event.logicalKey) => TraversalDirection.left,
+      _ when TvKeys.isRight(event.logicalKey) => TraversalDirection.right,
+      _ => null,
+    };
+    if (dir == null) return KeyEventResult.ignored;
+    final cur = FocusManager.instance.primaryFocus;
+    if (cur == null || !_scope.descendants.contains(cur)) {
+      return KeyEventResult.ignored;
+    }
+    // 域内项自带 onDirection（DsFocusable 早期处理器）时让它先行：
+    // 本处理器只兜底无显式方向语义的原生按钮（横幅刷新/导入等）
+    if (_hasDirectionHandler(cur)) return KeyEventResult.ignored;
+    // 输入框方向键归 ClearableTextField TV 接管早期处理器（移焦+
+    // 同行兜底），本层不抢、不误逃逸到顶栏
+    var inTextField = false;
+    cur.context?.visitAncestorElements((e) {
+      if (e.widget is EditableText) {
+        inTextField = true;
+        return false;
+      }
+      return true;
+    });
+    if (inTextField) return KeyEventResult.ignored;
+    cur.focusInDirection(dir);
+    if (!identical(cur, FocusManager.instance.primaryFocus)) {
+      return KeyEventResult.handled;
+    }
+    if (_escape(dir)) {
+      debugPrint('[DSDEBUG] pageFirstFocus escape dir=$dir '
+          'to=${FocusManager.instance.primaryFocus?.debugLabel}');
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  /// 焦点项是否 DsFocusable 且带 onDirection（其早期处理器自理）
+  bool _hasDirectionHandler(FocusNode node) {
+    var found = false;
+    node.context?.visitAncestorElements((e) {
+      if (e.widget is DsFocusable &&
+          (e.widget as DsFocusable).onDirection != null) {
+        found = true;
+        return false;
+      }
+      return true;
+    });
+    return found;
   }
 
   @override
@@ -166,7 +241,11 @@ class _PageFirstFocusState extends State<PageFirstFocus> {
           ),
       };
       if (gap < -1) continue;
-      final score = gap + cross * 1.5;
+      // 可见焦点优先：TabBar 标签/AppBar 图标等原生项焦点视觉极弱，
+      // 逃逸落上去主人看不见落点（表象「上不到顶部」）。同几何量级
+      // 优先 DsFocusable 包裹项（描边光晕可见），原生项加罚分兜底
+      final visiblePenalty = _isDsFocusableNode(n) ? 0.0 : 400.0;
+      final score = gap + cross * 1.5 + visiblePenalty;
       if (score < bestScore) {
         bestScore = score;
         best = n;
@@ -175,6 +254,18 @@ class _PageFirstFocusState extends State<PageFirstFocus> {
     if (best == null) return false;
     best.requestFocus();
     return true;
+  }
+
+  bool _isDsFocusableNode(FocusNode node) {
+    var found = false;
+    node.context?.visitAncestorElements((e) {
+      if (e.widget is DsFocusable) {
+        found = true;
+        return false;
+      }
+      return true;
+    });
+    return found;
   }
 
   Rect? _rectOf(FocusNode? node) {
@@ -188,6 +279,7 @@ class _PageFirstFocusState extends State<PageFirstFocus> {
     _armSeq++;
     if (widget.escapeToOutside) {
       DsFocusBoundary.unregister(_scope, _escape);
+      FocusManager.instance.removeEarlyKeyEventHandler(_earlyEscapeKey);
     }
     _scope.dispose();
     super.dispose();

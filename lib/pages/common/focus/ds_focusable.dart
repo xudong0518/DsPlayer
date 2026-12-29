@@ -1,12 +1,13 @@
 import 'dart:async' show unawaited;
 
+
 import 'package:ds_player/pages/common/focus/ds_focus_scope.dart';
 import 'package:ds_player/utils/app_colors.dart';
 import 'package:ds_player/utils/motion.dart';
 import 'package:ds_player/utils/platform_utils.dart';
 import 'package:ds_player/utils/tv_keys.dart';
 import 'package:flutter/services.dart'
-    show KeyDownEvent, KeyEvent, KeyUpEvent, LogicalKeyboardKey;
+    show KeyDownEvent, KeyEvent, KeyRepeatEvent, KeyUpEvent, LogicalKeyboardKey;
 import 'package:flutter/widgets.dart'
     show KeyEventResult;
 import 'package:flutter/widgets.dart'
@@ -196,9 +197,41 @@ class _DsFocusableState extends State<DsFocusable> {
 
   bool? _onDirection(TraversalDirection dir) => widget.onDirection?.call(dir);
 
+  /// 方向键早期拦截（2026-12-29 真机：我的页快捷卡右移逐格正常、
+  /// 左移不动）：onDirection 此前只挂 Actions 层，键事件要先穿过
+  /// 焦点节点到根 Shortcuts 才转 DirectionalFocusIntent，途中任一
+  /// 祖先 Shortcuts/Focus 先消费该方向（如文本编辑/滚动类绑定）
+  /// 就永远到不了本层，且方向不对称极难定位。改挂
+  /// FocusManager 早期处理器：本节点为 primaryFocus 时方向键
+  /// 第一时间到 onDirection，消费则 handled；不消费则本层直接
+  /// 几何移焦 + 边界通知（与 _DirectionalAction 同口径，不双发）。
+  /// Actions 路径保留给自动化 Actions.invoke 派发。
+  KeyEventResult _earlyDirectionKey(KeyEvent event) {
+    if (widget.onDirection == null || !_node.hasPrimaryFocus) {
+      return KeyEventResult.ignored;
+    }
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final dir = switch (event.logicalKey) {
+      _ when TvKeys.isUp(event.logicalKey) => TraversalDirection.up,
+      _ when TvKeys.isDown(event.logicalKey) => TraversalDirection.down,
+      _ when TvKeys.isLeft(event.logicalKey) => TraversalDirection.left,
+      _ when TvKeys.isRight(event.logicalKey) => TraversalDirection.right,
+      _ => null,
+    };
+    if (dir == null) return KeyEventResult.ignored;
+    if (widget.onDirection!(dir) == true) return KeyEventResult.handled;
+    final before = FocusManager.instance.primaryFocus;
+    before?.focusInDirection(dir);
+    DsFocusBoundary.notifyIfAtBoundary(before, dir);
+    return KeyEventResult.handled;
+  }
+
   @override
   void initState() {
     super.initState();
+    FocusManager.instance.addEarlyKeyEventHandler(_earlyDirectionKey);
     // 外部持有的节点同样原子化（见 _ownNode 注释）
     widget.focusNode?.descendantsAreFocusable = widget.descendantsFocusable;
     // autofocus 用首帧后强制抢焦而非 Focus(autofocus: true)：后者是
@@ -223,6 +256,7 @@ class _DsFocusableState extends State<DsFocusable> {
 
   @override
   void dispose() {
+    FocusManager.instance.removeEarlyKeyEventHandler(_earlyDirectionKey);
     _okDownAt = null;
     if (identical(_node, _ownNode)) _node.dispose();
     super.dispose();
