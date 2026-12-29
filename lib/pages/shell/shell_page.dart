@@ -343,7 +343,7 @@ class _ShellPageState extends State<ShellPage> {
 
   /// Rail 键层节点（白名单标签，DsFocusable 让行判定认此标签）
   final _railKeyNode =
-      FocusNode(canRequestFocus: false, debugLabel: 'dsRailKey');
+      dsKeyLayerNode('dsRailKey', canRequestFocus: false);
   final _contentScope = FocusScopeNode();
 
   /// Rail 项焦点节点表（nav id → 节点）：返回键从内容区回 Rail 时落
