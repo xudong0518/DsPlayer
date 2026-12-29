@@ -2,6 +2,7 @@ import 'dart:async' show unawaited;
 
 import 'package:ds_player/common/widgets/app_sheet.dart';
 import 'package:ds_player/common/widgets/confirm.dart';
+import 'package:ds_player/common/widgets/clearable_text_field.dart';
 import 'package:ds_player/services/binary_plugin/one_shot_runner.dart';
 import 'package:ds_player/services/binary_plugin/py_runtime.dart';
 import 'package:ds_player/services/py_plugin/py_worker_client.dart';
@@ -257,7 +258,7 @@ class _PyDepsSheetState extends State<_PyDepsSheet> {
           Row(
             children: [
               Expanded(
-                child: TextField(
+                child: ClearableTextField(
                   controller: _pkgCtl,
                   enabled: !_installing,
                   style: const TextStyle(fontSize: 13),
@@ -360,7 +361,7 @@ class _PyDepsSheetState extends State<_PyDepsSheet> {
             ],
           ),
           // —— 搜索过滤框（名称/版本子串，实时） ——
-          TextField(
+          ClearableTextField(
             controller: _searchCtl,
             enabled: _pkgs.isNotEmpty && !_installing,
             style: const TextStyle(fontSize: 12),
@@ -370,17 +371,8 @@ class _PyDepsSheetState extends State<_PyDepsSheet> {
               hintText: '搜索已装依赖（名称/版本）',
               prefixIcon: const Icon(Icons.search, size: 16),
               prefixIconConstraints: const BoxConstraints(minWidth: 34),
-              suffixIcon: _searchCtl.text.isEmpty
-                  ? null
-                  : IconButton(
-                      iconSize: 14,
-                      visualDensity: VisualDensity.compact,
-                      icon: const Icon(Icons.close),
-                      onPressed: () {
-                        _searchCtl.clear();
-                        setState(() {});
-                      },
-                    ),
+              // 清除钮由 ClearableTextField 统一提供（清除走
+              // onChanged('') 刷新列表，同手删空路径）
               border: const OutlineInputBorder(),
               contentPadding:
                   const EdgeInsets.symmetric(horizontal: 10, vertical: 8),

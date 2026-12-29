@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:ds_player/common/widgets/app_sheet.dart';
+import 'package:ds_player/common/widgets/clearable_text_field.dart';
 import 'package:ds_player/services/binary_plugin/binary_plugin_manager.dart';
 import 'package:ds_player/services/binary_plugin/binary_plugin_model.dart';
 import 'package:ds_player/utils/storage_pref.dart';
@@ -41,7 +42,7 @@ Future<bool> showBinaryConfigSheet(BuildContext context, BinaryPluginInfo info) 
             _roField('插件名称', info.name, hint: '不可修改'),
             _roField('插件路径', 'plugins/${info.name}', mono: true),
             _label('启动参数'),
-            TextField(
+            ClearableTextField(
               controller: paramsCtl,
               style: const TextStyle(fontSize: 13),
               decoration: InputDecoration(
@@ -67,7 +68,7 @@ Future<bool> showBinaryConfigSheet(BuildContext context, BinaryPluginInfo info) 
                 child: Row(
                   children: [
                     Expanded(
-                      child: TextField(
+                      child: ClearableTextField(
                         controller: kvRows[i].key,
                         style: const TextStyle(fontSize: 12),
                         decoration: const InputDecoration(
@@ -80,7 +81,7 @@ Future<bool> showBinaryConfigSheet(BuildContext context, BinaryPluginInfo info) 
                       child: Text('=', style: TextStyle(color: Colors.grey)),
                     ),
                     Expanded(
-                      child: TextField(
+                      child: ClearableTextField(
                         controller: kvRows[i].value,
                         style: const TextStyle(fontSize: 12),
                         decoration: const InputDecoration(
@@ -105,7 +106,7 @@ Future<bool> showBinaryConfigSheet(BuildContext context, BinaryPluginInfo info) 
             ),
             const SizedBox(height: 8),
             _label('描述'),
-            TextField(
+            ClearableTextField(
               controller: descCtl,
               minLines: 2,
               maxLines: 4,

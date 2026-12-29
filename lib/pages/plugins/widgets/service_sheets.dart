@@ -3,6 +3,7 @@ import 'dart:io' show File, Platform;
 import 'package:collection/collection.dart';
 import 'package:ds_player/common/widgets/app_sheet.dart';
 import 'package:ds_player/common/widgets/confirm.dart';
+import 'package:ds_player/common/widgets/clearable_text_field.dart';
 import 'package:ds_player/services/binary_plugin/binary_plugin_manager.dart';
 import 'package:ds_player/services/binary_plugin/binary_plugin_model.dart';
 import 'package:ds_player/services/binary_plugin/service_manager.dart';
@@ -184,7 +185,7 @@ Future<bool> showServiceFormSheet(
             // ======== 基本配置 ========
             _sectionTitle('基本配置'),
             _label('名称', required: true),
-            TextField(
+            ClearableTextField(
               controller: nameCtl,
               style: const TextStyle(fontSize: 13),
               decoration: const InputDecoration(
@@ -199,7 +200,7 @@ Future<bool> showServiceFormSheet(
             // 服务端口前置到名称下方（2026-09-17 批次 #9：排太靠后极易漏填，
             // 漏填则探活与「打开 Web」全部失效）
             _label('服务端口', optional: true),
-            TextField(
+            ClearableTextField(
               controller: healthPortCtl,
               keyboardType: TextInputType.number,
               style: const TextStyle(fontSize: 13),
@@ -257,7 +258,7 @@ Future<bool> showServiceFormSheet(
             ],
             const SizedBox(height: 12),
             _label('启动参数', required: true, hint: _paramsHint(pickedRuntime)),
-            TextField(
+            ClearableTextField(
               controller: paramsCtl,
               focusNode: nodeOf(paramsCtl),
               style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
@@ -288,7 +289,7 @@ Future<bool> showServiceFormSheet(
               ),
             const SizedBox(height: 12),
             _label('描述', optional: true),
-            TextField(
+            ClearableTextField(
               controller: descCtl,
               minLines: 1,
               maxLines: 3,
@@ -359,7 +360,7 @@ Future<bool> showServiceFormSheet(
                   child: Row(
                     children: [
                       Expanded(
-                        child: TextField(
+                        child: ClearableTextField(
                           controller: kvRows[i].key,
                           // env 框纳入焦点链（批次 #5）：聚焦后点占位符
                           // chips/SAF 按钮即填充到此，不再无脑落启动参数
@@ -376,7 +377,7 @@ Future<bool> showServiceFormSheet(
                         child: Text('=', style: TextStyle(color: Colors.grey)),
                       ),
                       Expanded(
-                        child: TextField(
+                        child: ClearableTextField(
                           controller: kvRows[i].value,
                           focusNode: nodeOf(kvRows[i].value),
                           style: const TextStyle(fontSize: 12),
@@ -681,7 +682,7 @@ Future<bool> showServiceDemoSheet(BuildContext context) async {
               ),
             const SizedBox(height: 12),
             _label('服务端口', required: true, hint: '打开网页用的端口'),
-            TextField(
+            ClearableTextField(
               controller: portCtl,
               keyboardType: TextInputType.number,
               style: const TextStyle(fontSize: 13),
@@ -935,7 +936,7 @@ Widget _monoField(
   String hint, {
   TextInputType? keyboardType,
 }) =>
-    TextField(
+    ClearableTextField(
       controller: controller,
       focusNode: focusNode,
       keyboardType: keyboardType,

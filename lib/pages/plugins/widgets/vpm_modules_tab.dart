@@ -3,6 +3,7 @@ import 'dart:io' show Platform;
 import 'package:collection/collection.dart' show IterableExtension;
 import 'package:ds_player/common/widgets/app_sheet.dart' show showAppSheet;
 import 'package:ds_player/common/widgets/confirm.dart';
+import 'package:ds_player/common/widgets/clearable_text_field.dart';
 import 'package:ds_player/pages/plugins/widgets/plugin_card.dart';
 import 'package:ds_player/pages/plugins/widgets/vpm_import_flow.dart';
 import 'package:ds_player/pages/shell/shell_page.dart' show ShellController;
@@ -232,8 +233,12 @@ class _VpmModulesTabState extends State<VpmModulesTab> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('分配配置 · ${m.displayName}'),
-        content: TextField(
+        content: ClearableTextField(
           controller: controller,
+          // 长 JSON 配置不给一键清除（误触整段丢失）；TV 自绘键盘
+          // 接管不受 clearable 影响。注：自绘键盘单次追加上限 500 字
+          // （存量文本不截断，超长追加走键盘内系统输入法解锁通道）
+          clearable: false,
           maxLines: 12,
           style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
           decoration: const InputDecoration(
