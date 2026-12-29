@@ -12,6 +12,7 @@ import 'package:ds_player/pages/shared/file_browser_content.dart';
 import 'package:ds_player/pages/shared/filter_bar.dart';
 import 'package:ds_player/pages/shared/filter_panel.dart';
 import 'package:ds_player/pages/common/focus/ds_focus_box.dart';
+import 'package:ds_player/pages/common/focus/ds_focus_scope.dart';
 import 'package:ds_player/pages/common/focus/ds_focusable.dart';
 import 'package:ds_player/common/widgets/section_header.dart';
 import 'package:ds_player/common/widgets/source_icon.dart';
@@ -66,6 +67,27 @@ class _HomePageState extends State<HomePage> {
   /// OK 误改筛选且到网格绕 10+ 键（2026-10-07 阅读助手源真机实锤）
   final FocusNode _firstCardFocus = FocusNode(debugLabel: 'homeFirstCard');
 
+  /// 分类行尾两项（布局钮/源入口）焦点节点：左右显式逐格，
+  /// 与点播顶栏同口径（几何左移无落点会被跨栏通知送回左导航）
+  final List<FocusNode> _headerNodes =
+      List.generate(2, (i) => FocusNode(debugLabel: 'homeHeader$i'));
+
+  bool? _headerDirection(int index, TraversalDirection dir) {
+    if (dir == TraversalDirection.left) {
+      if (index > 0) {
+        _headerNodes[index - 1].requestFocus();
+      } else {
+        DsFocusBoundary.notifyIfAtBoundary(_headerNodes[index], dir);
+      }
+      return true;
+    }
+    if (dir == TraversalDirection.right && index < 1) {
+      _headerNodes[index + 1].requestFocus();
+      return true;
+    }
+    return false;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -109,6 +131,9 @@ class _HomePageState extends State<HomePage> {
     ProCatalog.homeSourceModeRevision.removeListener(_onHomeModeChanged);
     _listWorker?.dispose();
     _firstCardFocus.dispose();
+    for (final n in _headerNodes) {
+      n.dispose();
+    }
     super.dispose();
   }
 
@@ -229,6 +254,8 @@ class _HomePageState extends State<HomePage> {
       return DsFocusBox(
         onActivate: _pickHomeSite,
         borderRadius: 6,
+        focusNode: _headerNodes[1],
+        onDirection: (dir) => _headerDirection(1, dir),
         child: GestureDetector(
           onTap: _pickHomeSite,
           behavior: HitTestBehavior.opaque,
@@ -306,6 +333,8 @@ class _HomePageState extends State<HomePage> {
                 DsFocusBox(
                   onActivate: _pickCardLayout,
                   borderRadius: 6,
+                  focusNode: _headerNodes[0],
+                  onDirection: (dir) => _headerDirection(0, dir),
                   child: IconButton(
                     tooltip: '布局',
                     iconSize: 18,
