@@ -23,6 +23,10 @@ class PanPlayHit {
 /// 条件不满足时界面只有源的「请到配置中心登录」一句，用户无从下手）。
 /// 播放链最终失败时由详情页取走：toast 明说原因 + 跳网盘管理。
 /// 只在最终失败时露面，源配置中心能播时不打扰。
+/// 例外（2026-12-29 主人拍板）：该家接管开关已关闭是用户主动选择，
+/// 壳子完全静默——不弹引导 toast、不跳网盘管理，只留 jar 自己的
+/// 提示（如「请到配置中心登录夸夸云盘」）；接管开但未登录/失效
+/// 引导照旧。门控收口在 [PanPlayFirst._setGuidance] 一处。
 class PanPlayGuidance {
   const PanPlayGuidance({
     required this.providerName,
@@ -79,23 +83,36 @@ class PanPlayFirst {
   /// detail 也不返回分享线路）时的最终引导：内置夸克未登录先引导
   /// 登录内置网盘（下次源给明文分享即可接管）；已登录则明说本次
   /// 拿不到分享、只能走源配置中心，不再只剩源的一句 toast。
+  /// 夸克接管开关关闭时经 [_setGuidance] 门控静默（主人 2026-12-29：
+  /// 关时只留 jar 自己的提示，壳子别弹别跳）。
   void noteShareUnresolved() {
     final account = PanStore.instance.accountOf('quark');
     if (account == null || !account.hasCredential) {
-      _setGuidance('夸克网盘',
+      _setGuidance('quark', '夸克网盘',
           '源未返回网盘分享链接，内置夸克网盘也未登录，已为你打开网盘管理');
     } else if (account.invalid) {
-      _setGuidance('夸克网盘',
+      _setGuidance('quark', '夸克网盘',
           '源未返回网盘分享链接，内置夸克网盘登录已失效，已为你打开网盘管理');
     } else {
-      _setGuidance('夸克网盘',
+      _setGuidance('quark', '夸克网盘',
           '源未返回网盘分享链接，内置网盘无从接管，请到源配置中心登录夸克云盘');
     }
     LogBus.instance.log(LogLevel.warn, 'play',
         '内置网盘无从接管 · 分享链接未到壳子手里（集地址/push 返回均无分享）');
   }
 
-  void _setGuidance(String providerName, String message) {
+  /// 引导唯一出口：该家接管开关关闭时完全静默（不留引导，详情页
+  /// 取不到即不弹壳子 toast、不跳网盘管理），并清掉先前残留引导
+  /// 防过期误跳；只记一行脱敏诊断日志。接管开（含未设置默认开）
+  /// 保持原引导行为，未登录/失效照旧引导。
+  void _setGuidance(
+      String providerKey, String providerName, String message) {
+    if (!PanStore.instance.rawTakeover(providerKey)) {
+      _guidance = null;
+      LogBus.instance.log(LogLevel.info, 'play',
+          '内置网盘引导跳过 · $providerName 接管开关已关闭，壳子不弹引导不跳网盘管理');
+      return;
+    }
     _guidance = PanPlayGuidance(
       providerName: providerName,
       message: message,
@@ -177,7 +194,8 @@ class PanPlayFirst {
     }
     // 未登录 / 接管开关关闭 / 适配未接入：原样交回源配置中心链路
     // 同时留一条引导——源那边也播不了时，详情页 toast 明说原因并
-    // 跳网盘管理，不再只剩源的「请到配置中心登录」。
+    // 跳网盘管理，不再只剩源的「请到配置中心登录」。接管开关关闭
+    // 这一支经 _setGuidance 门控静默，不弹不跳（主人 2026-12-29）。
     if (!_resolver.shouldTakeover(link)) {
       final store = PanStore.instance;
       final account = store.accountOf(link.provider.key);
@@ -191,7 +209,8 @@ class PanPlayFirst {
       } else {
         reason = '内置${link.provider.name}接管开关已关闭';
       }
-      _setGuidance(link.provider.name, '$reason，已为你打开网盘管理');
+      _setGuidance(
+          link.provider.key, link.provider.name, '$reason，已为你打开网盘管理');
       LogBus.instance.log(LogLevel.info, 'play',
           '内置网盘未接管 · ${link.provider.name} · $reason → 源配置中心');
       return null;
@@ -221,7 +240,7 @@ class PanPlayFirst {
       // 驱动未装/未启动/登录失效：留引导，源也失败时明说 + 跳网盘管理
       final msg = '$e';
       if (msg.contains('网盘驱动') || msg.contains('登录')) {
-        _setGuidance(link.provider.name,
+        _setGuidance(link.provider.key, link.provider.name,
             '内置${link.provider.name}取流失败：$msg，已为你打开网盘管理');
       }
       LogBus.instance.log(LogLevel.warn, 'play',
