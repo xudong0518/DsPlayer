@@ -31,6 +31,7 @@ import 'package:ds_player/services/player/audio_session.dart';
 import 'package:ds_player/services/profile/growth_tracker.dart';
 import 'package:ds_player/services/cast/cast_service.dart';
 import 'package:ds_player/services/pan/pan_driver_guard.dart';
+import 'package:ds_player/services/pan/quark_cookie_sync.dart';
 import 'package:ds_player/services/automation/desktop_tray.dart';
 import 'package:ds_player/services/t4/t4_client.dart';
 import 'package:ds_player/pages/detail/detail_controller.dart' show DetailArgs;
@@ -312,6 +313,11 @@ Future<void> _bootstrap() async {
   // pan-driver 是非 keepAlive 的 autoStart 服务，回前台时进程常被系统回收，
   // 仅靠冷启动自启一次做不到「随时打开软件，随时能进」。
   PanDriverGuard.install();
+  // 壳子夸克已登录时把 cookie 同步到 aowu jar 登录门文件
+  //（<filesDir>/aowu/quark.cookie），jar 点集播放不再 toast 登录；
+  // 未登录不动文件（保留 jar 配置中心原生登录）。异步不阻塞首帧，
+  // 点集播放前 PlayResolver 还会兜底校验一次。
+  unawaited(QuarkCookieSync.syncFromStore());
   // 生命周期兜底：退后台拍站点配置快照（native crash 杀进程时不丢配置）；
   // 回前台补发状态栏样式（锁屏解锁后 Android 重置状态栏外观，见 _recoverSystemBars）；
   // 后台灵动岛悬浮窗随退/回切换（岛形胶囊形态 + 后台开关开时呈现，融合篇 §七）
