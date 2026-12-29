@@ -1,5 +1,5 @@
 import 'package:ds_player/utils/json_utils.dart';
-import 'dart:convert' show jsonEncode, utf8;
+import 'dart:convert' show utf8;
 
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:ds_player/models/t4/t4.dart';
@@ -7,12 +7,14 @@ import 'package:ds_player/services/site/site_service.dart';
 import 'package:ds_player/utils/box_backup.dart';
 import 'package:ds_player/utils/history_backup.dart';
 import 'package:ds_player/utils/storage.dart';
+import 'package:ds_player/utils/text_sanitize.dart';
 import 'package:get/get.dart';
 
 /// Hive String key 上限 255：vodId 可能是超长 URL/JSON（如设置中心 action
 /// 条目），超限时降级为 sha1 摘要；读写两侧同走本函数保证一致
 String _boxKey(String siteKey, String vodId) {
-  final raw = '$siteKey:$vodId';
+  // 存量 vodId 可能带孤立代理：utf8.encode 前先消毒，否则抛 UTF-16
+  final raw = sanitizeLoneSurrogates('$siteKey:$vodId');
   return raw.length <= 255 ? raw : 'h:${sha1.convert(utf8.encode(raw))}';
 }
 
@@ -33,7 +35,9 @@ class FavoriteService extends GetxService {
     // （旧条目残留且不通知 UI，收藏清空要执行两次才生效的实锤根因）
     favorites
       ..clear()
-      ..addAll(Map<String, dynamic>.from(GStorage.favorite.toMap()))
+      // Hive 存量 Map 读回消毒（消毒上线前写入的标题/备注带孤立代理）
+      ..addAll(Map<String, dynamic>.from(
+          sanitizeDecoded(GStorage.favorite.toMap()) as Map))
       ..refresh();
   }
 
@@ -84,7 +88,7 @@ class FavoriteService extends GetxService {
   }
 
   // ignore: invalid_use_of_protected_member
-  String exportJson() => jsonEncode({'favorites': favorites.value});
+  String exportJson() => JsonUtils.encode({'favorites': favorites.value});
 
   /// 返回导入条数
   int importJson(String content) {
@@ -95,7 +99,7 @@ class FavoriteService extends GetxService {
     var count = 0;
     (json['favorites'] as Map).forEach((key, value) {
       if (value is Map) {
-        GStorage.favorite.put(key.toString(), value);
+        GStorage.favorite.put(sanitizeLoneSurrogates(key.toString()), value);
         count++;
       }
     });
@@ -135,7 +139,8 @@ class HistoryService extends GetxService {
     // 同 FavoriteService：assignAll 清空场景不可靠，显式重建+refresh
     histories
       ..clear()
-      ..addAll(Map<String, dynamic>.from(GStorage.history.toMap()))
+      ..addAll(Map<String, dynamic>.from(
+          sanitizeDecoded(GStorage.history.toMap()) as Map))
       ..refresh();
   }
 
@@ -244,9 +249,8 @@ class HistoryService extends GetxService {
 
   Map<String, dynamic>? get(String siteKey, String vodId) =>
       GStorage.history.get(_boxKey(siteKey, vodId)) is Map
-          ? Map<String, dynamic>.from(
-              GStorage.history.get(_boxKey(siteKey, vodId)) as Map,
-            )
+          ? Map<String, dynamic>.from(sanitizeDecoded(
+              GStorage.history.get(_boxKey(siteKey, vodId))) as Map)
           : null;
 
   void remove(String key) {
@@ -276,7 +280,7 @@ class HistoryService extends GetxService {
   }
 
   // ignore: invalid_use_of_protected_member
-  String exportJson() => jsonEncode({'histories': histories.value});
+  String exportJson() => JsonUtils.encode({'histories': histories.value});
 
   /// 返回导入条数
   int importJson(String content) {
@@ -287,7 +291,7 @@ class HistoryService extends GetxService {
     var count = 0;
     (json['histories'] as Map).forEach((key, value) {
       if (value is Map) {
-        GStorage.history.put(key.toString(), value);
+        GStorage.history.put(sanitizeLoneSurrogates(key.toString()), value);
         count++;
       }
     });
