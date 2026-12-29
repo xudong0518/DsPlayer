@@ -138,6 +138,24 @@ abstract final class Pref {
   static set debugTvKb(bool v) =>
       _setting.put(SettingBoxKey.debugTvKb, v);
 
+  /// 强制 TV 模式（实验室页开关）：手机上按电视遥控口径走焦点，配蓝牙
+  /// 键盘方向键/回车/Esc 验收遥控链路。与 debugTvKb 的区别：debugTvKb
+  /// 只强制 TV 键盘语义（isTvKeyboardSemantics），本开关经
+  /// [PlatformUtils.isTv] 汇口把整个设备形态判定翻成 TV（焦点视觉/壳
+  /// Rail/返回分层/界面模式 auto→横屏全跟随）。
+  ///
+  /// setter 双写 PlatformUtils 内存镜像（applyForceTvMode）使运行中
+  /// 切换即时生效；启动时由 main 在 GStorage.init 后、initFormFactor
+  /// 前回填镜像，重启同样生效。真 TV（原生判定已 true）开关无副作用；
+  /// 桌面不生效（isTv 汇口已排除，实验室页亦隐藏该行）。
+  static bool get forceTvMode =>
+      _setting.get(SettingBoxKey.forceTvMode, defaultValue: false);
+
+  static set forceTvMode(bool v) {
+    _setting.put(SettingBoxKey.forceTvMode, v);
+    PlatformUtils.applyForceTvMode(v);
+  }
+
   /// 书架常驻开关（默认开，2026-12-17 起底部导航全部常驻项默认开）：
   /// 竖屏底栏与横屏 Rail 的书架入口均随开关显隐（同 showHomeTab/
   /// showSearchTab 语义）

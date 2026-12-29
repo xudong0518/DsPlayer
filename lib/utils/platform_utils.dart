@@ -24,10 +24,29 @@ abstract final class PlatformUtils {
   @pragma("vm:platform-const")
   static final bool isDarwin = Platform.isIOS || Platform.isMacOS;
 
+  /// 原生 TV 判定结果（[initFormFactor] 写入；不含强制开关）
   static bool _isTv = false;
 
-  /// TV/盒子形态判定（main 启动时 [initFormFactor] 初始化，未完成前为
-  /// false）。判定优先级（任一命中即 TV）：
+  /// 强制 TV 模式内存镜像（Pref.forceTvMode 的运行期副本）：本类不直读
+  /// Hive——isTv 可能在 GStorage.init 前被读（早期 fatal 通道等），直读
+  /// late box 会二次炸。镜像由 main 在 GStorage.init 后回填、实验室页
+  /// 开关经 Pref setter 双写更新（定式同 filterDisplayNotifier）。
+  static bool _forceTvMode = false;
+
+  /// 原生判定是否为 TV/盒子（不含强制开关）。真 TV 上强制开关无副作用
+  /// 的判据、以及「关强制后恢复 automatic」的边界都看它。
+  static bool get isNativeTv => _isTv;
+
+  /// 强制 TV 模式开关当前值（内存镜像，持久化真值在 Pref.forceTvMode）
+  static bool get forceTvMode => _forceTvMode;
+
+  /// TV/盒子形态判定汇口：原生判定 || 强制 TV 模式（实验室页开关，
+  /// 手机上按电视遥控口径走焦点测试）。全仓只读本 getter，勿在调用点
+  /// 再散写 `|| Pref.forceTvMode`。桌面恒不吃强制开关（桌面走 tvLike
+  /// 对齐 TV，实验室页亦隐藏该行；备份恢复把 true 带到桌面也不误判）。
+  ///
+  /// 原生判定（main 启动时 [initFormFactor] 初始化，未完成前为 false），
+  /// 优先级（任一命中即 TV）：
   /// 1. 原生信号（最准）：UiModeManager.getCurrentModeType() ==
   ///    UI_MODE_TYPE_TELEVISION，经 MethodChannel 暴露（P4 落地原生实现，
   ///    缺实现时 MissingPluginException → 落信号 3 兜底）；
@@ -36,7 +55,24 @@ abstract final class PlatformUtils {
   ///    仅看信号 1 致遥控盒子拿不到焦点视觉「遥控不知道在哪」；手机/平板/
   ///    模拟器恒有 touchscreen feature 不受影响）；
   /// 3. 纯 Dart 兜底恒 false——不按屏幕尺寸判定（投屏大屏手机不能被当 TV）。
-  static bool get isTv => _isTv;
+  static bool get isTv => _isTv || (_forceTvMode && !isDesktop);
+
+  /// 应用强制 TV 模式（main 启动回填 + Pref.forceTvMode setter 双写
+  /// 共用）：更新镜像并同步焦点高亮策略，运行中切换即时生效（已构建
+  /// 页面的形态分叉靠调用方 bumpRevision 全树重建刷新，实验室页已做）。
+  static void applyForceTvMode(bool v) {
+    _forceTvMode = v;
+    _applyHighlightStrategy();
+  }
+
+  /// 焦点高亮策略唯一落点：TV（含强制）/桌面恒 alwaysTraditional
+  /// （纯键盘环境 automatic 高亮时有时无，设计稿 §四）；关强制且非真
+  /// TV、非桌面时恢复 automatic，触摸形态不被焦点劫持（红线 8）。
+  static void _applyHighlightStrategy() {
+    FocusManager.instance.highlightStrategy = (isTv || isDesktop)
+        ? FocusHighlightStrategy.alwaysTraditional
+        : FocusHighlightStrategy.automatic;
+  }
 
   /// TV 式体验形态（TV 或桌面，2026-10-08 用户拍板 PC 体验对齐 TV 版）：
   /// 焦点视觉/键位提示/控制栏时长等**交互语义**消费它；布局形态不归它
@@ -48,11 +84,15 @@ abstract final class PlatformUtils {
     if (isDesktop) {
       // 桌面对齐 TV（tvLike）：键盘导航的焦点高亮走传统策略（automatic
       // 在纯键盘环境高亮时有时无，TV 同款处理）
-      FocusManager.instance.highlightStrategy =
-          FocusHighlightStrategy.alwaysTraditional;
+      _applyHighlightStrategy();
       return;
     }
-    if (!Platform.isAndroid) return;
+    if (!Platform.isAndroid) {
+      // iOS 等无原生 TV 信号：形态只可能来自强制开关（main 已回填
+      // 镜像），高亮策略按汇口现值落一次即可
+      _applyHighlightStrategy();
+      return;
+    }
     try {
       _isTv = await const MethodChannel('com.dsplayer/kernel_plugin')
               .invokeMethod<bool>('isTvMode') ??
@@ -66,12 +106,10 @@ abstract final class PlatformUtils {
                   .invokeMethod<bool>('naturalLandscape') ??
               false;
     } catch (_) {}
-    if (_isTv) {
-      // 纯键盘环境（遥控）下 automatic 高亮时有时无（设计稿 §四）；
-      // 触摸形态保持默认 automatic，勿全局改（红线：触摸不被焦点劫持）
-      FocusManager.instance.highlightStrategy =
-          FocusHighlightStrategy.alwaysTraditional;
-    }
+    // 原生判定落定后按汇口（原生 || 强制）落高亮策略：纯键盘环境
+    // （遥控）下 automatic 高亮时有时无（设计稿 §四）；触摸形态保持
+    // automatic，勿全局改（红线：触摸不被焦点劫持）
+    _applyHighlightStrategy();
   }
 
   static bool _isLandscapePanel = false;

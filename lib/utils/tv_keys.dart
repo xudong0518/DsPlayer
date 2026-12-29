@@ -49,6 +49,51 @@ abstract final class TvKeys {
     LogicalKeyboardKey.mediaRewind,
   };
 
+  /// 换台键：KEYCODE_CHANNEL_UP(166)/DOWN(167)（带数字键的电视遥控常见；
+  /// 直播=上一/下一台，点播=上一/下一集）
+  static final Set<LogicalKeyboardKey> channelUp = {
+    LogicalKeyboardKey.channelUp,
+  };
+  static final Set<LogicalKeyboardKey> channelDown = {
+    LogicalKeyboardKey.channelDown,
+  };
+
+  /// 媒体下一/上一曲：KEYCODE_MEDIA_NEXT(87)/PREVIOUS(88)，语义同换台键
+  static final Set<LogicalKeyboardKey> mediaNext = {
+    LogicalKeyboardKey.mediaTrackNext,
+  };
+  static final Set<LogicalKeyboardKey> mediaPrevious = {
+    LogicalKeyboardKey.mediaTrackPrevious,
+  };
+
+  /// 数字键（主键盘 digit0-9 + 小键盘 numpad0-9）：直播数字选台用。
+  /// 全仓此前无数字键占用（2026-12-29 核对），与其它功能无冲突
+  static const Map<LogicalKeyboardKey, int> _digits = {
+    LogicalKeyboardKey.digit0: 0,
+    LogicalKeyboardKey.digit1: 1,
+    LogicalKeyboardKey.digit2: 2,
+    LogicalKeyboardKey.digit3: 3,
+    LogicalKeyboardKey.digit4: 4,
+    LogicalKeyboardKey.digit5: 5,
+    LogicalKeyboardKey.digit6: 6,
+    LogicalKeyboardKey.digit7: 7,
+    LogicalKeyboardKey.digit8: 8,
+    LogicalKeyboardKey.digit9: 9,
+    LogicalKeyboardKey.numpad0: 0,
+    LogicalKeyboardKey.numpad1: 1,
+    LogicalKeyboardKey.numpad2: 2,
+    LogicalKeyboardKey.numpad3: 3,
+    LogicalKeyboardKey.numpad4: 4,
+    LogicalKeyboardKey.numpad5: 5,
+    LogicalKeyboardKey.numpad6: 6,
+    LogicalKeyboardKey.numpad7: 7,
+    LogicalKeyboardKey.numpad8: 8,
+    LogicalKeyboardKey.numpad9: 9,
+  };
+
+  /// 数字键 → 0-9；非数字键返回 null
+  static int? digitOf(LogicalKeyboardKey k) => _digits[k];
+
   static bool isOk(LogicalKeyboardKey k) => ok.contains(k);
   static bool isBack(LogicalKeyboardKey k) => back.contains(k);
   static bool isMenu(LogicalKeyboardKey k) => menu.contains(k);
@@ -59,6 +104,11 @@ abstract final class TvKeys {
   static bool isPlayPause(LogicalKeyboardKey k) => playPause.contains(k);
   static bool isFastForward(LogicalKeyboardKey k) => fastForward.contains(k);
   static bool isRewind(LogicalKeyboardKey k) => rewind.contains(k);
+  static bool isChannelUp(LogicalKeyboardKey k) => channelUp.contains(k);
+  static bool isChannelDown(LogicalKeyboardKey k) => channelDown.contains(k);
+  static bool isMediaNext(LogicalKeyboardKey k) => mediaNext.contains(k);
+  static bool isMediaPrevious(LogicalKeyboardKey k) =>
+      mediaPrevious.contains(k);
 }
 
 /// 遥控长按连续进退计时器（设计稿 §七 坑 2）：Flutter 的 KeyRepeatEvent
