@@ -305,10 +305,17 @@ cd ext/plugin_mpv && ./gradlew assembleRelease   # MPV 内核插件 APK（独立
 - **全仓禁用 `Get.forceAppUpdate()`**：它的实现是 `engine.performReassemble()` =
   hot-reload 级全树无差别重建，低端设备上应用主题时主线程阻塞超 5 秒直接 ANR 闪退。
   一律用 `Get.appUpdate()`（普通 setState 级）。同理警惕 `performReassemble`。
-- **双文件/输入控件焦点纪律**：输入框一律 `ClearableTextField`、滑块一律 `TvSlider`
-  （全局 `TvArrowEscape` 层 + 控件接管层已系统性根治「焦点被困死」）。
-  **新代码禁止自写 onKeyEvent 方向拦截做焦点逃离**。裸 `TextField`/`Slider` 由
-  `test/tv_focus_guard_test.dart` 静态守卫当场拦红。
+- **双文件/输入控件焦点纪律**：输入框一律 `ClearableTextField`、滑块一律 `TvSlider`。
+  焦点逃离的真实机制（无全局逃逸层，勿再虚标）：`DsFocusable` 的
+  `DirectionalFocusIntent` Action（`onDirection` 未消费时回落 SDK 几何移动）+
+  控件接管层——`ClearableTextField` 在 TV 键盘语义下 readOnly 抑制 IME、OK 弹
+  自绘键盘、上下键转焦点遍历，`TvSlider` 上下键转焦点移动、左右键调值；接管
+  gate 统一 `isTvKeyboardSemantics`（`PlatformUtils.isTv || Pref.debugTvKb`，
+  `isTv` 汇口含实验室「强制 TV 模式」`Pref.forceTvMode`，手机可配蓝牙键盘
+  验收遥控链路；返回列表恢复原焦点用 `lib/pages/common/focus/focus_memory.dart`
+  的 `FocusMemory`）。**新代码禁止自写 onKeyEvent 方向拦截做焦点逃离**。
+  裸 `TextField`/`TextFormField`/`Slider` 由 `test/tv_focus_guard_test.dart`
+  静态守卫拦红（存量 17 处白名单计数棘轮，只许减不许增，修掉须同步下调登记）。
 - **按钮视觉纪律**：通栏/成对拉伸按钮不许用全局 32 基线（PC 宽度下比例失调）。
   页面级通栏/成对 CTA 一律 `Ds.ctaButton()`（44 高）；小卡内密集场景用
   `Ds.cardButton()`（40）。**成对按钮行两侧必须同高**。
