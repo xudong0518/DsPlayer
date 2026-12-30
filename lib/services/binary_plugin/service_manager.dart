@@ -12,6 +12,7 @@ import 'package:ds_player/services/binary_plugin/binary_plugin_model.dart';
 import 'package:ds_player/services/binary_plugin/node_fuse_bypass.dart';
 import 'package:ds_player/services/infra/port_reaper.dart'
     show PortReaper;
+import 'package:ds_player/services/log/log_bus.dart' show LogBus;
 import 'package:ds_player/services/log/log_record.dart';
 import 'package:ds_player/services/binary_plugin/service_model.dart';
 import 'package:ds_player/services/qjs_plugin/qjs_plugin_manager.dart'
@@ -1112,11 +1113,11 @@ abstract final class ServiceManager {
       NodeFuseBypass.rewritePlan(plan, roots);
 
   static void _log(_ServiceHandle h, String line) {
-    final clean = line.trimRight();
+    // 剥 ANSI 色码（插件带色输出污染日志/导出，2026-12-30 日志审计）
+    final clean = LogBus.stripAnsi(line).trimRight();
     if (clean.isEmpty) return;
-    // 镜像到 logcat（真机排查服务进程 stdout/stderr 的取证口；id 取前 8 位可读）
-    debugPrint(
-        '[SVC:${h.id.substring(0, h.id.length < 8 ? h.id.length : 8)}] $clean');
+    // 镜像到 logcat（真机排查取证口；完整服务 id，截断看不出是哪个服务）
+    debugPrint('[SVC:${h.id}] $clean');
     final ts = LogRecord.formatTime(DateTime.now());
     h.logs.addFirst('$ts $clean');
     while (h.logs.length > 500) {
