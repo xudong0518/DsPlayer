@@ -6,6 +6,8 @@ import 'package:ds_player/common/widgets/paged.dart';
 import 'package:ds_player/pages/shared/vod_entry.dart';
 import 'package:ds_player/app/catalog.dart' show ProCatalog;
 import 'package:ds_player/router/app_pages.dart';
+import 'package:ds_player/services/jar_plugin/jar_spider_client.dart'
+    show JarHomeCache;
 import 'package:ds_player/services/site/site_service.dart';
 import 'package:ds_player/services/t4/t4_client.dart';
 import 'package:ds_player/utils/storage_pref.dart' show Pref;
@@ -90,6 +92,9 @@ class HomeController extends PagedController<T4Vod>
   /// 错误卡「重试」/ 用户显式刷新：复位自愈计数后重载。
   Future<void> retry() async {
     resetBootHeal();
+    // 显式刷新 = jar home 缓存失效重拉（TTL 内切回秒开，手动刷新拿新数据）
+    final site = SiteController.to.homeSite;
+    if (site != null && site.isJar) JarHomeCache.invalidate(site.key);
     await reload();
   }
 
@@ -177,9 +182,12 @@ class HomeController extends PagedController<T4Vod>
     // 原 3s×2=6s 窗口不够——自愈耗尽后永久空态（用户实锤：首页空而点播页
     // 正常，因后者用 3/6/12s）。对齐点播页：3/6/12s 退避（总 21s），
     // 「成功但全空」与异常同权，成功即复位计数。
+    // Web 源无协议层、home 短路回空是设计结果（内容区让位 WebPane）：
+    // 空不是冷启动未就绪，跳过自愈退避白跑 3/6/12s（2026-12-30 日志审计）
     final emptyBoot = selectedCat.value == null &&
         list.isEmpty &&
-        classes.isEmpty;
+        classes.isEmpty &&
+        !(SiteController.to.homeSite?.isWeb ?? false);
     if (!emptyBoot) {
       resetBootHeal();
       return;
@@ -202,6 +210,8 @@ class HomeController extends PagedController<T4Vod>
   /// 最自然的恢复入口。仅「彻底空」（推荐流 + 无分类无列表）时补拉，重置
   /// 自愈计数给满 3/6/12s 窗口（tab 切换是用户驱动，无重试风暴风险）。
   Future<void> ensureOnShow() async {
+    // Web 源空是设计结果，切 tab 不补拉（同 reload 自愈门）
+    if (SiteController.to.homeSite?.isWeb ?? false) return;
     if (selectedCat.value != null || list.isNotEmpty || classes.isNotEmpty) {
       return;
     }
