@@ -1,0 +1,110 @@
+# 安卓 self-hosted 试构建：跑在主人云机 runner（muse-cloud）上，验证本地工具链。
+# 与 android.yml 同参（keystore 注入三级优先、混淆、arm64 单包、artifact 命名），
+# 差异仅三处：runs-on self-hosted、不装 setup actions（用 ~/workspace/toolchain
+# 本地 Flutter 3.47.2/JDK24/Android SDK）、内存保护（云机 7.8G，仓库
+# gradle.properties 钉 -Xmx8G 必须压低，否则 OOM）。
+# 试跑通过前不替代 android.yml；正式发版仍走 release.yml。
+# build/symbols 只留在 runner，绝不进 artifact（RELEASE.md 铁律）。
+name: Android self-hosted 试构建
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: android-selfhosted-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Gradle 客户端堆（daemon 堆在 gradle.properties 里另行压低）
+  GRADLE_OPTS: -Xmx1g -Dorg.gradle.daemon=false
+
+jobs:
+  android:
+    runs-on: self-hosted
+    timeout-minutes: 90 # 云机 CPU/内存弱于托管，首次构建含依赖下载，给足
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 本地工具链自检（Flutter/JDK/Android SDK 版本对齐 android.yml）
+        run: |
+          source "$HOME/workspace/toolchain/env.sh"
+          flutter --version
+          java -version
+          ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools"
+          free -h; df -h .
+
+      - name: flutter pub get
+        run: |
+          source "$HOME/workspace/toolchain/env.sh"
+          flutter pub get
+
+      - name: 解析版本（与 android.yml 同口径读 pubspec）
+        id: ver
+        run: |
+          ver="$(sed -nE 's/^version:[[:space:]]*([0-9][0-9.]*)\+.*/\1/p' pubspec.yaml | head -1)"
+          if [ -z "$ver" ]; then echo "::error::无法从 pubspec.yaml 解析 version"; exit 1; fi
+          echo "ver=$ver" >> "$GITHUB_OUTPUT"
+
+      - name: 注入 debug keystore（与 android.yml 完全一致：Secret > 仓库固定测试 keystore > 随机生成）
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
+        run: |
+          source "$HOME/workspace/toolchain/env.sh"
+          mkdir -p ~/.android
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+          elif [ -f android/debug.keystore ]; then
+            echo "用仓库内固定测试 keystore（android/debug.keystore，签名固定可覆盖安装；正式发版配 Secret 后自动优先）"
+            cp android/debug.keystore ~/.android/debug.keystore
+          else
+            echo "::warning::缺 Secret ANDROID_DEBUG_KEYSTORE_B64 且仓库无固定测试 keystore，生成一次性测试 debug keystore（签名与存量版本不一致，仅供测试，不可覆盖升级）"
+            keytool -genkeypair -v -keystore ~/.android/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          xdg="${XDG_CONFIG_HOME:-$HOME/.config}"
+          mkdir -p "$xdg/.android"
+          cp ~/.android/debug.keystore "$xdg/.android/debug.keystore"
+          if [ -n "$ANDROID_USER_HOME" ] && [ "$ANDROID_USER_HOME" != "$HOME/.android" ] \
+             && [ "$ANDROID_USER_HOME" != "$xdg/.android" ]; then
+            mkdir -p "$ANDROID_USER_HOME"
+            cp ~/.android/debug.keystore "$ANDROID_USER_HOME/debug.keystore"
+          fi
+          keytool -list -v -keystore ~/.android/debug.keystore -storepass android 2>/dev/null \
+            | grep -E "Alias name|SHA256:" | head -4
+
+      - name: 放开 Gradle 离线开关 + 内存保护（仅改 CI 工作区不入库）
+        run: |
+          sed -i 's/^org.gradle.offline=true/org.gradle.offline=false/' android/gradle.properties
+          # 云机内存 7.8G：仓库钉 -Xmx8G/-XX:MaxMetaspaceSize=4G 必 OOM，压到 2g/512m
+          sed -i 's/^org.gradle.jvmargs=.*/org.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=512m -XX:ReservedCodeCacheSize=256m/' android/gradle.properties
+          # 并行 worker 限 2，防多模块同时吃内存
+          grep -q '^org.gradle.workers.max=' android/gradle.properties \
+            && sed -i 's/^org.gradle.workers.max=.*/org.gradle.workers.max=2/' android/gradle.properties \
+            || echo 'org.gradle.workers.max=2' >> android/gradle.properties
+          grep -E 'offline|jvmargs|workers' android/gradle.properties
+
+      - name: 构建本体 APK（仅 arm64-v8a，与 android.yml 同参混淆）
+        run: |
+          source "$HOME/workspace/toolchain/env.sh"
+          flutter build apk --release --target-platform android-arm64 --obfuscate --split-debug-info=build/symbols --no-pub
+
+      - name: 签名自证（产物证书须与注入 keystore 同指纹，否则覆盖升级会断）
+        run: |
+          source "$HOME/workspace/toolchain/env.sh"
+          apksigner="$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
+          "$apksigner" verify --print-certs build/app/outputs/flutter-apk/app-release.apk \
+            | grep -E "SHA-256 digest" | head -2
+
+      - name: 收集产物（命名同 android.yml 的 arm64 包，加 selfhosted 后缀区分来源）
+        run: |
+          mkdir -p pack/dist
+          cp build/app/outputs/flutter-apk/app-release.apk "pack/dist/DsPlayer-${{ steps.ver.outputs.ver }}-arm64-selfhosted.apk"
+          ls -l pack/dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DsPlayer-${{ steps.ver.outputs.ver }}-arm64-selfhosted
+          path: pack/dist/DsPlayer-${{ steps.ver.outputs.ver }}-arm64-selfhosted.apk
+          if-no-files-found: error
