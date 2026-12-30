@@ -2,6 +2,9 @@ import 'package:ds_player/common/density.dart';
 import 'package:ds_player/models/t4/t4.dart';
 import 'package:ds_player/common/widgets/app_sheet.dart';
 import 'package:ds_player/pages/shared/site_actions_sheet.dart';
+import 'package:ds_player/pages/shared/site_picker_logic.dart';
+
+export 'package:ds_player/pages/shared/site_picker_logic.dart';
 import 'package:ds_player/pages/common/focus/ds_focus_box.dart';
 import 'package:ds_player/pages/common/focus/ds_focusable.dart';
 import 'package:ds_player/common/widgets/pill_button.dart';
@@ -11,43 +14,17 @@ import 'package:ds_player/services/site/site_service.dart';
 import 'package:ds_player/services/automation/ui_actions.dart';
 import 'package:ds_player/utils/app_background.dart';
 import 'package:ds_player/utils/site_family.dart';
+import 'package:ds_player/utils/platform_utils.dart';
 import 'package:ds_player/utils/storage_pref.dart';
 // material_ui fork 的 Theme 是独立 InheritedWidget：flutter/material 的
 // Theme.of 拿不到主题会回落 M3 默认紫，主题相关组件必须走 material_ui
 import 'package:material_ui/material_ui.dart';
 // ScrollCacheExtent（3.47 新 cache API）经 rendering 层导出，widgets 未转发
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
+import 'package:flutter/widgets.dart' show FocusNode, TraversalDirection;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 import 'package:ds_player/common/widgets/clearable_text_field.dart';
-
-/// 布局族（右上按钮循环切换，持久化为该字符串）：
-/// list=列表行 / grid=3列网格 / compact=4列紧凑 / icons=5列纯图标
-const List<String> kSitePickerLayouts = ['list', 'grid', 'compact', 'icons'];
-
-/// 打开弹层自动定位当前源（2026-10-04 用户反馈：选中的源排得靠后时每次
-/// 都要手动滚动找）：布局 → 单项主轴步长（px）。与 build 中各布局的
-/// delegate 常量一一对应——list 行高 44 + 分隔 4；grid 3列/间距8/比例0.98、
-/// compact 4列/间距8/比例1.1、icons 5列/间距6/比例1.0（单元宽 = 内容宽
-/// 反推，内容宽 = 屏宽 - 弹层左右各 16 边距）。改 delegate 必须同步这里。
-double sitePickerItemStride(String layout, double contentWidth) =>
-    switch (layout) {
-      'grid' => (contentWidth - 16) / 3 / 0.98 + 8,
-      'compact' => (contentWidth - 24) / 4 / 1.1 + 8,
-      'icons' => (contentWidth - 24) / 5 / 1.0 + 6,
-      _ => 48.0,
-    };
-
-/// 布局每行项数（网格族 = crossAxisCount；列表 = 1）：定位偏移 = 行号 ×
-/// 行步长——2026-10-17 根修（用户实锤「只有列表布局定位稳」：原实现
-/// `idx * stride` 把网格列当成长列表，偏移过冲列数倍）。改 delegate
-/// 的 crossAxisCount 必须同步这里（site_picker_tag_test 对账）。
-int sitePickerPerRowOf(String layout) => switch (layout) {
-      'grid' => 3,
-      'compact' => 4,
-      'icons' => 5,
-      _ => 1,
-    };
 
 /// 站源选择弹层（docs/ui/UI-DESIGN.md §一.2）：
 /// 搜索框 + 名称 tag 过滤（自动提取源名中的 [xx] 标签）+ 当前源高亮
@@ -134,6 +111,17 @@ class _SitePickerSheetState extends State<_SitePickerSheet>
   // 重新开始（不同布局步长不同，恢复旧偏移无意义）
   final ScrollController _listCtrl = ScrollController();
   bool _locatedCurrent = false;
+  // 显式节点链（序号 → 节点，位置语义：过滤/布局切换后同序号复用）；
+  // tag chip 节点供列表首行按上回 chips、chips 按下进列表
+  final Map<int, FocusNode> _itemNodes = {};
+  final Map<String, FocusNode> _chipNodes = {};
+  bool _didInitialFocus = false;
+  FocusNode _itemNodeOf(int i) =>
+      _itemNodes.putIfAbsent(i, () => FocusNode(debugLabel: 'sitePickItem'));
+  FocusNode _chipNodeOf(String tag) => _chipNodes.putIfAbsent(
+        tag,
+        () => FocusNode(debugLabel: 'sitePickChip'),
+      );
   late final TextEditingController _searchCtrl;
 
   @override
@@ -149,6 +137,7 @@ class _SitePickerSheetState extends State<_SitePickerSheet>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _locateCurrent();
       _scrollTagToSelected();
+      _focusCurrentInitially();
     });
     // 真机自动化：弹层内部控件按 id 注册（布局循环/打开面板/刷新/全部标签/固定家族 tag）
     // + 全量源条目 site.pick.<key>（tap 语义与搜索/tag 过滤无关，全量注册）
@@ -169,6 +158,12 @@ class _SitePickerSheetState extends State<_SitePickerSheet>
     _refreshSpin.dispose();
     _tagChipsController.dispose();
     _listCtrl.dispose();
+    for (final n in _itemNodes.values) {
+      n.dispose();
+    }
+    for (final n in _chipNodes.values) {
+      n.dispose();
+    }
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -199,6 +194,85 @@ class _SitePickerSheetState extends State<_SitePickerSheet>
         pos.maxScrollExtent,
       ),
     );
+  }
+
+  /// 当前项在过滤列表中的序号（无当前/被滤掉返回 -1）
+  int _currentIndex() {
+    final currentKey =
+        widget.currentSiteKey ?? SiteController.to.current.value?.key;
+    if (currentKey == null) return -1;
+    return _filtered(_scopedSites()).indexWhere((s) => s.key == currentKey);
+  }
+
+  /// 打开首焦落当前使用项（TV 形态）：此前首焦在搜索/chips、当前项仅
+  /// 描边，按下几何落点与当前项无关（跳远实锤）。定位滚动后节点可能
+  /// 下一帧才构建，逐帧重试至多 10 帧；触摸形态不抢焦（不弹键盘）。
+  void _focusCurrentInitially() {
+    if (_didInitialFocus || !mounted || !PlatformUtils.tvLike) return;
+    _didInitialFocus = true;
+    final idx = _currentIndex();
+    _focusItem(idx >= 0 ? idx : 0, retries: 10);
+  }
+
+  /// 显式聚焦第 [index] 项：节点未构建（目标在视口外）先按行步长把
+  /// 列表滚到该行再逐帧重试请求焦点；已构建直接请求（获焦滚入视野
+  /// 由 DsFocusable 自带 ensureVisible 兜底）。
+  void _focusItem(int index, {int retries = 6}) {
+    if (!mounted || index < 0) return;
+    final node = _itemNodeOf(index);
+    if (node.context != null && node.canRequestFocus) {
+      node.requestFocus();
+      return;
+    }
+    if (_listCtrl.hasClients) {
+      final pos = _listCtrl.position;
+      final stride = sitePickerItemStride(
+        _layout,
+        MediaQuery.sizeOf(context).width - 32,
+      );
+      final row = index ~/ sitePickerPerRowOf(_layout);
+      _listCtrl.jumpTo(
+        (row * stride - (pos.viewportDimension - stride) / 2).clamp(
+          0.0,
+          pos.maxScrollExtent,
+        ),
+      );
+    }
+    if (retries <= 0) return;
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _focusItem(index, retries: retries - 1),
+    );
+  }
+
+  /// 列表项方向键：按序号相邻移动（上下相邻行、网格左右逐格）；
+  /// 首行按上回选中 chip，末行按下停住消费，列表左右走几何。
+  bool? _onItemDirection(int index, int count, TraversalDirection dir) {
+    final target = sitePickerFocusTarget(
+      index,
+      dir,
+      perRow: sitePickerPerRowOf(_layout),
+      count: count,
+    );
+    if (target == null) return null;
+    if (target == -2) return true;
+    if (target == -1) {
+      final tag = _tag.isEmpty ? '全部' : _tag;
+      final node =
+          _chipNodes[tag] ??
+          (_chipNodes.isEmpty ? null : _chipNodes.values.first);
+      if (node != null && node.canRequestFocus) node.requestFocus();
+      return true;
+    }
+    _focusItem(target);
+    return true;
+  }
+
+  /// chips/刷新/布局钮按下进列表：落当前项（被滤掉落首项），不走几何
+  /// （缓存行截胡同根因）。返回 true 已消费。
+  bool _focusListFromTop() {
+    final idx = _currentIndex();
+    _focusItem(idx >= 0 ? idx : 0);
+    return true;
   }
 
   /// 打开首帧把记忆的当前 tag chip 滚进视口（用户诉求：至少可视区域
@@ -581,6 +655,9 @@ class _SitePickerSheetState extends State<_SitePickerSheet>
                 // + 描边光晕 + OK 激活，触摸 onPressed 不变）
                 DsFocusBox(
                   borderRadius: 10,
+                  onDirection: (dir) => dir == TraversalDirection.down
+                      ? _focusListFromTop()
+                      : null,
                   onActivate: _refreshing ? null : _doRefresh,
                   child: IconButton(
                     tooltip: '刷新源列表',
@@ -598,6 +675,9 @@ class _SitePickerSheetState extends State<_SitePickerSheet>
                 ),
                 DsFocusBox(
                   borderRadius: 10,
+                  onDirection: (dir) => dir == TraversalDirection.down
+                      ? _focusListFromTop()
+                      : null,
                   onActivate: _openLayoutPicker,
                   child: IconButton(
                     tooltip: '布局',
@@ -639,6 +719,11 @@ class _SitePickerSheetState extends State<_SitePickerSheet>
                             tag,
                             key: _tagKeyOf(tag),
                             selected: selected,
+                            focusNode: _chipNodeOf(tag),
+                            onDirection: (dir) =>
+                                dir == TraversalDirection.down
+                                ? _focusListFromTop()
+                                : null,
                             onTap: () => _selectTag(tag),
                           ),
                         );
@@ -647,7 +732,13 @@ class _SitePickerSheetState extends State<_SitePickerSheet>
                   ),
                   SizedBox(
                     width: 28,
-                    child: IconButton(
+                    child: DsFocusBox(
+                      borderRadius: 8,
+                      onActivate: _showTagSheet,
+                      onDirection: (dir) => dir == TraversalDirection.down
+                          ? _focusListFromTop()
+                          : null,
+                      child: IconButton(
                       tooltip: '全部标签',
                       iconSize: 15,
                       color: cs.onSurfaceVariant,
@@ -658,6 +749,7 @@ class _SitePickerSheetState extends State<_SitePickerSheet>
                       padding: EdgeInsets.zero,
                       icon: const Icon(Icons.expand_more),
                       onPressed: _showTagSheet,
+                      ),
                     ),
                   ),
                 ],
@@ -722,6 +814,8 @@ class _SitePickerSheetState extends State<_SitePickerSheet>
                       context,
                       sites[i],
                       currentKey == sites[i].key,
+                      i,
+                      sites.length,
                     ),
                   ),
                   'compact' => GridView.builder(
@@ -739,6 +833,8 @@ class _SitePickerSheetState extends State<_SitePickerSheet>
                       context,
                       sites[i],
                       currentKey == sites[i].key,
+                      i,
+                      sites.length,
                     ),
                   ),
                   'icons' => GridView.builder(
@@ -756,6 +852,8 @@ class _SitePickerSheetState extends State<_SitePickerSheet>
                       context,
                       sites[i],
                       currentKey == sites[i].key,
+                      i,
+                      sites.length,
                     ),
                   ),
                   _ => ListView.separated(
@@ -769,6 +867,9 @@ class _SitePickerSheetState extends State<_SitePickerSheet>
                       return DsFocusable(
                         showBadge: false,
                         borderRadius: 12,
+                        focusNode: _itemNodeOf(i),
+                        onDirection: (dir) =>
+                            _onItemDirection(i, sites.length, dir),
                         onActivate: () => _pick(s),
                         onMenu: () => showSiteActionsSheet(context, s),
                         onLongPressActivate: () =>
@@ -851,12 +952,20 @@ class _SitePickerSheetState extends State<_SitePickerSheet>
     );
   }
 
-  Widget _gridItem(BuildContext context, T4Site s, bool isCurrent) {
+  Widget _gridItem(
+    BuildContext context,
+    T4Site s,
+    bool isCurrent,
+    int index,
+    int count,
+  ) {
     final cs = Theme.of(context).colorScheme;
     // TV：网格项（DsFocusable 焦点视觉 + OK 换源）
     return DsFocusable(
       showBadge: false,
       borderRadius: 12,
+      focusNode: _itemNodeOf(index),
+      onDirection: (dir) => _onItemDirection(index, count, dir),
       onActivate: () => _pick(s),
       onMenu: () => showSiteActionsSheet(context, s),
       onLongPressActivate: () => showSiteActionsSheet(context, s),
@@ -930,12 +1039,20 @@ class _SitePickerSheetState extends State<_SitePickerSheet>
   }
 
   /// 紧凑 4 列：34 方形圆角小图标 + 单行小字名（当前源描边 + 角标同网格）
-  Widget _compactItem(BuildContext context, T4Site s, bool isCurrent) {
+  Widget _compactItem(
+    BuildContext context,
+    T4Site s,
+    bool isCurrent,
+    int index,
+    int count,
+  ) {
     final cs = Theme.of(context).colorScheme;
     // TV：紧凑项（DsFocusable 焦点视觉 + OK 换源）
     return DsFocusable(
       showBadge: false,
       borderRadius: 10,
+      focusNode: _itemNodeOf(index),
+      onDirection: (dir) => _onItemDirection(index, count, dir),
       onActivate: () => _pick(s),
       onMenu: () => showSiteActionsSheet(context, s),
       onLongPressActivate: () => showSiteActionsSheet(context, s),
@@ -1008,12 +1125,20 @@ class _SitePickerSheetState extends State<_SitePickerSheet>
 
   /// 纯图标 5 列：42 圆形图标无文字（最快视觉扫描），长按 Tooltip 显名；
   /// 当前源右上角标
-  Widget _iconItem(BuildContext context, T4Site s, bool isCurrent) {
+  Widget _iconItem(
+    BuildContext context,
+    T4Site s,
+    bool isCurrent,
+    int index,
+    int count,
+  ) {
     final cs = Theme.of(context).colorScheme;
     // TV：图标项（DsFocusable 焦点视觉 + OK 换源）
     return DsFocusable(
       showBadge: false,
       borderRadius: 21,
+      focusNode: _itemNodeOf(index),
+      onDirection: (dir) => _onItemDirection(index, count, dir),
       onActivate: () => _pick(s),
       onMenu: () => showSiteActionsSheet(context, s),
       onLongPressActivate: () => showSiteActionsSheet(context, s),
