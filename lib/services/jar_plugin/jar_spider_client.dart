@@ -60,9 +60,22 @@ class JarSpiderClient {
   bool get supported => _androidOverride ?? Platform.isAndroid;
 
   /// 首页：home(filter) + homeVod，list 为空时用 homeVod 补（与 QJS 同构）。
+  /// 结果进程内缓存 TTL 5 分钟（[JarHomeCache]，对齐 HomeSiteFeed/py
+  /// home 缓存）：jar home 源端串行两段网络约 4-6s，切走切回不再全量
+  /// 重拉；显式刷新经 [JarHomeCache.invalidate] 失效（2026-12-30 日志审计）。
   Future<({List<T4Category> classes, Map<String, List<T4FilterGroup>> filters,
           List<T4Vod> list})>
       home() async {
+    final cached = JarHomeCache.get(site);
+    if (cached != null) return cached;
+    final res = await _homeInner();
+    JarHomeCache.put(site, res);
+    return res;
+  }
+
+  Future<({List<T4Category> classes, Map<String, List<T4FilterGroup>> filters,
+          List<T4Vod> list})>
+      _homeInner() async {
     final homeJson = await _invokeMap('home', const ['1']);
     final classes = (homeJson?['class'] as List? ?? [])
         .map((e) => T4Category.fromJson(Map<String, dynamic>.from(e as Map)))
@@ -375,4 +388,77 @@ class JarSpiderClient {
     if (limit != null && limit > 0 && total != null) return pg * limit < total;
     return true;
   }
+}
+
+/// jar home 结果缓存（进程内，TTL 5 分钟）。
+///
+/// 键 = 源 key+api+ext+spider：同 key 源改配置（换 jar 包/改 ext）自然
+/// 不命中旧结果。只缓存非空结果——空结果是冷启动未就绪信号，缓存它
+/// 会让自愈重试恒命中空、空态固化。命中返回可增长拷贝（调用方把
+/// classes/list 直接赋进 RxList 并 clear/add，原样返回会污染缓存）。
+abstract final class JarHomeCache {
+  static const ttl = Duration(minutes: 5);
+  static const _maxEntries = 16;
+
+  static final Map<
+      String,
+      ({
+        List<T4Category> classes,
+        Map<String, List<T4FilterGroup>> filters,
+        List<T4Vod> list,
+        DateTime at,
+      })> _store = {};
+
+  static String keyOf(T4Site site) =>
+      '${site.key}\x1f${site.api}\x1f${site.ext}\x1f${site.spider}';
+
+  /// 命中返回拷贝，未命中/过期返回 null。[now] 供单测注入时钟。
+  static ({List<T4Category> classes, Map<String, List<T4FilterGroup>> filters, List<T4Vod> list})?
+      get(T4Site site, {DateTime? now}) {
+    final k = keyOf(site);
+    final e = _store[k];
+    if (e == null) return null;
+    if ((now ?? DateTime.now()).difference(e.at) >= ttl) {
+      _store.remove(k);
+      return null;
+    }
+    return (
+      classes: List<T4Category>.of(e.classes),
+      filters: {
+        for (final en in e.filters.entries)
+          en.key: List<T4FilterGroup>.of(en.value),
+      },
+      list: List<T4Vod>.of(e.list),
+    );
+  }
+
+  static void put(
+    T4Site site,
+    ({List<T4Category> classes, Map<String, List<T4FilterGroup>> filters, List<T4Vod> list}) res, {
+    DateTime? now,
+  }) {
+    if (res.classes.isEmpty && res.list.isEmpty) return; // 空不缓存（见类注释）
+    final k = keyOf(site);
+    _store.remove(k);
+    _store[k] = (
+      classes: List<T4Category>.of(res.classes),
+      filters: {
+        for (final en in res.filters.entries)
+          en.key: List<T4FilterGroup>.of(en.value),
+      },
+      list: List<T4Vod>.of(res.list),
+      at: now ?? DateTime.now(),
+    );
+    while (_store.length > _maxEntries) {
+      _store.remove(_store.keys.first);
+    }
+  }
+
+  /// 显式刷新失效：清该源全部键（配置变更后的旧键一并清）
+  static void invalidate(String siteKey) {
+    _store.removeWhere((k, _) => k.startsWith('$siteKey\x1f'));
+  }
+
+  /// 单测清理
+  static void clearForTest() => _store.clear();
 }
