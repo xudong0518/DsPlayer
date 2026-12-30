@@ -30,7 +30,7 @@ jobs:
 
       - name: 本地工具链自检（Flutter/JDK/Android SDK 版本对齐 android.yml）
         run: |
-          source "$HOME/workspace/toolchain/env.sh"
+          source "/home/hatch/workspace/toolchain/env.sh"
           flutter --version
           java -version
           ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools"
@@ -38,7 +38,7 @@ jobs:
 
       - name: flutter pub get
         run: |
-          source "$HOME/workspace/toolchain/env.sh"
+          source "/home/hatch/workspace/toolchain/env.sh"
           flutter pub get
 
       - name: 解析版本（与 android.yml 同口径读 pubspec）
@@ -52,7 +52,7 @@ jobs:
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
         run: |
-          source "$HOME/workspace/toolchain/env.sh"
+          source "/home/hatch/workspace/toolchain/env.sh"
           mkdir -p ~/.android
           if [ -n "$KEYSTORE_B64" ]; then
             printf '%s' "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
@@ -87,12 +87,12 @@ jobs:
 
       - name: 构建本体 APK（仅 arm64-v8a，与 android.yml 同参混淆）
         run: |
-          source "$HOME/workspace/toolchain/env.sh"
+          source "/home/hatch/workspace/toolchain/env.sh"
           flutter build apk --release --target-platform android-arm64 --obfuscate --split-debug-info=build/symbols --no-pub
 
       - name: 签名自证（产物证书须与注入 keystore 同指纹，否则覆盖升级会断）
         run: |
-          source "$HOME/workspace/toolchain/env.sh"
+          source "/home/hatch/workspace/toolchain/env.sh"
           apksigner="$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
           "$apksigner" verify --print-certs build/app/outputs/flutter-apk/app-release.apk \
             | grep -E "SHA-256 digest" | head -2
