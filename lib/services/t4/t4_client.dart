@@ -53,13 +53,18 @@ class T4Client {
   PanSiteClient? _pan;
   PanSiteClient get pan => _pan ??= PanSiteClient(site);
 
-  /// 慢查询阈值：超过打 W 级（成功=I / 失败=timeout=E / 慢=W，docs/infra/LOGGER-DESIGN.md）
+  /// 慢查询阈值：超过打 W 级（成功快=D / 失败=E / 慢=W；
+  /// 成功流水降 D 级防日志被接口记录占满，2026-12-30 日志审计）
   static const _slowMs = 5000;
+
+  /// 成功日志级别纯函数（单测直测）：慢 W、快 D；失败恒 E 不走此函数
+  static LogLevel timedSuccessLevel(int ms) =>
+      ms > _slowMs ? LogLevel.warn : LogLevel.debug;
 
   String get _srcLabel =>
       '${site.name}${site.isPy ? '[py]' : site.isQjs ? '[qjs]' : site.isDrpy3 ? '[drpy3]' : site.isJar ? '[jar]' : site.isVpm ? '[vpm]' : site.isCms ? '[cms${site.cmsType}]' : site.isPan ? '[pan]' : ''}';
 
-  /// 接口计时+日志包装（成功 I / 失败 E / >5s W；traceId 由 LogBus 快照
+  /// 接口计时+日志包装（成功快 D / 失败 E / >5s W；traceId 由 LogBus 快照
   /// 自动关联当前操作链）。所有源类型（http/py Binder/qjs 引擎）的耗时
   /// 都在本层收口——T4Client 是唯一分发入口。
   /// 最近一次响应体原文（_get 记录 → _timed 成功日志 detail 消费；
@@ -80,7 +85,7 @@ class T4Client {
       final body = _lastBody;
       _lastBody = null;
       LogBus.instance.log(
-        ms > _slowMs ? LogLevel.warn : LogLevel.info,
+        timedSuccessLevel(ms),
         't4',
         '$_srcLabel · $api ${ms}ms${extra.isEmpty ? '' : ' · $extra'}',
         detail: (body == null || body.isEmpty)
