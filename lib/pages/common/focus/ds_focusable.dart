@@ -181,10 +181,16 @@ class _DsFocusableState extends State<DsFocusable> {
         return KeyEventResult.handled;
       }
       if (event is KeyUpEvent) {
-        final held = _okDownAt == null
-            ? Duration.zero
-            : DateTime.now().difference(_okDownAt!);
+        // 没在本节点见过 KeyDown 的 KeyUp 不是一次完整短按：典型场景是
+        // OK 按下（KeyDown）在页面入口打开弹层，弹层首焦落到本项，
+        // 同一次物理按键的松开（KeyUp）派发到本项——旧逻辑把
+        // _okDownAt==null 当 held=0 短按激活，弹层刚打开就被当前项
+        // 选中关闭（2026-12-30 真机 v1.3.50：点站源名直接 toast
+        // 「已切换到当前源」、选择片源弹层打不开）。吞掉不激活。
+        final downAt = _okDownAt;
         _okDownAt = null;
+        if (downAt == null) return KeyEventResult.handled;
+        final held = DateTime.now().difference(downAt);
         if (held >= const Duration(milliseconds: 400)) {
           widget.onLongPressActivate?.call();
         } else {
@@ -360,6 +366,9 @@ class _DsFocusableState extends State<DsFocusable> {
               : null,
           onFocusChange: tv
               ? (v) {
+                  // 焦点移走即作废未完成的 OK 按下记录：防按下后移焦、
+                  // 松开又回到本项时误判短按/长按激活
+                  if (!v) _okDownAt = null;
                   if (mounted) setState(() => _focused = v);
                   // 获焦即滚入视野：焦点系统移焦不自动滚屏——整页滚动
                   // 的页面（我的页）焦点移到视口外行时视口不动，表象是
@@ -369,7 +378,10 @@ class _DsFocusableState extends State<DsFocusable> {
                     _ensureVisibleFocused(context);
                   }                  widget.onFocusChange?.call(v);
                 }
-              : widget.onFocusChange,
+              : (v) {
+                  if (!v) _okDownAt = null;
+                  widget.onFocusChange?.call(v);
+                },
           child: tv
               ? AnimatedScale(
                   scale: _focused ? widget.focusScale : 1.0,
