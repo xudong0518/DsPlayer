@@ -330,6 +330,7 @@
 | [docs/changelog/v0.4.2.md](changelog/v0.4.2.md) | v0.4.2 版本档案 | 版本档案 |
 | [docs/changelog/v0.4.3.md](changelog/v0.4.3.md) | v0.4.3 版本档案 | 版本档案 |
 | [docs/changelog/v0.4.5.md](changelog/v0.4.5.md) | v0.4.5 版本档案 | 版本档案 |
+| [docs/changelog/v1.3.51.md](changelog/v1.3.51.md) | v1.3.51 版本档案（点站源名打开片源弹层修复） | 版本档案 |
 | [docs/changelog/v1.3.50.md](changelog/v1.3.50.md) | v1.3.50 版本档案（片源弹层遥控相邻移动） | 版本档案 |
 | [docs/changelog/v1.3.49.md](changelog/v1.3.49.md) | v1.3.49 版本档案（添加接口弹窗横竖屏布局） | 版本档案 |
 | [docs/changelog/v1.3.48.md](changelog/v1.3.48.md) | v1.3.48 版本档案（源码瘦身 A 级） | 版本档案 |
