@@ -5,6 +5,8 @@ import 'package:ds_player/common/widgets/paged.dart';
 import 'package:ds_player/services/py_plugin/py_plugin_manager.dart';
 import 'package:ds_player/services/py_plugin/py_result_cache.dart';
 import 'package:ds_player/services/site/site_service.dart';
+import 'package:ds_player/services/jar_plugin/jar_spider_client.dart'
+    show JarHomeCache;
 import 'package:ds_player/services/t4/t4_client.dart';
 import 'package:get/get.dart';
 
@@ -65,6 +67,9 @@ class VodController extends PagedController<T4Vod>
   /// 错误卡「重试」/ 用户显式刷新：复位自愈计数后重载。
   Future<void> retry() async {
     resetBootHeal();
+    // 显式刷新 = jar home 缓存失效重拉（同首页口径）
+    final cur = currentSite;
+    if (cur != null && cur.isJar) JarHomeCache.invalidate(cur.key);
     await reload();
   }
 
@@ -189,7 +194,10 @@ class VodController extends PagedController<T4Vod>
       // 首屏占位动图（LoadingDance）持续播放不拆装，错误页不抢镜；
       // 耗尽后落回下方错误态，保持可手点重试
       // 仅「服务未就绪」类错误自愈；超时/源报错立即落错误态（见 isBootTransient）
-      if (!bootHealExhausted && isBootTransient(e)) {
+      // Web 源 home 短路回空是设计结果（内容区让位 WebPane），不自愈白跑
+      if (!bootHealExhausted &&
+          isBootTransient(e) &&
+          !(currentSite?.isWeb ?? false)) {
         loading.value = true;
         error.value = '';
         final delay = bootHealDelay();
