@@ -90,7 +90,7 @@ void main() {
     expect(longPressed, 1);
   });
 
-  test('源码契约：孤立 KeyUp 守卫+失焦清记录+版本 1.3.51', () {
+  test('源码契约：孤立 KeyUp 守卫+失焦清记录+版本 1.3.52', () {
     final focusable = src('lib/pages/common/focus/ds_focusable.dart');
     expect(focusable, contains('if (downAt == null)'));
     expect(focusable, contains('if (!v) _okDownAt = null;'));
@@ -99,10 +99,10 @@ void main() {
     expect(sheet, contains('_focusCurrentInitially'));
     expect(sheet, contains('sitePickerFocusTarget'));
     final pubspec = src('pubspec.yaml');
-    expect(pubspec, contains('version: 1.3.51+179'));
-    expect(pubspec, contains('- path: docs/changelog/v1.3.51.md'));
-    expect(src('docs/changelog/v1.3.51.md'), contains('v1.3.51'));
-    expect(src('docs/changelog/README.md'), contains('[v1.3.51]'));
-    expect(src('docs/README.md'), contains('v1.3.51.md'));
+    expect(pubspec, contains('version: 1.3.52+180'));
+    expect(pubspec, contains('- path: docs/changelog/v1.3.52.md'));
+    expect(src('docs/changelog/v1.3.52.md'), contains('v1.3.52'));
+    expect(src('docs/changelog/README.md'), contains('[v1.3.52]'));
+    expect(src('docs/README.md'), contains('v1.3.52.md'));
   });
 }
