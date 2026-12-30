@@ -131,8 +131,8 @@ class LogBus {
     if (raw == null || raw.isEmpty) return;
     // 顺序优化（PERF B1-5）：先归一判级再脱敏截断——将被丢弃的 D 级行
     //（关窗态）不再付出全文正则脱敏 + 64K 截断拷贝
-    final (tag, rawRest) = normalizePrefix(raw);
-    final level = _inferLevel(rawRest);
+    final (tag, rawRest) = normalizePrefix(stripAnsi(raw));
+    final level = svcCappedLevel(tag, rawRest, _inferLevel(rawRest));
     // dirKey 方向键诊断行保底采集（同 play 口径）：此前 [DSDEBUG]
     // 前缀被推断 D 级、release levelFloor=INFO 挡掉且关窗短路，
     // 主人导出日志看不到按键记录（2026-12-29 #14 实锤）
@@ -419,7 +419,30 @@ class LogBus {
 
   static final _prefixRe = RegExp(r'^\[([A-Za-z_0-9]+)\]\s?');
 
+  /// 服务子进程行 `[SVC:<完整id>] ...`（id 含连字符，通用前缀正则不匹配
+  /// 曾落 app tag 且 id 被截断；2026-12-30 日志审计）
+  static final _svcRe = RegExp(r'^\[SVC:([^\]]+)\]\s?');
+
+  /// ANSI 色码剥离（插件带色 stdout 原样进日志污染导出）
+  static final _ansiRe = RegExp(r'\x1B\[[0-9;]*[A-Za-z]');
+  static String stripAnsi(String s) => s.replaceAll(_ansiRe, '');
+
+  /// SVC 行级别封顶：上游抓取失败是插件业务结果，降 W 不进 E 级落盘/
+  /// 角标；壳子自身 spawn 失败/进程异常退出保留 E（真故障不藏）
+  static LogLevel svcCappedLevel(String tag, String body, LogLevel inferred) {
+    if (tag != 'svc' || inferred != LogLevel.error) return inferred;
+    if (body.contains('spawn failed')) return LogLevel.error;
+    final exited = RegExp(r'\[proc\] exited \((\d+)\)').firstMatch(body);
+    if (exited != null && exited.group(1) != '0') return LogLevel.error;
+    return LogLevel.warn;
+  }
+
   static (String, String) normalizePrefix(String text) {
+    final svc = _svcRe.firstMatch(text);
+    if (svc != null) {
+      // body 保留完整 [SVC:id] 前缀，导出可辨服务；tag 归一 svc
+      return ('svc', text);
+    }
     final m = _prefixRe.firstMatch(text);
     if (m == null) return ('app', text);
     final raw = m.group(1)!;
