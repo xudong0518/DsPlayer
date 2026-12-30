@@ -1,6 +1,7 @@
 import 'package:ds_player/common/density.dart';
 import 'package:ds_player/pages/common/focus/ds_focusable.dart';
 import 'package:ds_player/utils/app_colors.dart';
+import 'package:flutter/widgets.dart' show FocusNode, TraversalDirection;
 import 'package:material_ui/material_ui.dart';
 
 /// 胶囊选择按钮（筛选面板/点播分类行共用）：StadiumBorder 描边胶囊，
@@ -13,6 +14,8 @@ class PillButton extends StatelessWidget {
     required this.onTap,
     this.trailing,
     this.subtle = false,
+    this.focusNode,
+    this.onDirection,
   });
 
   final String label;
@@ -26,6 +29,11 @@ class PillButton extends StatelessWidget {
   /// 未选=无描边纯文字；选中=主色 12% 淡底 + 35% 描边 + 主色文字（非实心）
   /// ——与分类行「实心主色」重态形成层级。默认 false 零回归
   final bool subtle;
+
+  /// 外部焦点节点/方向键拦截（透传 DsFocusable）：片源弹层 chips 显式
+  /// 节点链用（按下进列表、列表首行按上回 chip），默认 null 零回归
+  final FocusNode? focusNode;
+  final bool? Function(TraversalDirection direction)? onDirection;
 
   @override
   Widget build(BuildContext context) {
@@ -47,6 +55,8 @@ class PillButton extends StatelessWidget {
     // 不开（child 自带实底会盖住底衬）
     return DsFocusable(
       onActivate: onTap,
+      focusNode: focusNode,
+      onDirection: onDirection,
       showBadge: false,
       borderRadius: Ds.r3,
       child: Material(
