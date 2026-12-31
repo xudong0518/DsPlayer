@@ -2,7 +2,7 @@
 description: "DsPlayer Open - AI 多功能智能规则聚合壳子（浏览器 · 规则编辑 · 运行环境管理）"
 publish_to: "none"
 
-version: 1.3.54+182
+version: 1.3.55+183
 environment:
   sdk: ">=3.13.0"
   flutter: 3.47.2
@@ -273,7 +273,7 @@ flutter:
     # 版本档案：随包只含当前版本一篇（doc_check 检查 C；历史档案留仓库不随包）
     # ⚠️ 升版本必须在本列表加上 `docs/changelog/v<新版本>.md`：tools/doc_check.ps1
     # 检查漏改；若指向不存在的文件，flutter build 直接失败，不会静默带旧档案。
-    - path: docs/changelog/v1.3.54.md
+    - path: docs/changelog/v1.3.55.md
   fonts:
     - family: custom_icon
       fonts:
