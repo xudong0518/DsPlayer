@@ -169,7 +169,7 @@ void main() {
     expect(find.text('确定'), findsNWidgets(2));
   });
 
-  test('源码契约：入口合并+手机面板直播项+版本 1.3.54', () {
+  test('源码契约：入口合并+手机面板直播项+版本 1.3.55', () {
     final tab = src('lib/pages/settings/tabs/site_manage_tab.dart');
     expect(tab, contains('showInterfaceConfigDialog'));
     expect(tab, isNot(contains('Routes.qrSetting')),
@@ -180,11 +180,11 @@ void main() {
     final router = src('lib/services/gateway/push_router.dart');
     expect(router, contains("live: params['live']"));
     final pubspec = src('pubspec.yaml');
-    expect(pubspec, contains('version: 1.3.54+182'));
-    expect(pubspec, contains('- path: docs/changelog/v1.3.54.md'));
-    expect(src('docs/changelog/v1.3.54.md'), contains('v1.3.54'));
-    expect(src('docs/changelog/README.md'), contains('[v1.3.54]'));
-    expect(src('docs/README.md'), contains('v1.3.54.md'));
+    expect(pubspec, contains('version: 1.3.55+183'));
+    expect(pubspec, contains('- path: docs/changelog/v1.3.55.md'));
+    expect(src('docs/changelog/v1.3.55.md'), contains('v1.3.55'));
+    expect(src('docs/changelog/README.md'), contains('[v1.3.55]'));
+    expect(src('docs/README.md'), contains('v1.3.55.md'));
     final dialog = src('lib/pages/settings/interface_config_dialog.dart');
     expect(dialog, contains('screen.width > screen.height'));
     expect(dialog, contains('constraints.maxWidth < 440'));
