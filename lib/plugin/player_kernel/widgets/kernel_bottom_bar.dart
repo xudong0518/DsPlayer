@@ -131,6 +131,24 @@ class KernelBottomBar extends StatelessWidget {
         focusNode: firstButtonFocusNode,
       ),
       KernelTimeLabel(kernel: kernel, scene: scene),
+      // 步进快退/快进显式钮（2026-12-31 主人真机 v1.3.54：底栏只有
+      // 上/下集钮、无步进钮，双击/横滑/拖条未触发时 seek 根本不下发，
+      // 日志无 fs seek 行实锤）。步长与双击快进同源 fastForBackwardDuration，
+      // 经 onBackward/onForward 汇入 kernel.seekTo（FS 落点验证链同享）；
+      // 直播无 seek 语义不渲染
+      if (scene == PlayerScene.vod && !kernel.isLive) ...[
+        _BarBtn(
+          tooltip: '快退${kernel.fastForBackwardDuration.inSeconds}秒',
+          onTap: () => kernel.onBackward(kernel.fastForBackwardDuration),
+          child: const Icon(Icons.fast_rewind, size: 18, color: Colors.white),
+        ),
+        _BarBtn(
+          tooltip: '快进${kernel.fastForBackwardDuration.inSeconds}秒',
+          onTap: () => kernel.onForward(kernel.fastForBackwardDuration),
+          child:
+              const Icon(Icons.fast_forward, size: 18, color: Colors.white),
+        ),
+      ],
       if (onPrev != null || onNext != null) ...[
         _BarBtn(
           tooltip: scene == PlayerScene.live ? '上一台' : '上一集',
