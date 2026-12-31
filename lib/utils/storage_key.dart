@@ -55,9 +55,6 @@ abstract final class SettingBoxKey {
   static const String filterCollapsed = 'filterCollapsed';
   /// TV 键盘语义调试开关（tv34 等 isTv=false 环境强制 TV 键盘行为）
   static const String debugTvKb = 'debugTvKb';
-  /// 强制 TV 模式开关（实验室页，手机上按电视遥控口径走焦点测试；
-  /// PlatformUtils.isTv 汇口消费，桌面不生效）
-  static const String forceTvMode = 'forceTvMode';
   /// 书架常驻开关（2026-09-24 用户需求：竖屏底栏/横屏 Rail 均随开关显隐；
   /// 默认开，2026-12-17 起底部导航全部常驻项默认开）
   static const String showShelfTab = 'showShelfTab';
@@ -588,6 +585,8 @@ abstract final class SettingBoxKey {
   /// 网盘账号表（`List<Map>`：id/protocol/name/url/user/pass/token/root/
   /// showAll/allowSelfSigned/dirPassword/headers/checkedAt/ok）
   static const String panDrives = 'panDrives';
+  /// 系统托管网盘 tab 被用户停用/删除标记（v1.3.60：true = 不自动复活）
+  static const String panTabDismissed = 'panTabDismissed';
 
   // ===== 源代理设置（v1.3.10 对照：Clash 订阅 + 源白名单分流）=====
   /// 源代理配置（JSON：subscriptions/activeId/routeEnabled/localProxy/whitelist）
