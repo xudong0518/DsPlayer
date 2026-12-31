@@ -25,6 +25,7 @@ class PanEntry {
     required this.path,
     this.isDir = false,
     this.size = 0,
+    this.thumb = '',
   });
 
   final String name;
@@ -34,6 +35,9 @@ class PanEntry {
 
   final bool isDir;
   final int size;
+
+  /// 缩略图 URL（Alist thumb / Emby Primary；WebDAV 无，媒体库占位）
+  final String thumb;
 }
 
 /// 取流产物（直链 + 防盗链头）
@@ -370,11 +374,15 @@ class AlistPanClient extends _HttpBase {
       if (name.isEmpty) continue;
       final isDir = item['is_dir'] == true;
       final size = item['size'] is num ? (item['size'] as num).toInt() : 0;
+      final thumbRaw = item['thumb']?.toString() ?? '';
       out.add(PanEntry(
         name: name,
         path: panJoinPath(target, name),
         isDir: isDir,
         size: size,
+        thumb: thumbRaw.isEmpty
+            ? ''
+            : (thumbRaw.startsWith('http') ? thumbRaw : '$_origin$thumbRaw'),
       ));
     }
     return out;
@@ -500,7 +508,12 @@ class EmbyPanClient extends _HttpBase {
           type == 'MusicAlbum' ||
           type == 'MusicArtist' ||
           type == 'PhotoAlbum';
-      out.add(PanEntry(name: name, path: id, isDir: isDir));
+      out.add(PanEntry(
+        name: name,
+        path: id,
+        isDir: isDir,
+        thumb: '$_origin/Items/$id/Images/Primary${account.token.isEmpty ? '' : '?api_key=${account.token}'}',
+      ));
     }
     return out;
   }

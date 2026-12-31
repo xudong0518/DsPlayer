@@ -44,6 +44,7 @@ class PanDriveAccount {
     this.checkedAt = 0,
     this.ok = false,
     this.enabled = true,
+    this.mediaRoot = '',
   });
 
   /// 稳定 id（源 key = `pan_<id>`，勿改）
@@ -89,6 +90,9 @@ class PanDriveAccount {
   /// 是否启用（v1.3.60：关 = 虚拟源下线、网盘 tab 隐藏该账号）
   final bool enabled;
 
+  /// 媒体库扫描目录（v1.3.64；空 = 用起始目录 root）
+  final String mediaRoot;
+
   String get statusLabel =>
       checkedAt == 0 ? '未测试' : (ok ? '连接正常' : '连接失败');
 
@@ -107,6 +111,7 @@ class PanDriveAccount {
     int? checkedAt,
     bool? ok,
     bool? enabled,
+    String? mediaRoot,
   }) =>
       PanDriveAccount(
         id: id,
@@ -124,6 +129,7 @@ class PanDriveAccount {
         checkedAt: checkedAt ?? this.checkedAt,
         ok: ok ?? this.ok,
         enabled: enabled ?? this.enabled,
+        mediaRoot: mediaRoot ?? this.mediaRoot,
       );
 
   Map<String, dynamic> toJson() => {
@@ -142,6 +148,7 @@ class PanDriveAccount {
         'checkedAt': checkedAt,
         'ok': ok,
         'enabled': enabled,
+        'mediaRoot': mediaRoot,
       };
 
   static PanDriveAccount? fromJson(Map<String, dynamic> json) {
@@ -167,6 +174,7 @@ class PanDriveAccount {
       checkedAt: json['checkedAt'] is int ? json['checkedAt'] as int : 0,
       ok: json['ok'] == true,
       enabled: json['enabled'] != false,
+      mediaRoot: s('mediaRoot'),
     );
   }
 }

@@ -1,4 +1,5 @@
 import 'package:ds_player/models/t4/t4.dart';
+import 'package:ds_player/services/pan/media_library.dart';
 import 'package:ds_player/services/pan/pan_drive.dart';
 import 'package:ds_player/services/pan/pan_drive_client.dart';
 import 'package:ds_player/services/log/log_bus.dart';
@@ -55,6 +56,27 @@ class PanSiteClient {
 
   Future<T4Vod?> detail(String vodId) async {
     final a = account;
+    // 媒体库条目（v1.3.64）：lib:<itemId> → 按季组线路进现有详情页
+    if (vodId.startsWith('lib:')) {
+      final item = MediaLibraryStore.instance.byId(vodId.substring(4));
+      if (item == null) return null;
+      return T4Vod(
+        vodId: vodId,
+        vodName: item.title,
+        vodPic: item.poster,
+        vodRemarks: item.subtitle,
+        vodClass: item.category,
+        year: item.year?.toString() ?? '',
+        playFrom: item.seasons
+            .map((s) => item.seasons.length > 1 ? '第${s.seasonNo}季' : '网盘')
+            .join('\$\$\$'),
+        playUrl: item.seasons
+            .map((s) => s.episodes
+                .map((e) => '${panEpisodeName(e.name)}\$${panPlayToken(a.id, e.path)}')
+                .join('#'))
+            .join('\$\$\$'),
+      );
+    }
     final name = _nameCache['${a.id}|$vodId'] ?? panBaseName(vodId);
     if (vodId.trim().isEmpty) return null;
     final single =
@@ -134,6 +156,7 @@ class PanSiteClient {
         vodName: e.name,
         vodRemarks: e.isDir ? '目录' : panHumanSize(e.size),
         vodTag: e.isDir ? 'folder' : 'file',
+        vodPic: e.thumb,
       ));
     }
     // 诊断（v1.3.63）：开关无反应定位——过滤前后计数 + showAll 实值
