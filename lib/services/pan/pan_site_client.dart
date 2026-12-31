@@ -55,11 +55,46 @@ class PanSiteClient {
     final a = account;
     final name = _nameCache['${a.id}|$vodId'] ?? panBaseName(vodId);
     if (vodId.trim().isEmpty) return null;
+    final single =
+        '${panEpisodeName(name)}\$${panPlayToken(a.id, vodId)}';
+    // 目录选集（v1.3.62，图3形态）：拉父目录同级音视频组 episodes，
+    // 双线路「本目录/仅此文件」；Emby vodId 无路径退化单集，
+    // 拉取失败不挡播放同样退化单集
+    var playFrom = '网盘';
+    var playUrl = single;
+    if (a.protocol != PanDriveProtocol.emby) {
+      try {
+        final siblings = await client.list(panParentDir(vodId));
+        final media = siblings
+            .where((e) =>
+                !e.isDir &&
+                panShowEntry(name: e.name, isDir: false, showAll: a.showAll) &&
+                panIsMediaName(e.name))
+            .toList()
+          ..sort((x, y) => panNaturalCompare(x.name, y.name));
+        // 上限截断但当前文件必保留（不在截断窗内则补入末尾）
+        var eps = media.take(panEpisodeCap).toList();
+        if (!eps.any((e) => e.path == vodId)) {
+          final cur = media.where((e) => e.path == vodId).firstOrNull;
+          if (cur != null) eps = [...eps, cur];
+        }
+        if (eps.length > 1) {
+          for (final e in eps) {
+            _nameCache['${a.id}|${e.path}'] = e.name;
+          }
+          playFrom = '本目录\$\$\$仅此文件';
+          playUrl =
+              '${eps.map((e) => '${panEpisodeName(e.name)}\$${panPlayToken(a.id, e.path)}').join('#')}\$\$\$$single';
+        }
+      } catch (_) {
+        // 同级拉取失败：单集兜底
+      }
+    }
     return T4Vod(
       vodId: vodId,
       vodName: name.isEmpty ? '网盘视频' : name,
-      playFrom: '网盘',
-      playUrl: '第1集\$${panPlayToken(a.id, vodId)}',
+      playFrom: playFrom,
+      playUrl: playUrl,
     );
   }
 
@@ -104,7 +139,7 @@ class PanSiteClient {
       final xd = x.isFolder ? 0 : 1;
       final yd = y.isFolder ? 0 : 1;
       if (xd != yd) return xd.compareTo(yd);
-      return x.vodName.toLowerCase().compareTo(y.vodName.toLowerCase());
+      return panNaturalCompare(x.vodName, y.vodName);
     });
     return out;
   }

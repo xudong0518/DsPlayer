@@ -179,6 +179,10 @@ class PanDriveStore {
 
   final drives = <PanDriveAccount>[].obs;
 
+  /// 账号变更代际（保存/删除自增）：已打开的目录/点播列表监听后重拉，
+  /// 使「显示全部文件」等开关保存即生效，不必手动刷新（v1.3.62）
+  final revision = 0.obs;
+
   bool _loaded = false;
 
   void ensureLoaded() {
@@ -218,6 +222,7 @@ class PanDriveStore {
       drives.add(account);
     }
     drives.refresh();
+    revision.value++;
     _persist();
   }
 
@@ -226,6 +231,7 @@ class PanDriveStore {
     final before = drives.length;
     drives.removeWhere((a) => a.id == id);
     if (drives.length == before) return;
+    revision.value++;
     _persist();
   }
 
@@ -255,7 +261,7 @@ class PanDriveStore {
 const Set<String> panMediaExts = {
   // 视频
   'mp4', 'mkv', 'avi', 'flv', 'mov', 'wmv', 'ts', 'm2ts', 'webm', 'rmvb',
-  'rm', 'm4v', 'mpg', 'mpeg', '3gp', 'vob', 'iso', 'm3u8',
+  'rm', 'm4v', 'mpg', 'mpeg', '3gp', 'vob', 'iso', 'm3u8', 'strm',
   // 音频
   'mp3', 'flac', 'm4a', 'aac', 'wav', 'ape', 'ogg', 'opus', 'wma', 'mka',
   'dts', 'alac', 'amr', 'mid', 'midi',
@@ -279,6 +285,44 @@ bool panShowEntry({
   if (showAll) return true;
   return panIsMediaName(name);
 }
+
+/// 选集名：去后缀 + 消毒 `$/#`（playUrl 分隔符）+ 折叠空白；空回退「视频」
+String panEpisodeName(String fileName) {
+  var n = fileName.trim();
+  final ext = panExtOf(n);
+  if (ext.isNotEmpty) n = n.substring(0, n.length - ext.length - 1);
+  n = n.replaceAll(r'$', ' ').replaceAll('#', ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+  return n.isEmpty ? '视频' : n;
+}
+
+/// 父目录路径（`/a/b.mp4` → `/a`；根文件 → `/`；无斜杠 → 空）
+String panParentDir(String path) {
+  var p = path.trim();
+  while (p.endsWith('/') && p.length > 1) {
+    p = p.substring(0, p.length - 1);
+  }
+  final i = p.lastIndexOf('/');
+  if (i < 0) return '';
+  return i == 0 ? '/' : p.substring(0, i);
+}
+
+/// 自然序比较（数字段按数值，目录页/选集共用口径）
+int panNaturalCompare(String a, String b) {
+  final ra = RegExp(r'\d+|\D+').allMatches(a.toLowerCase()).map((m) => m.group(0)!).toList();
+  final rb = RegExp(r'\d+|\D+').allMatches(b.toLowerCase()).map((m) => m.group(0)!).toList();
+  for (var i = 0; i < ra.length && i < rb.length; i++) {
+    final na = int.tryParse(ra[i]);
+    final nb = int.tryParse(rb[i]);
+    final c = (na != null && nb != null)
+        ? na.compareTo(nb)
+        : ra[i].compareTo(rb[i]);
+    if (c != 0) return c;
+  }
+  return ra.length.compareTo(rb.length);
+}
+
+/// 目录选集上限（大目录防 detail 延迟/选集爆炸；当前文件必保留）
+const int panEpisodeCap = 500;
 
 /// 拼接网盘路径（`dir` 为空/`/` 时直接返回 `/<name>`；容忍多余斜杠）
 String panJoinPath(String dir, String name) {
