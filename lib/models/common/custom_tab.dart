@@ -131,6 +131,42 @@ class CustomTabConfig {
   }
 }
 
+
+/// 系统托管「网盘」tab 稳定 id（v1.3.60 自建网盘浏览项）：首个启用账号
+/// 添加时自动生成、删光自动移除；用户停用/删除后记 dismissed 不复活。
+const String panTabId = 'system-pan';
+
+/// 网盘 tab 同步纯逻辑：[panKeys] = 启用自建账号的 pan_ 源 key。
+/// 空 → 移除托管 tab；[dismissed] 且无现存托管 tab → 不生成；
+/// 现存托管 tab 保留用户改的名/图标/启停，只更新白名单；
+/// 新生成 label=网盘 iconKey=cloud，追加在自定义列表末尾。
+List<CustomTabConfig> syncPanTabConfig(
+  List<CustomTabConfig> tabs,
+  List<String> panKeys, {
+  required bool dismissed,
+}) {
+  final existing = tabs.where((c) => c.id == panTabId).firstOrNull;
+  if (panKeys.isEmpty) {
+    return tabs.where((c) => c.id != panTabId).toList();
+  }
+  if (existing == null) {
+    if (dismissed) return List.of(tabs);
+    return [
+      ...tabs,
+      CustomTabConfig(
+        id: panTabId,
+        label: '网盘',
+        iconKey: 'cloud',
+        siteKeys: List.of(panKeys),
+      ),
+    ];
+  }
+  return [
+    for (final c in tabs)
+      if (c.id == panTabId) c.copyWith(siteKeys: List.of(panKeys)) else c,
+  ];
+}
+
 /// 单点匹配判定（全 app 唯一入口，docs/ui/CUSTOM-NAV-TAB-DESIGN.md §2.1）：
 /// 维度内 OR、维度间 **并集**——设置过的维度才参与（空维度 = 不参与而非
 /// 不限，否则 OR 会被空维度短路恒真），任一参与维度命中即收录。三维全空
