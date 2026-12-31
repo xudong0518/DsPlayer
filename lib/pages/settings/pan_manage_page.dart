@@ -682,6 +682,7 @@ class _PanDriveEditorState extends State<_PanDriveEditor> {
   late final TextEditingController _passCtrl;
   late final TextEditingController _tokenCtrl;
   late final TextEditingController _rootCtrl;
+  late final TextEditingController _mediaRootCtrl;
   late final TextEditingController _dirPassCtrl;
   late final TextEditingController _headersCtrl;
 
@@ -698,6 +699,7 @@ class _PanDriveEditorState extends State<_PanDriveEditor> {
     _passCtrl = TextEditingController(text: e?.pass ?? '');
     _tokenCtrl = TextEditingController(text: e?.token ?? '');
     _rootCtrl = TextEditingController(text: e?.root ?? '/');
+    _mediaRootCtrl = TextEditingController(text: e?.mediaRoot ?? '');
     _dirPassCtrl = TextEditingController(text: e?.dirPassword ?? '');
     _headersCtrl = TextEditingController(text: e?.headers ?? '');
   }
@@ -710,6 +712,7 @@ class _PanDriveEditorState extends State<_PanDriveEditor> {
     _passCtrl.dispose();
     _tokenCtrl.dispose();
     _rootCtrl.dispose();
+    _mediaRootCtrl.dispose();
     _dirPassCtrl.dispose();
     _headersCtrl.dispose();
     super.dispose();
@@ -802,6 +805,7 @@ class _PanDriveEditorState extends State<_PanDriveEditor> {
       pass: _passCtrl.text,
       token: _tokenCtrl.text.trim(),
       root: panNormalizeDir(_rootCtrl.text),
+      mediaRoot: _mediaRootCtrl.text.trim().isEmpty ? '' : panNormalizeDir(_mediaRootCtrl.text),
       showAll: _showAll,
       allowSelfSigned: _allowSelfSigned,
       dirPassword: _dirPassCtrl.text,
@@ -884,6 +888,7 @@ class _PanDriveEditorState extends State<_PanDriveEditor> {
                   hint: 'emby api_key',
                 ),
                 _field(_rootCtrl, label: '起始目录', hint: '/'),
+                _field(_mediaRootCtrl, label: '媒体库目录（可空，空=起始目录）', hint: '/影视'),
                 const SizedBox(height: 2),
                 SwitchListTile(
                   dense: true,
