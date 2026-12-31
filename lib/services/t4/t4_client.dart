@@ -14,6 +14,8 @@ import 'package:ds_player/services/web/web_resolvers.dart' show WebVodRegistry;
 import 'package:ds_player/services/qjs_plugin/qjs_spider_client.dart';
 import 'package:ds_player/services/jar_plugin/jar_spider_client.dart';
 import 'package:ds_player/services/vpm_plugin/vpm_spider_client.dart';
+import 'package:ds_player/services/pan/pan_drive_client.dart'
+    show PanDriveException;
 import 'package:ds_player/services/pan/pan_site_client.dart';
 import 'package:ds_player/services/proxy/source_proxy.dart';
 import 'package:ds_player/services/t4/cms_client.dart';
@@ -95,7 +97,11 @@ class T4Client {
       return data;
     } catch (e) {
       sw.stop();
-      LogBus.instance.log(LogLevel.error, 't4',
+      // 网盘服务连不上属预期故障（本机服务未起等），降 W 不刷 E
+      final level = e is PanDriveException && e.unreachable
+          ? LogLevel.warn
+          : LogLevel.error;
+      LogBus.instance.log(level, 't4',
           '$_srcLabel · $api 失败 ${sw.elapsedMilliseconds}ms · $e');
       rethrow;
     }
