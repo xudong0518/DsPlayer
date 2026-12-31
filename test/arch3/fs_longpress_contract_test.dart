@@ -3,7 +3,7 @@
 import 'dart:io' show File;
 
 import 'package:ds_player/plugin/player_kernel/ijk_kernel.dart'
-    show bridgeLongPressStepMs;
+    show bridgeFsStepIntervalMs, bridgeLongPressStepMs;
 import 'package:flutter_test/flutter_test.dart';
 
 String src(String path) => File(path).readAsStringSync();
@@ -12,17 +12,19 @@ void main() {
   test('步长纯函数：等效倍速额外跳距钳制', () {
     // 全量步长：3x 每500ms 期望 +1500ms（差值步长真机无效速）
     expect(bridgeLongPressStepMs(3.0, 500), 1500);
+    expect(bridgeLongPressStepMs(3.0, bridgeFsStepIntervalMs), 600);
     expect(bridgeLongPressStepMs(2.0, 500), 0); // <=2 直下发不步进
     expect(bridgeLongPressStepMs(1.0, 500), 0);
     expect(bridgeLongPressStepMs(6.0, 500), 3000); // 自动双倍 3->6 全量
     expect(bridgeLongPressStepMs(10.0, 500), 4000); // 上限防一跳过头
   });
 
-  test('源码契约：FS长按override+setSpeed留痕+版本 1.3.58', () {
+  test('源码契约：FS长按override+setSpeed留痕+版本 1.3.59', () {
     final ijk = src('lib/plugin/player_kernel/ijk_kernel.dart');
     expect(ijk, contains('Future<void> setLongPressStatus(bool val)'));
     expect(ijk, contains('bool get _isFs => pluginKernelId == KernelId.fsplayer;'));
-    expect(ijk, contains('Timer.periodic(const Duration(milliseconds: 500)'));
+    expect(ijk, contains('const int bridgeFsStepIntervalMs = 200;'));
+    expect(ijk, contains('Timer.periodic('));
     expect(ijk, contains('长按快进开始 base='));
     expect(ijk, contains('_endFsLongPress'));
     expect(ijk, contains('_armFsSpeedTimer'));
@@ -38,10 +40,10 @@ void main() {
         'android/app/src/main/kotlin/com/dsplayer/ds_player/kernel_bridge/KernelBridgeHost.kt');
     expect(host, contains('桥未驻留，setSpeed 未下发'));
     final pubspec = src('pubspec.yaml');
-    expect(pubspec, contains('version: 1.3.58+186'));
-    expect(pubspec, contains('- path: docs/changelog/v1.3.58.md'));
-    expect(src('docs/changelog/v1.3.58.md'), contains('v1.3.58'));
-    expect(src('docs/changelog/README.md'), contains('[v1.3.58]'));
-    expect(src('docs/README.md'), contains('v1.3.58.md'));
+    expect(pubspec, contains('version: 1.3.59+187'));
+    expect(pubspec, contains('- path: docs/changelog/v1.3.59.md'));
+    expect(src('docs/changelog/v1.3.59.md'), contains('v1.3.59'));
+    expect(src('docs/changelog/README.md'), contains('[v1.3.59]'));
+    expect(src('docs/README.md'), contains('v1.3.59.md'));
   });
 }

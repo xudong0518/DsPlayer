@@ -6,6 +6,7 @@ import 'package:ds_player/plugin/player_kernel/ijk_kernel.dart'
     show
         bridgeFsAppliedSpeed,
         bridgeFsMaxSpeed,
+        bridgeFsStepIntervalMs,
         bridgeSpeedDesiredMs,
         bridgeSpeedStepMs,
         bridgeSpeedStepTargetMs;
@@ -24,6 +25,13 @@ void main() {
     expect(
         bridgeSpeedStepMs(targetSpeed: 3.0, appliedSpeed: 2.0, intervalMs: 500),
         1500);
+    // v1.3.59 加密间隔：3x 每 200ms 单跳约 600ms
+    expect(
+        bridgeSpeedStepMs(
+            targetSpeed: 3.0,
+            appliedSpeed: 2.0,
+            intervalMs: bridgeFsStepIntervalMs),
+        600);
     // <=2 直下发不步进
     expect(
         bridgeSpeedStepMs(targetSpeed: 2.0, appliedSpeed: 2.0, intervalMs: 500),
@@ -63,7 +71,7 @@ void main() {
         17000);
   });
 
-  test('源码契约：统一倍速状态机+叠加互斥+停表+版本 1.3.58', () {
+  test('源码契约：统一倍速状态机+叠加互斥+停表+版本 1.3.59', () {
     final ijk = src('lib/plugin/player_kernel/ijk_kernel.dart');
     // 菜单/长按共用下发收口，显示目标倍速
     expect(ijk, contains('Future<void> _applyFsTargetSpeed(double target)'));
@@ -88,13 +96,17 @@ void main() {
     expect(ijk, contains('_armFsSpeedTimer(); // 菜单 >2x 暂停恢复后锚点校准步进续上'));
     // 直播不步进、缓冲不跳、手动 seek 清步进目标
     expect(ijk, contains('if (!_isFs || isLive) return;'));
-    expect(ijk, contains('_fsSpeedAnchorAtMs += 500;'));
+    expect(ijk, contains('const int bridgeFsStepIntervalMs = 200;'));
+    expect(ijk, contains('_fsSpeedAnchorAtMs += bridgeFsStepIntervalMs;'));
+    expect(ijk, contains('_fsStepSeekInFlight'));
+    expect(ijk, contains('fails=$_fsStepSeekFails'));
+    expect(ijk, contains('skips=$_fsStepSkips'));
     expect(ijk, contains('_fsSpeedAnchorPosMs = position.inMilliseconds;'));
     final pubspec = src('pubspec.yaml');
-    expect(pubspec, contains('version: 1.3.58+186'));
-    expect(pubspec, contains('- path: docs/changelog/v1.3.58.md'));
-    expect(src('docs/changelog/v1.3.58.md'), contains('v1.3.58'));
-    expect(src('docs/changelog/README.md'), contains('[v1.3.58]'));
-    expect(src('docs/README.md'), contains('v1.3.58.md'));
+    expect(pubspec, contains('version: 1.3.59+187'));
+    expect(pubspec, contains('- path: docs/changelog/v1.3.59.md'));
+    expect(src('docs/changelog/v1.3.59.md'), contains('v1.3.59'));
+    expect(src('docs/changelog/README.md'), contains('[v1.3.59]'));
+    expect(src('docs/README.md'), contains('v1.3.59.md'));
   });
 }

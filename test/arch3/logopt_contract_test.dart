@@ -145,7 +145,7 @@ void main() {
     expect(T4Client.timedSuccessLevel(6384), LogLevel.warn);
   });
 
-  test('源码契约：Web 门+完整 id+版本 1.3.58', () {
+  test('源码契约：Web 门+完整 id+版本 1.3.59', () {
     final home = src('lib/pages/home/home_controller.dart');
     expect(home, contains('homeSite?.isWeb'));
     expect(home, contains('JarHomeCache.invalidate'));
@@ -156,10 +156,10 @@ void main() {
     expect(svc, contains("debugPrint('[SVC:\${h.id}] \$clean')"));
     expect(svc, isNot(contains('h.id.substring(0, h.id.length < 8')));
     final pubspec = src('pubspec.yaml');
-    expect(pubspec, contains('version: 1.3.58+186'));
-    expect(pubspec, contains('- path: docs/changelog/v1.3.58.md'));
-    expect(src('docs/changelog/v1.3.58.md'), contains('v1.3.58'));
-    expect(src('docs/changelog/README.md'), contains('[v1.3.58]'));
-    expect(src('docs/README.md'), contains('v1.3.58.md'));
+    expect(pubspec, contains('version: 1.3.59+187'));
+    expect(pubspec, contains('- path: docs/changelog/v1.3.59.md'));
+    expect(src('docs/changelog/v1.3.59.md'), contains('v1.3.59'));
+    expect(src('docs/changelog/README.md'), contains('[v1.3.59]'));
+    expect(src('docs/README.md'), contains('v1.3.59.md'));
   });
 }

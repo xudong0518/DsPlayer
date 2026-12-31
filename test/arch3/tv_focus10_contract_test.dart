@@ -144,9 +144,9 @@ void main() {
     }
     // 版本口径：每次更新 +0.01（主人 2026-12-30 新规）
     final pubspec = src('pubspec.yaml');
-    expect(pubspec, contains('version: 1.3.58+186'));
-    expect(pubspec, contains('- path: docs/changelog/v1.3.58.md'));
-    expect(src('docs/changelog/v1.3.58.md'), contains('v1.3.58'));
-    expect(src('docs/changelog/README.md'), contains('[v1.3.58]'));
+    expect(pubspec, contains('version: 1.3.59+187'));
+    expect(pubspec, contains('- path: docs/changelog/v1.3.59.md'));
+    expect(src('docs/changelog/v1.3.59.md'), contains('v1.3.59'));
+    expect(src('docs/changelog/README.md'), contains('[v1.3.59]'));
   });
 }
