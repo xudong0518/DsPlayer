@@ -1,7 +1,9 @@
 import 'package:ds_player/models/t4/t4.dart';
 import 'package:ds_player/common/widgets/paged.dart';
 import 'package:ds_player/pages/shared/vod_entry.dart';
+import 'package:ds_player/services/pan/pan_drive.dart' show PanDriveStore;
 import 'package:ds_player/services/t4/t4_client.dart';
+import 'package:get/get.dart' show ever;
 
 /// 目录浏览页控制器（docs/t4/FOLDER-DESIGN.md §3.3）：
 /// folder 条目的 vod_id 直接当分类 id 发标准 ac=category 请求，
@@ -14,6 +16,15 @@ class FolderController extends PagedController<T4Vod> {
   FolderController(this.args);
 
   final FolderArgs args;
+
+  @override
+  void onInit() {
+    super.onInit();
+    // 网盘账号保存（显示全部文件开关等）广播失效：已打开目录重拉（v1.3.62）
+    if (args.site.isPan) {
+      ever<int>(PanDriveStore.instance.revision, (_) => reload());
+    }
+  }
 
   @override
   String? precheck() =>
