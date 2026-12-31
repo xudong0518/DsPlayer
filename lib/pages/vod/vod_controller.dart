@@ -62,7 +62,11 @@ class VodController extends PagedController<T4Vod>
     ever<T4Site?>(_siteRx, (_) => _onSiteChanged());
     // 网盘账号保存广播失效：当前源是网盘时重拉（开关保存即生效，v1.3.62）
     ever<int>(PanDriveStore.instance.revision, (_) {
-      if (currentSite?.isPan ?? false) reload();
+      if (currentSite?.isPan ?? false) {
+        // 推荐缓存是旧过滤结果，fetchPage 会先返回它（v1.3.63 开关无反应疑点）
+        _homeList.clear();
+        reload();
+      }
     });
   }
 
