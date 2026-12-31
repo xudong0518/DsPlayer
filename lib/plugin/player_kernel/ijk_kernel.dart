@@ -725,7 +725,12 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
 
   @override
   Future<void> seekTo(Duration position, {bool isSeek = true}) async {
-    if (_playerCount == 0) return;
+    if (_playerCount == 0) {
+      // 静默 return 会让「快进无反应」零日志不可定性（v1.3.54 日志教训）
+      LogBus.instance.log(LogLevel.warn, _kernelTag,
+          'seek 被拒：playerCount=0 target=${position.inMilliseconds}ms');
+      return;
+    }
     if (position < Duration.zero) position = Duration.zero;
     // seek 到尾即播完收口：不真 seek（FS 桥 seek 到 EOF 不发
     // completed、停末帧=「快进无反应」），直接走连播状态机；
