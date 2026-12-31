@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 String src(String path) => File(path).readAsStringSync();
 
 void main() {
-  test('源码契约：底栏步进钮+seek 被拒日志+版本 1.3.57', () {
+  test('源码契约：底栏步进钮+seek 被拒日志+版本 1.3.58', () {
     final bar = src('lib/plugin/player_kernel/widgets/kernel_bottom_bar.dart');
     expect(bar, contains('Icons.fast_rewind'));
     expect(bar, contains('Icons.fast_forward'));
@@ -17,10 +17,10 @@ void main() {
     final ijk = src('lib/plugin/player_kernel/ijk_kernel.dart');
     expect(ijk, contains('seek 被拒：playerCount=0'));
     final pubspec = src('pubspec.yaml');
-    expect(pubspec, contains('version: 1.3.57+185'));
-    expect(pubspec, contains('- path: docs/changelog/v1.3.57.md'));
-    expect(src('docs/changelog/v1.3.57.md'), contains('v1.3.57'));
-    expect(src('docs/changelog/README.md'), contains('[v1.3.57]'));
-    expect(src('docs/README.md'), contains('v1.3.57.md'));
+    expect(pubspec, contains('version: 1.3.58+186'));
+    expect(pubspec, contains('- path: docs/changelog/v1.3.58.md'));
+    expect(src('docs/changelog/v1.3.58.md'), contains('v1.3.58'));
+    expect(src('docs/changelog/README.md'), contains('[v1.3.58]'));
+    expect(src('docs/README.md'), contains('v1.3.58.md'));
   });
 }
