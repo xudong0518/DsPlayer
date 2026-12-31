@@ -59,7 +59,7 @@ void main() {
     });
   });
 
-  test('源码契约：节点链+首焦当前项+顶部进出+版本 1.3.59', () {
+  test('源码契约：节点链+首焦当前项+顶部进出+版本 1.3.60', () {
     final sheet = src('lib/pages/shared/site_picker_sheet.dart');
     expect(sheet, contains('sitePickerFocusTarget'));
     expect(sheet, contains('_itemNodeOf(i)'));
@@ -71,10 +71,10 @@ void main() {
     expect(pill, contains('this.focusNode'));
     expect(pill, contains('onDirection: onDirection'));
     final pubspec = src('pubspec.yaml');
-    expect(pubspec, contains('version: 1.3.59+187'));
-    expect(pubspec, contains('- path: docs/changelog/v1.3.59.md'));
-    expect(src('docs/changelog/v1.3.59.md'), contains('v1.3.59'));
-    expect(src('docs/changelog/README.md'), contains('[v1.3.59]'));
-    expect(src('docs/README.md'), contains('v1.3.59.md'));
+    expect(pubspec, contains('version: 1.3.60+188'));
+    expect(pubspec, contains('- path: docs/changelog/v1.3.60.md'));
+    expect(src('docs/changelog/v1.3.60.md'), contains('v1.3.60'));
+    expect(src('docs/changelog/README.md'), contains('[v1.3.60]'));
+    expect(src('docs/README.md'), contains('v1.3.60.md'));
   });
 }
