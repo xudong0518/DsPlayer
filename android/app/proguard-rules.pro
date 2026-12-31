@@ -82,3 +82,12 @@
 -keep class com.fongmi.legado.LegadoInteraction** { *; }
 -keep class com.fongmi.legado.LegadoImageRequest { *; }
 -keep class com.dsplayer.ds_player.vpm.** { *; }
+
+# VPM 模块内嵌 Exo（唱KTV 等）：非 bundled 模块的 androidx.* 由
+# VpmClassLoader 父链优先链接宿主版本，模块 dex 按 androidx.media3
+# 原名/原签名编译（FongMi 宿主不混淆 media3）。DsPlayer release R8
+# full 会改名+裁剪 media3（consumer rules 只保反射构造器，不保 API
+# 名），模块切 Exo 即 NoClassDefFound/NoSuchMethod → 回退原播放器。
+# 与 okhttp/gson/zxing 同款跨包契约：整包保留原名。
+-keep class androidx.media3.** { *; }
+-dontwarn androidx.media3.**
