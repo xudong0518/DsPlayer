@@ -47,9 +47,10 @@ bool bridgeSeekRetryDue(int attempts) => attempts < 2;
 /// FS 桥倍速上限（2026-12-31 主人真机纠正 v1.3.55/56 口径：底栏
 /// 倍速 2.0 可以、3.0 不行，长按 3.0 同理——FS 桥 setSpeed 不是
 /// 空实现，而是上限 2x，>2 被拒绝/钳制且 channel 不报错）。
-/// 宿主统一绕法：目标倍速 >2 时桥只下发 2x，差值靠每 500ms
-/// 定时步进 seek 补足（桥 2x 播放 + 步进 (target-2)*500ms，
-/// 等效 target 倍速）；目标 <=2 直下发真倍速、不步进（画面顺滑）。
+/// 宿主统一绕法：目标倍速 >2 时桥只下发 2x，每 500ms 以锚点
+/// 期望位置校准步进 seek 补足等效 target 倍速（v1.3.58 起直
+/// seek 不 pause、全量期望+实际增量校准，见 bridgeSpeedStepMs）；
+/// 目标 <=2 直下发真倍速、不步进（画面顺滑）。
 /// 菜单倍速与长按倍速共用同一台状态机（见 _applyFsTargetSpeed），
 /// 长按目标按菜单基准算（自动双倍=基准×2，否则 longPressSpeed），
 /// 松手恢复菜单基准；长按中菜单变速互斥——长按结束、新速为基准。
@@ -59,25 +60,57 @@ const double bridgeFsMaxSpeed = 2.0;
 double bridgeFsAppliedSpeed(double targetSpeed) =>
     targetSpeed > bridgeFsMaxSpeed ? bridgeFsMaxSpeed : targetSpeed;
 
-/// 倍速差值步进量：每 interval 额外跳 (target-applied)*interval，
-/// 差值 <=0 返回 0（不步进）；钳 [0,4000]ms 防极端倍速一跳过头
-///（4000/500ms=额外 8x，叠桥 2x 等效上限 10x）。
+/// 倍速步进全量步长：每 interval 期望位置前进 target*interval
+///（3x 每 500ms 期望 +1500ms）。v1.3.57 差值步长
+/// (target-applied)*interval 真机实锤无效速：步进 seek 走
+/// pause→seek→play 时序把 FS 播放打停，seek 间 position 不前进
+///（from=上次 target），长按 4.75s 只进 5s、菜单 3.0 11.9s 只进
+/// 12.5s，均 ≈1x。故改锚点校准（见 bridgeSpeedDesiredMs）：
+/// 期望位置按目标倍速全量推进，实际 tick 已到期望就不跳（桥
+/// 2x 正常前进时只补差值、不叠加过速），没到才直 seek 到期望
+///（播放被打停时步进独力贡献全量倍速）。钳 [0,4000]ms 防极端
+/// 倍速一跳过头（4000/500ms=等效上限 8x）。
 int bridgeSpeedStepMs({
   required double targetSpeed,
   required double appliedSpeed,
   required int intervalMs,
 }) {
-  final extra = ((targetSpeed - appliedSpeed) * intervalMs).round();
-  return extra <= 0 ? 0 : extra.clamp(0, 4000);
+  if (targetSpeed <= appliedSpeed) return 0;
+  return (targetSpeed * intervalMs).round().clamp(0, 4000);
 }
 
-/// 长按步长（兼容旧名）：桥下发钳 2x 后的差值步进，如 3x 每
-/// 500ms 步进 500ms（桥 2x 同期前进 1000ms，合计等效 3x）。
+/// 长按步长（兼容旧名）：全量步长，如 3x 每 500ms 期望 +1500ms。
 int bridgeLongPressStepMs(double speed, int intervalMs) => bridgeSpeedStepMs(
       targetSpeed: speed,
       appliedSpeed: bridgeFsAppliedSpeed(speed),
       intervalMs: intervalMs,
     );
+
+/// 倍速锚点期望位置：锚点位置 + 目标倍速×锚点以来流逝时间。
+/// 每 tick 以实际 position 增量校准：实际 >= 期望-容差说明桥
+/// 播放已贡献足量、本 tick 不 seek；实际落后才 seek 到期望。
+/// 两种极端都等效目标倍速——播放冻结（实际=上次目标）时每
+/// 500ms seek +1500ms=3x；播放 2x 前进（实际每 tick +1000ms）
+/// 时只 seek 补 +500ms，合计仍 3x 不过速。
+int bridgeSpeedDesiredMs({
+  required int anchorPosMs,
+  required int anchorAtMs,
+  required int nowMs,
+  required double targetSpeed,
+}) =>
+    anchorPosMs + (targetSpeed * (nowMs - anchorAtMs)).round();
+
+/// 本 tick 步进 seek 目标：实际已到期望（容差 200ms 内）返回
+/// null 不跳；落后返回期望位置，单跳钳实际+4000ms 防 seek
+/// 持续失败时期望跑远一跳过头（汇总日志 effective 可定性）。
+int? bridgeSpeedStepTargetMs({
+  required int desiredMs,
+  required int actualMs,
+}) {
+  if (actualMs >= desiredMs - 200) return null;
+  final capped = actualMs + 4000;
+  return desiredMs < capped ? desiredMs : capped;
+}
 
 /// 桥接内核（IJK/FS）播完兜底判定（2026-12-31 主人真机 v1.3.52 实锤：
 /// FS 桥播完不发 completed，position 151s 超 duration 137s 还在走、
@@ -231,7 +264,7 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
   int _lastRawTickMs = 0;
   int _lastRawTickAt = 0;
 
-  /// FS 倍速差值步进状态（菜单倍速与长按共用，见
+  /// FS 倍速锚点校准步进状态（菜单倍速与长按共用，见
   /// bridgeFsAppliedSpeed）：定时器 + 上次步进目标（position 只有
   /// 秒粒度，tick 滞后时以目标为基准续跳不原地打转）+ 长按基准
   /// 快照（非空=长按中或刚到尾收口待宿主取基准，basePlaybackSpeed
@@ -240,6 +273,16 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
   Timer? _fsSpeedTimer;
   int _fsSpeedTargetMs = 0;
   bool _fsSpeedStepping = false;
+
+  /// 倍速锚点校准状态（v1.3.58）：锚点位置/时刻 + 步进计数与
+  /// 起点（停表汇总日志算等效速率，步进 seek 本身不逐条打日志
+  /// 防刷屏）+ 步进 seek 待 seekComplete 标记（抑制其日志）。
+  int _fsSpeedAnchorPosMs = 0;
+  int _fsSpeedAnchorAtMs = 0;
+  int _fsSpeedSteps = 0;
+  int _fsSpeedStartPosMs = 0;
+  int _fsSpeedStartAtMs = 0;
+  bool _fsStepSeekPending = false;
   bool _fsLongPressActive = false;
   double? _fsLongPressBaseSpeed;
 
@@ -250,50 +293,105 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
       _fsLongPressBaseSpeed ?? super.basePlaybackSpeed;
 
   void _stopFsSpeedTimer() {
+    final wasActive = _fsSpeedTimer != null;
     _fsSpeedTimer?.cancel();
     _fsSpeedTimer = null;
     _fsSpeedTargetMs = 0;
+    _fsStepSeekPending = false;
+    if (wasActive && _fsSpeedSteps > 0) {
+      // 步进汇总（开始行在 _armFsSpeedTimer）：等效速率=
+      // 实际位置增量/流逝时间，日志可直接核倍速是否真生效
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final elapsed = now - _fsSpeedStartAtMs;
+      final advanced = _lastRawTickMs - _fsSpeedStartPosMs;
+      final eff = elapsed > 0
+          ? (advanced / elapsed).toStringAsFixed(2)
+          : '-';
+      LogBus.instance.log(LogLevel.info, _kernelTag,
+          '倍速步进汇总 target=${_playbackSpeed.value}x '
+          'steps=$_fsSpeedSteps pos=$_fsSpeedStartPosMs->'
+          '${_lastRawTickMs}ms elapsed=${elapsed}ms effective=${eff}x');
+    }
+    _fsSpeedSteps = 0;
   }
 
-  /// 按当前目标倍速（_playbackSpeed 显示值）启停差值步进：
-  /// 目标 >2 且播放中非直播才步进；暂停时停表、play() 再启
-  ///（菜单 3x 暂停不跳、恢复继续等效 3x）。
+  /// 步进专用直 seek：不 pause（pause→seek→play 时序把 FS 播放
+  /// 打停是 v1.3.57 无效速根因）、不挂落点验证（验证重试走
+  /// pause 时序同病）、不逐条打日志（汇总见 _stopFsSpeedTimer）。
+  /// 到尾走 seekTo 收口连播。channel 失败仍打 W 留痕。
+  void _stepSeek(int targetMs) {
+    if (durationInMilliseconds > 0 &&
+        targetMs >= durationInMilliseconds) {
+      _stopFsSpeedTimer();
+      unawaited(seekTo(Duration(milliseconds: durationInMilliseconds),
+          isSeek: false));
+      return;
+    }
+    _clearSeekVerify();
+    _seekGuardMs = null;
+    _fsSpeedTargetMs = targetMs;
+    _fsSpeedSteps += 1;
+    _fsStepSeekPending = true;
+    position.value = targetMs ~/ 1000;
+    unawaited(KernelBridgeManager.seekTo(targetMs).then((ok) {
+      if (!ok) {
+        LogBus.instance.log(LogLevel.warn, _kernelTag,
+            '倍速步进 seek channel 失败 target=${targetMs}ms');
+      }
+    }));
+  }
+
+  /// 按当前目标倍速（_playbackSpeed 显示值）启停锚点校准步进：
+  /// 目标 >2 且播放中非直播才步进；暂停时停表、play() 再启。
+  /// 每 500ms 算期望位置（锚点+目标倍速×流逝），实际 tick 已到
+  /// 不跳、落后直 seek 到期望——播放冻结与 2x 前进都等效目标。
   void _armFsSpeedTimer() {
     _stopFsSpeedTimer();
     if (!_isFs || isLive) return;
     final target = _playbackSpeed.value;
     final applied = bridgeFsAppliedSpeed(target);
-    final stepMs = bridgeSpeedStepMs(
-        targetSpeed: target, appliedSpeed: applied, intervalMs: 500);
-    if (stepMs <= 0) return;
+    if (bridgeSpeedStepMs(
+            targetSpeed: target, appliedSpeed: applied, intervalMs: 500) <=
+        0) {
+      return;
+    }
     if (playerStatus.value != PlayerStatus.playing || _heldByPause) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _fsSpeedAnchorPosMs =
+        _lastRawTickMs > 0 ? _lastRawTickMs : positionInMilliseconds;
+    _fsSpeedAnchorAtMs = now;
+    _fsSpeedStartPosMs = _fsSpeedAnchorPosMs;
+    _fsSpeedStartAtMs = now;
+    _fsSpeedTargetMs = _fsSpeedAnchorPosMs;
     LogBus.instance.log(LogLevel.info, _kernelTag,
-        '倍速补足步进 target=${target}x applied=${applied}x '
-        'step=${stepMs}ms/500ms pos=${positionInMilliseconds}ms');
+        '倍速步进开始 target=${target}x applied=${applied}x '
+        'pos=${_fsSpeedAnchorPosMs}ms');
     _fsSpeedTimer =
         Timer.periodic(const Duration(milliseconds: 500), (_) {
       if (playerStatus.value != PlayerStatus.playing || _heldByPause) {
         _stopFsSpeedTimer();
         return;
       }
-      if (isBuffering.value) return; // 缓冲中不跳，恢复后继续
-      final base = positionInMilliseconds > _fsSpeedTargetMs
-          ? positionInMilliseconds
-          : _fsSpeedTargetMs;
-      var next = base + stepMs;
-      if (durationInMilliseconds > 0 && next >= durationInMilliseconds) {
-        next = durationInMilliseconds;
-        _stopFsSpeedTimer();
+      if (isBuffering.value) {
+        // 缓冲中不跳且锚点时钟暂停，恢复后不追赶式大跳
+        _fsSpeedAnchorAtMs += 500;
+        _fsSpeedStartAtMs += 500;
+        return;
       }
-      _fsSpeedTargetMs = next;
-      _fsSpeedStepping = true;
-      unawaited(seekTo(Duration(milliseconds: next), isSeek: false));
-      _fsSpeedStepping = false;
+      final desired = bridgeSpeedDesiredMs(
+        anchorPosMs: _fsSpeedAnchorPosMs,
+        anchorAtMs: _fsSpeedAnchorAtMs,
+        nowMs: DateTime.now().millisecondsSinceEpoch,
+        targetSpeed: target,
+      );
+      final next = bridgeSpeedStepTargetMs(
+          desiredMs: desired, actualMs: _lastRawTickMs);
+      if (next != null) _stepSeek(next);
     });
   }
 
   /// FS 目标倍速下发收口：显示值先行（OSD/菜单恒显目标倍速），
-  /// 桥下发钳 2x，差值步进随启停。
+  /// 桥下发钳 2x，锚点校准步进随启停。
   Future<void> _applyFsTargetSpeed(double target) async {
     _playbackSpeed.value = target;
     final applied = bridgeFsAppliedSpeed(target);
@@ -304,7 +402,7 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
   }
 
   /// 结束 FS 长按并恢复菜单基准（松手/暂停/cancel 共用）；
-  /// 基准 >2 时恢复后差值步进自动续上。
+  /// 基准 >2 时恢复后锚点校准步进自动续上。
   Future<void> _endFsLongPress({bool log = false}) async {
     if (!_fsLongPressActive) return;
     final restore = _fsLongPressBaseSpeed ?? Pref.playSpeedDefault;
@@ -529,10 +627,15 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
       case 'seekComplete':
         // 只留痕不解守卫（与位置更新一拍竞态，见 _seekGuardMs 注释）；
         // FS 若发此事件而 tick 不到点，日志可区分「桥报完成但没跳」
-        // 与「桥根本没响应」
-        LogBus.instance.log(LogLevel.info, _kernelTag,
-            'seekComplete 事件 tick=${_lastRawTickMs}ms '
-            'target=${_seekGuardMs}ms');
+        // 与「桥根本没响应」。步进 seek 的 seekComplete 不打（每
+        // 500ms 一条刷屏，步进只打开始/汇总）
+        if (_fsStepSeekPending) {
+          _fsStepSeekPending = false;
+        } else {
+          LogBus.instance.log(LogLevel.info, _kernelTag,
+              'seekComplete 事件 tick=${_lastRawTickMs}ms '
+              'target=${_seekGuardMs}ms');
+        }
         isSeeking.value = false;
         onSeekEnd();
       default:
@@ -801,7 +904,7 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
     await KernelBridgeManager.play();
     playerStatus.value = PlayerStatus.playing;
     WakelockPlus.toggle(enable: true);
-    _armFsSpeedTimer(); // 菜单 >2x 暂停恢复后差值步进续上
+    _armFsSpeedTimer(); // 菜单 >2x 暂停恢复后锚点校准步进续上
   }
 
   @override
@@ -872,7 +975,12 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
           'seek 被拒：playerCount=0 target=${position.inMilliseconds}ms');
       return;
     }
-    if (!_fsSpeedStepping) _fsSpeedTargetMs = 0; // 手动 seek 后步进以新位为基准
+    if (!_fsSpeedStepping && _fsSpeedTimer != null) {
+      // 手动 seek 后锚点重置到新位，步进期望从新位续算不跳回旧位
+      _fsSpeedAnchorPosMs = position.inMilliseconds;
+      _fsSpeedAnchorAtMs = DateTime.now().millisecondsSinceEpoch;
+      _fsSpeedTargetMs = position.inMilliseconds;
+    }
     if (position < Duration.zero) position = Duration.zero;
     // seek 到尾即播完收口：不真 seek（FS 桥 seek 到 EOF 不发
     // completed、停末帧=「快进无反应」），直接走连播状态机；
@@ -979,7 +1087,7 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
 
   /// 长按倍速：IJK 走基类加压（桥 setSpeed 真实现无上限）；
   /// FS 走统一倍速状态机——目标按菜单基准算（自动双倍=基准×2，
-  /// 否则 longPressSpeed），桥下发钳 2x + 差值步进补足，OSD 显
+  /// 否则 longPressSpeed），桥下发钳 2x + 锚点校准步进补足，OSD 显
   /// 目标倍速（_playbackSpeed 同步），松手恢复菜单基准（基准 >2
   /// 步进续上）。菜单倍速与长按叠加口径即此；长按中菜单变速
   /// 互斥（见 setPlaybackSpeed）。
@@ -1027,7 +1135,7 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
   }
 
   /// 倍速下发：IJK 直下发；FS 桥上限 2x——目标 >2 下发 2x +
-  /// 定时步进补差值等效目标倍速，<=2 直下发停步进。显示值恒
+  /// 锚点校准步进等效目标倍速，<=2 直下发停步进。显示值恒
   /// 目标倍速（菜单/OSD）。长按中外部变速互斥：长按结束，
   /// 新速成为菜单基准（防松手把用户刚选的倍速恢复掉）。
   @override
