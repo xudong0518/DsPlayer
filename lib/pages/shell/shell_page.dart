@@ -36,7 +36,6 @@ import 'package:ds_player/app/catalog.dart';
 import 'package:ds_player/router/app_pages.dart';
 import 'package:ds_player/services/automation/ui_actions.dart';
 import 'package:ds_player/services/site/site_service.dart';
-import 'package:ds_player/services/pan/pan_drive.dart';
 import 'package:ds_player/services/log/log_settings.dart';
 import 'package:flutter/services.dart'
     show
@@ -49,6 +48,7 @@ import 'package:flutter/services.dart'
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:get/get.dart';
+import 'package:ds_player/services/pan/pan_drive.dart';
 
 /// 壳内 Tab 切换（首页推荐跳分类等场景）
 class ShellController extends GetxController {
@@ -148,45 +148,10 @@ class ShellController extends GetxController {
     revalidateScopedSites();
   }
 
+
   /// 启用守门：把 [target] 计入启用态后总项数是否超 maxNavCount
   ///（管理页启停开关与编辑弹层保存共用）。target 不在现有列表（新增）
   /// 时按其 enabled 追加计数
-  /// v1.3.60 系统托管网盘 tab 同步：启用自建账号 → 生成/更新白名单，
-  /// 删光/全停用 → 移除，用户停用过（dismissed）不复活。
-  void syncPanTab() {
-    PanDriveStore.instance.ensureLoaded();
-    final keys = [
-      for (final a in PanDriveStore.instance.drives)
-        if (a.enabled) panSiteKeyOf(a.id),
-    ];
-    final next = syncPanTabConfig(
-      customTabs.toList(),
-      keys,
-      dismissed: Pref.panTabDismissed,
-    );
-    if (next.length == customTabs.length &&
-        next.every((c) => customTabs.contains(c))) {
-      return;
-    }
-    saveCustomTabs(next, systemSync: true);
-  }
-
-  /// v1.3.60 浏览直达：选中该 pan 源落网盘 tab 根目录。tab 被用户
-  /// 停用/删除时退化切点播页并选该源。返回是否成功切换。
-  bool openPanSite(String siteKey) {
-    syncPanTab();
-    if (!Get.isRegistered<SiteController>()) return false;
-    final site = SiteController.to.byKey(siteKey);
-    if (site == null) return false;
-    final tab = customTabById(panTabId);
-    if (tab != null && tab.enabled) {
-      SiteController.to.setScopedSite(panTabId, site);
-      return switchToId('nav.custom.$panTabId');
-    }
-    SiteController.to.setCurrent(site);
-    return switchToId('nav.vod');
-  }
-
   bool navCountExceeds(CustomTabConfig target) {
     var n =
         3 +
@@ -386,10 +351,14 @@ class _ShellPageState extends State<ShellPage> {
   late final ShellController _shell = Get.put(ShellController());
 
   /// TV 形态焦点分区（docs/ui/TV-FOCUS-NAV-DESIGN.md §六）：左栏 Rail 与
-  /// 内容区各一个 scope 节点。2026-09-26 用户拍板交互反转：方向键**单向
-  /// 通道**——Rail 按右进内容区（+ 上下端点回绕循环），内容区方向键困在
-  /// 域内不逃回 Rail，唯一逃离通道 = 返回键
+  /// 内容区各一个 scope 节点。2026-12-29 主人真机纠正为**双向跨栏**：
+  /// Rail 按右进内容区（记忆/首项），内容区最左再按左回 Rail 当前项
+  /// （DsFocusBoundary 边界通知）；返回键分层保留为另一条通道
   final _railScope = FocusScopeNode();
+
+  /// Rail 键层节点（白名单标签，DsFocusable 让行判定认此标签）
+  final _railKeyNode =
+      dsKeyLayerNode('dsRailKey', canRequestFocus: false);
   final _contentScope = FocusScopeNode();
 
   /// Rail 项焦点节点表（nav id → 节点）：返回键从内容区回 Rail 时落
@@ -505,9 +474,9 @@ class _ShellPageState extends State<ShellPage> {
   }
 
   /// Rail 域键层拦截（挂 Rail 容器 Focus.onKeyEvent，事件链上先于全局
-  /// Shortcuts/Actions）：↑↓ 域内线性循环（端点回绕）。
-  /// **按右不再进内容区**（2026-09-27 用户拍板：没点确认键不该获得对应
-  /// 页面的焦点——进内容区唯一通道 = OK 激活 Rail 项）。
+  /// Shortcuts/Actions）：↑↓ 域内线性循环（端点回绕）；→ 跨栏进内容区
+  /// （2026-12-29 主人纠正：左导航与内容区双向互通，落记忆/首项；
+  /// OK 激活 Rail 项切页后落新页首项的原语义不变）。
   /// ← 与其余键放行（域内几何移动无候选自然不动）。
   /// 只在焦点位于 Rail 域内时消费——焦点不在（如散焦态）不抢
   KeyEventResult _onRailKey(FocusNode node, KeyEvent event) {
@@ -522,6 +491,11 @@ class _ShellPageState extends State<ShellPage> {
       case LogicalKeyboardKey.arrowDown:
         moveFocusWrapInScope(_railScope, forward: true);
         return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowRight:
+        final entered = focusScopeMemoryOrFirst(_contentScope);
+        dsDirKeyLog('right rail -> content entered=$entered '
+            'focus=${dsFocusNodeId(FocusManager.instance.primaryFocus)}');
+        return KeyEventResult.handled;
       default:
         return KeyEventResult.ignored;
     }
@@ -533,6 +507,7 @@ class _ShellPageState extends State<ShellPage> {
     UiActions.unbindOwner('ui');
     _customTabsWorker?.dispose();
     _railScope.dispose();
+    _railKeyNode.dispose();
     _contentScope.dispose();
     for (final n in _railNodes.values) {
       n.dispose();
@@ -678,9 +653,10 @@ class _ShellPageState extends State<ShellPage> {
     if (isWideLayout) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _contentScope.context != null) {
-          _contentScope
-            ..requestFocus()
-            ..nextFocus();
+          // 与 Rail 右进内容同口径落焦（可见候选+阅读序首项+校验）：
+          // 旧 requestFocus+nextFocus 遍历序首项可能是保活页/顶栏
+          // 图标，落焦后记忆被污染、右进内容反复落顶栏（v1.3.43 日志）
+          focusScopeMemoryOrFirst(_contentScope);
         }
       });
     }
@@ -741,15 +717,17 @@ class _ShellPageState extends State<ShellPage> {
               return Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // 焦点分区：左栏 scope + 键层拦截。方向键单向通道（2026-09-26
-                  // 用户拍板）：Rail 按右进内容区 + 上下端点回绕循环（一直按下
-                  // 从「设置」回「首页」）；内容区方向键困域内，不再按左逃回
-                  // Rail——逃离只走返回键（_onBackInvoked 分层）。
+                  // 焦点分区：左栏 scope + 键层拦截。双向跨栏（2026-12-29
+                  // 主人纠正）：Rail 按右进内容区 + 上下端点回绕循环（一直按下
+                  // 从「设置」回「首页」）；内容区最左再按左回 Rail 当前项
+                  // （内容 scope onBoundary），返回键分层保留。
                   // 拦截必须挂 Focus.onKeyEvent 而非 DsFocusScope.onBoundary：
                   // 方向键在焦点项的 DsFocusable Actions 层就被 DirectionalFocus
                   // fallback 消费，scope 级 Actions 收不到边界事件（真机实锤，
                   // 与播放器控制栏 onKeyEvent 同构方案）
                   Focus(
+                    // 白名单键层标签（DsFocusable 让行判定认此标签）
+                    focusNode: _railKeyNode,
                     onKeyEvent: _onRailKey,
                     child: DsFocusScope(
                       node: _railScope,
@@ -776,10 +754,15 @@ class _ShellPageState extends State<ShellPage> {
             },
           ),
           Expanded(
-            // 内容区独立 scope 无边界回调：方向键到域边即停（焦点困域，
-            // 逃离唯一通道 = 返回键 → _onBackInvoked 交回 Rail 当前项）
+            // 内容区独立 scope + 左边界回调：最左再按左跨栏回 Rail 当前项
+            // （2026-12-29 双向跨栏；其余方向不接管，域内几何移动照常）
             child: DsFocusScope(
               node: _contentScope,
+              onBoundary: (dir) {
+                if (dir != TraversalDirection.left) return false;
+                _focusRailCurrent();
+                return true;
+              },
               child: _buildTvContent(context),
             ),
           ),
