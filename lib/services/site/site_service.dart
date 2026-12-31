@@ -3,7 +3,6 @@ import 'dart:io' show Directory, File;
 import 'dart:async' show unawaited;
 
 import 'package:ds_player/utils/json_utils.dart';
-import 'package:ds_player/utils/text_sanitize.dart';
 
 import 'package:ds_player/http/init.dart' show T4Request;
 import 'package:ds_player/models/common/custom_tab.dart';
@@ -86,11 +85,10 @@ class SourceProfile {
     'lastRefresh': lastRefresh,
   };
 
-  // Hive 存量读回消毒（profile 名可能带截断 emoji 的孤立代理）
   factory SourceProfile.fromMap(Map map) => SourceProfile(
-    id: sanitizeLoneSurrogates(map['id']?.toString() ?? ''),
-    name: sanitizeLoneSurrogates(map['name']?.toString() ?? ''),
-    url: sanitizeLoneSurrogates(map['url']?.toString() ?? ''),
+    id: map['id']?.toString() ?? '',
+    name: map['name']?.toString() ?? '',
+    url: map['url']?.toString() ?? '',
     enabled: map['enabled'] == true,
     lastRefresh: map['lastRefresh'] is int ? map['lastRefresh'] as int : 0,
   );
@@ -917,7 +915,7 @@ class SiteController extends GetxController {
     // 每次重建直接从网盘账号表派生；账号增删改后调 refreshPanSites()
     try {
       PanDriveStore.instance.ensureLoaded();
-      for (final a in PanDriveStore.instance.drives) {
+      for (final a in PanDriveStore.instance.drives.where((a) => a.enabled)) {
         final s = panSiteOf(a);
         if (!merged.any((m) => m.key == s.key)) merged.add(s);
       }
@@ -1289,11 +1287,7 @@ class SiteController extends GetxController {
   /// 字符串——这里统一落 JsonUtils 容错解析兜底（失败返回 null）
   @visibleForTesting
   static Map<String, dynamic>? configMapOf(dynamic data) {
-    if (data is Map) {
-      // dio 自动解码的 Map 不经 JsonUtils.parse，孤立代理在此消毒
-      return Map<String, dynamic>.from(
-          sanitizeDecoded(data) as Map<dynamic, dynamic>);
-    }
+    if (data is Map) return Map<String, dynamic>.from(data);
     if (data is String) {
       final json = JsonUtils.parse(data);
       if (json is Map) return Map<String, dynamic>.from(json);
