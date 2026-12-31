@@ -240,8 +240,13 @@ object KernelBridgeHost {
                 }
             }
             "setSpeed" -> {
-                bridge?.setSpeed((call.argument<Number>("speed") ?: 1.0).toFloat())
-                result.success(true)
+                val b = bridge
+                if (b == null) {
+                    result.error("NO_BRIDGE", "桥未驻留，setSpeed 未下发", null)
+                } else {
+                    b.setSpeed((call.argument<Number>("speed") ?: 1.0).toFloat())
+                    result.success(true)
+                }
             }
             "release" -> {
                 try {
