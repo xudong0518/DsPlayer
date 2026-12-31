@@ -43,6 +43,7 @@ class PanDriveAccount {
     this.headers = '',
     this.checkedAt = 0,
     this.ok = false,
+    this.enabled = true,
   });
 
   /// 稳定 id（源 key = `pan_<id>`，勿改）
@@ -85,6 +86,9 @@ class PanDriveAccount {
   /// 最近一次连接测试结果
   final bool ok;
 
+  /// 是否启用（v1.3.60：关 = 虚拟源下线、网盘 tab 隐藏该账号）
+  final bool enabled;
+
   String get statusLabel =>
       checkedAt == 0 ? '未测试' : (ok ? '连接正常' : '连接失败');
 
@@ -102,6 +106,7 @@ class PanDriveAccount {
     String? headers,
     int? checkedAt,
     bool? ok,
+    bool? enabled,
   }) =>
       PanDriveAccount(
         id: id,
@@ -118,6 +123,7 @@ class PanDriveAccount {
         headers: headers ?? this.headers,
         checkedAt: checkedAt ?? this.checkedAt,
         ok: ok ?? this.ok,
+        enabled: enabled ?? this.enabled,
       );
 
   Map<String, dynamic> toJson() => {
@@ -135,6 +141,7 @@ class PanDriveAccount {
         'headers': headers,
         'checkedAt': checkedAt,
         'ok': ok,
+        'enabled': enabled,
       };
 
   static PanDriveAccount? fromJson(Map<String, dynamic> json) {
@@ -159,6 +166,7 @@ class PanDriveAccount {
       headers: s('headers'),
       checkedAt: json['checkedAt'] is int ? json['checkedAt'] as int : 0,
       ok: json['ok'] == true,
+      enabled: json['enabled'] != false,
     );
   }
 }
