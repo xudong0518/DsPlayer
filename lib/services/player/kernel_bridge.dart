@@ -234,11 +234,19 @@ abstract final class KernelBridgeManager {
     }
   }
 
-  static Future<void> setSpeed(double speed) async {
+  /// setSpeed 下发。返回 channel 是否送达：此前错误只在 debug
+  /// 打一行、release 静默吞（FS 长按倍速无反应无从定性，
+  /// 2026-12-31 真机），失败落 W 级日志同 seekTo 口径。
+  /// 注意送达≠插件真生效：FS 桥 setSpeed 疑似空实现，长按已
+  /// 改步进 seek 绕行（ijk_kernel bridgeLongPressStepMs）。
+  static Future<bool> setSpeed(double speed) async {
     try {
       await _channel.invokeMethod<Object>('setSpeed', {'speed': speed});
+      return true;
     } catch (e) {
-      if (kDebugMode) debugPrint('[bridge] setSpeed: $e');
+      LogBus.instance
+          .log(LogLevel.warn, 'bridge', 'setSpeed($speed) 下发失败: $e');
+      return false;
     }
   }
 
