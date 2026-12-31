@@ -44,18 +44,40 @@ bool bridgeSeekVerified(int rawMs, int targetMs) =>
 /// seek 重试判定：已重试次数未达上限才重试（attempts 为已重试数）
 bool bridgeSeekRetryDue(int attempts) => attempts < 2;
 
-/// FS 长按快进步长（2026-12-31 主人真机 v1.3.55：底栏快进钮可以、
-/// 屏幕按住不松手快进不行）。长按语义是倍速加压（基类
-/// setLongPressStatus → setPlaybackSpeed → 桥 setSpeed），接口
-/// IKernelBridge 有 setSpeed 且 IJK 桥真实现，但 FS 桥在市场插件
-/// APK 内、setSpeed 疑似空实现（channel 不报错、宿主错误又被静默
-/// 吞，感知=按住没反应）。宿主绕法：FS 长按改定时步进 seek——
-/// 每 interval 额外跳 (speed-1)*interval，与正常播放叠加等效
-/// speed 倍速；步长钳 [500,4000]ms 防极端倍速一跳过头/无感。
-int bridgeLongPressStepMs(double speed, int intervalMs) {
-  final extra = ((speed - 1) * intervalMs).round();
-  return extra.clamp(500, 4000);
+/// FS 桥倍速上限（2026-12-31 主人真机纠正 v1.3.55/56 口径：底栏
+/// 倍速 2.0 可以、3.0 不行，长按 3.0 同理——FS 桥 setSpeed 不是
+/// 空实现，而是上限 2x，>2 被拒绝/钳制且 channel 不报错）。
+/// 宿主统一绕法：目标倍速 >2 时桥只下发 2x，差值靠每 500ms
+/// 定时步进 seek 补足（桥 2x 播放 + 步进 (target-2)*500ms，
+/// 等效 target 倍速）；目标 <=2 直下发真倍速、不步进（画面顺滑）。
+/// 菜单倍速与长按倍速共用同一台状态机（见 _applyFsTargetSpeed），
+/// 长按目标按菜单基准算（自动双倍=基准×2，否则 longPressSpeed），
+/// 松手恢复菜单基准；长按中菜单变速互斥——长按结束、新速为基准。
+const double bridgeFsMaxSpeed = 2.0;
+
+/// FS 桥实际下发倍速：目标钳到上限 2x
+double bridgeFsAppliedSpeed(double targetSpeed) =>
+    targetSpeed > bridgeFsMaxSpeed ? bridgeFsMaxSpeed : targetSpeed;
+
+/// 倍速差值步进量：每 interval 额外跳 (target-applied)*interval，
+/// 差值 <=0 返回 0（不步进）；钳 [0,4000]ms 防极端倍速一跳过头
+///（4000/500ms=额外 8x，叠桥 2x 等效上限 10x）。
+int bridgeSpeedStepMs({
+  required double targetSpeed,
+  required double appliedSpeed,
+  required int intervalMs,
+}) {
+  final extra = ((targetSpeed - appliedSpeed) * intervalMs).round();
+  return extra <= 0 ? 0 : extra.clamp(0, 4000);
 }
+
+/// 长按步长（兼容旧名）：桥下发钳 2x 后的差值步进，如 3x 每
+/// 500ms 步进 500ms（桥 2x 同期前进 1000ms，合计等效 3x）。
+int bridgeLongPressStepMs(double speed, int intervalMs) => bridgeSpeedStepMs(
+      targetSpeed: speed,
+      appliedSpeed: bridgeFsAppliedSpeed(speed),
+      intervalMs: intervalMs,
+    );
 
 /// 桥接内核（IJK/FS）播完兜底判定（2026-12-31 主人真机 v1.3.52 实锤：
 /// FS 桥播完不发 completed，position 151s 超 duration 137s 还在走、
@@ -209,23 +231,91 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
   int _lastRawTickMs = 0;
   int _lastRawTickAt = 0;
 
-  /// FS 长按步进 seek 定时器（见 bridgeLongPressStepMs）与上次
-  /// 步进目标：tick 滞后时以目标为基准续跳，不原地打转
-  Timer? _fsLongPressTimer;
-  int _fsLongPressTargetMs = 0;
+  /// FS 倍速差值步进状态（菜单倍速与长按共用，见
+  /// bridgeFsAppliedSpeed）：定时器 + 上次步进目标（position 只有
+  /// 秒粒度，tick 滞后时以目标为基准续跳不原地打转）+ 长按基准
+  /// 快照（非空=长按中或刚到尾收口待宿主取基准，basePlaybackSpeed
+  /// 据此不把临时倍速带进下一集）+ 步进 seek 自身标记（手动 seek
+  /// 时清步进目标，防跳回旧目标）。
+  Timer? _fsSpeedTimer;
+  int _fsSpeedTargetMs = 0;
+  bool _fsSpeedStepping = false;
+  bool _fsLongPressActive = false;
+  double? _fsLongPressBaseSpeed;
 
-  void _stopFsLongPress({bool log = false}) {
-    final wasActive = _fsLongPressTimer != null;
-    _fsLongPressTimer?.cancel();
-    _fsLongPressTimer = null;
-    _fsLongPressTargetMs = 0;
-    if (wasActive) {
-      longPressStatus.value = false;
-      if (log) {
-        LogBus.instance.log(LogLevel.info, _kernelTag,
-            '长按快进结束 pos=${positionInMilliseconds}ms');
+  bool get _isFs => pluginKernelId == KernelId.fsplayer;
+
+  @override
+  double get basePlaybackSpeed =>
+      _fsLongPressBaseSpeed ?? super.basePlaybackSpeed;
+
+  void _stopFsSpeedTimer() {
+    _fsSpeedTimer?.cancel();
+    _fsSpeedTimer = null;
+    _fsSpeedTargetMs = 0;
+  }
+
+  /// 按当前目标倍速（_playbackSpeed 显示值）启停差值步进：
+  /// 目标 >2 且播放中非直播才步进；暂停时停表、play() 再启
+  ///（菜单 3x 暂停不跳、恢复继续等效 3x）。
+  void _armFsSpeedTimer() {
+    _stopFsSpeedTimer();
+    if (!_isFs || isLive) return;
+    final target = _playbackSpeed.value;
+    final applied = bridgeFsAppliedSpeed(target);
+    final stepMs = bridgeSpeedStepMs(
+        targetSpeed: target, appliedSpeed: applied, intervalMs: 500);
+    if (stepMs <= 0) return;
+    if (playerStatus.value != PlayerStatus.playing || _heldByPause) return;
+    LogBus.instance.log(LogLevel.info, _kernelTag,
+        '倍速补足步进 target=${target}x applied=${applied}x '
+        'step=${stepMs}ms/500ms pos=${positionInMilliseconds}ms');
+    _fsSpeedTimer =
+        Timer.periodic(const Duration(milliseconds: 500), (_) {
+      if (playerStatus.value != PlayerStatus.playing || _heldByPause) {
+        _stopFsSpeedTimer();
+        return;
       }
+      if (isBuffering.value) return; // 缓冲中不跳，恢复后继续
+      final base = positionInMilliseconds > _fsSpeedTargetMs
+          ? positionInMilliseconds
+          : _fsSpeedTargetMs;
+      var next = base + stepMs;
+      if (durationInMilliseconds > 0 && next >= durationInMilliseconds) {
+        next = durationInMilliseconds;
+        _stopFsSpeedTimer();
+      }
+      _fsSpeedTargetMs = next;
+      _fsSpeedStepping = true;
+      unawaited(seekTo(Duration(milliseconds: next), isSeek: false));
+      _fsSpeedStepping = false;
+    });
+  }
+
+  /// FS 目标倍速下发收口：显示值先行（OSD/菜单恒显目标倍速），
+  /// 桥下发钳 2x，差值步进随启停。
+  Future<void> _applyFsTargetSpeed(double target) async {
+    _playbackSpeed.value = target;
+    final applied = bridgeFsAppliedSpeed(target);
+    final ok = await KernelBridgeManager.setSpeed(applied);
+    LogBus.instance.log(LogLevel.info, _kernelTag,
+        '倍速 target=${target}x applied=${applied}x ok=$ok live=$isLive');
+    _armFsSpeedTimer();
+  }
+
+  /// 结束 FS 长按并恢复菜单基准（松手/暂停/cancel 共用）；
+  /// 基准 >2 时恢复后差值步进自动续上。
+  Future<void> _endFsLongPress({bool log = false}) async {
+    if (!_fsLongPressActive) return;
+    final restore = _fsLongPressBaseSpeed ?? Pref.playSpeedDefault;
+    _fsLongPressActive = false;
+    _fsLongPressBaseSpeed = null;
+    longPressStatus.value = false;
+    if (log) {
+      LogBus.instance.log(LogLevel.info, _kernelTag,
+          '长按快进结束 restore=${restore}x pos=${positionInMilliseconds}ms');
     }
+    await _applyFsTargetSpeed(restore);
   }
 
   void _clearSeekVerify() {
@@ -414,6 +504,7 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
         _fireCompleted(
             e.positionMs ~/ 1000, e.durationMs ~/ 1000);
       case 'error':
+        _stopFsSpeedTimer();
         LogBus.instance.log(LogLevel.error, 'ijk', 'IJK 播放错误: ${e.message}');
         PlayDiag.event('init.error', 'ijk ${e.message}');
         _dataStatus.value = DataStatus.error;
@@ -524,6 +615,13 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
 
   /// 播完收口（幂等依据 = [_completedNotified]，同 Exo 断链实锤语义）
   void _fireCompleted(int posSec, int durSec) {
+    _stopFsSpeedTimer();
+    if (_fsLongPressActive) {
+      // 到尾收口：长按结束但保留基准快照，宿主取 basePlaybackSpeed
+      // 带进下一集的是菜单基准而非临时倍速；setDataSource 清快照
+      _fsLongPressActive = false;
+      longPressStatus.value = false;
+    }
     _clearEndTimers();
     _clearSeekVerify();
     _seekGuardMs = null;
@@ -566,7 +664,9 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
     _lastHttpHeaders = httpHeaders;
     // 新会话不继承长按加压态（换集/切内核时手势事件已断）
     resetLongPressBoostState();
-    _stopFsLongPress();
+    _stopFsSpeedTimer();
+    _fsLongPressActive = false;
+    _fsLongPressBaseSpeed = null;
     this.isLive = isLive;
     this.width = width;
     this.height = height;
@@ -701,11 +801,13 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
     await KernelBridgeManager.play();
     playerStatus.value = PlayerStatus.playing;
     WakelockPlus.toggle(enable: true);
+    _armFsSpeedTimer(); // 菜单 >2x 暂停恢复后差值步进续上
   }
 
   @override
   Future<void> pause({bool notify = true, bool isInterrupt = false}) async {
-    _stopFsLongPress();
+    await _endFsLongPress(); // 长按中暂停：恢复菜单基准再停
+    _stopFsSpeedTimer(); // 菜单 >2x 步进暂停，play() 再启
     _heldByPause = true;
     _clearEndTimers();
     // 人为暂停作废 seek 验证：tick 冻结在旧位会被误判未落点，
@@ -726,6 +828,8 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
       if (playerStatus.value == PlayerStatus.playing) {
         _pausedByLifecycle = true;
         _heldByPause = true;
+        unawaited(_endFsLongPress());
+        _stopFsSpeedTimer();
         _clearEndTimers();
         debugPrint('[DSDEBUG] ijk lifecycle: 退后台($state)→暂停');
         unawaited(KernelBridgeManager.pause());
@@ -737,6 +841,7 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
       debugPrint('[DSDEBUG] ijk lifecycle: 回前台→恢复播放');
       unawaited(KernelBridgeManager.play());
       playerStatus.value = PlayerStatus.playing;
+      _armFsSpeedTimer();
     }
   }
 
@@ -751,6 +856,7 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
       await seekTo(Duration.zero, isSeek: false);
       await KernelBridgeManager.play();
       playerStatus.value = PlayerStatus.playing;
+      _armFsSpeedTimer();
     } else if (playerStatus.value == PlayerStatus.playing) {
       await pause();
     } else {
@@ -766,6 +872,7 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
           'seek 被拒：playerCount=0 target=${position.inMilliseconds}ms');
       return;
     }
+    if (!_fsSpeedStepping) _fsSpeedTargetMs = 0; // 手动 seek 后步进以新位为基准
     if (position < Duration.zero) position = Duration.zero;
     // seek 到尾即播完收口：不真 seek（FS 桥 seek 到 EOF 不发
     // completed、停末帧=「快进无反应」），直接走连播状态机；
@@ -870,68 +977,75 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
     });
   }
 
-  /// 长按倍速：IJK 走基类加压（桥 setSpeed 真实现）；FS 桥
-  /// setSpeed 疑似空实现，改定时步进 seek 等效倍速（见
-  /// bridgeLongPressStepMs）。longPressStatus 同步置位，OSD
-  /// 「x倍速播放」照常显示；松手/暂停/换集/dispose 停表。
+  /// 长按倍速：IJK 走基类加压（桥 setSpeed 真实现无上限）；
+  /// FS 走统一倍速状态机——目标按菜单基准算（自动双倍=基准×2，
+  /// 否则 longPressSpeed），桥下发钳 2x + 差值步进补足，OSD 显
+  /// 目标倍速（_playbackSpeed 同步），松手恢复菜单基准（基准 >2
+  /// 步进续上）。菜单倍速与长按叠加口径即此；长按中菜单变速
+  /// 互斥（见 setPlaybackSpeed）。
   @override
   Future<void> setLongPressStatus(bool val) async {
-    if (pluginKernelId != KernelId.fsplayer) {
+    if (!_isFs) {
       return super.setLongPressStatus(val);
     }
     if (!val) {
-      _stopFsLongPress(log: true);
+      await _endFsLongPress(log: true);
       return;
     }
     if (isLive ||
         controlsLock.value ||
-        _fsLongPressTimer != null ||
+        _fsLongPressActive ||
         playerStatus.value != PlayerStatus.playing) {
       return;
     }
-    final speed =
-        enableAutoLongPressSpeed ? playbackSpeed * 2 : longPressSpeed;
-    final stepMs = bridgeLongPressStepMs(speed, 500);
+    final base = playbackSpeed;
+    final target = enableAutoLongPressSpeed ? base * 2 : longPressSpeed;
+    _fsLongPressActive = true;
+    _fsLongPressBaseSpeed = base;
     longPressStatus.value = true;
     HapticFeedback.lightImpact();
     LogBus.instance.log(LogLevel.info, _kernelTag,
-        '长按快进开始（步进seek绕倍速）speed=${speed}x step=${stepMs}ms/500ms '
+        '长按快进开始 base=${base}x target=${target}x '
+        'applied=${bridgeFsAppliedSpeed(target)}x '
         'pos=${positionInMilliseconds}ms dur=${durationInMilliseconds}ms');
-    void step() {
-      if (playerStatus.value != PlayerStatus.playing || _heldByPause) {
-        _stopFsLongPress();
-        return;
-      }
-      final base = positionInMilliseconds > _fsLongPressTargetMs
-          ? positionInMilliseconds
-          : _fsLongPressTargetMs;
-      var target = base + stepMs;
-      if (durationInMilliseconds > 0 && target >= durationInMilliseconds) {
-        target = durationInMilliseconds;
-        _stopFsLongPress();
-      }
-      _fsLongPressTargetMs = target;
-      unawaited(seekTo(Duration(milliseconds: target), isSeek: false));
-    }
-
-    step();
-    if (longPressStatus.value) {
-      _fsLongPressTimer =
-          Timer.periodic(const Duration(milliseconds: 500), (_) => step());
-    }
+    await _applyFsTargetSpeed(target);
   }
 
   @override
   Future<void> cancelLongPressBoost() async {
-    _stopFsLongPress();
-    await super.cancelLongPressBoost();
+    if (!_isFs) {
+      await super.cancelLongPressBoost();
+      return;
+    }
+    if (_fsLongPressActive) {
+      await _endFsLongPress();
+    } else {
+      // 到尾收口后的基准快照一并清；菜单 >2x 步进不归长按管，不停表
+      _fsLongPressBaseSpeed = null;
+      longPressStatus.value = false;
+    }
   }
 
+  /// 倍速下发：IJK 直下发；FS 桥上限 2x——目标 >2 下发 2x +
+  /// 定时步进补差值等效目标倍速，<=2 直下发停步进。显示值恒
+  /// 目标倍速（菜单/OSD）。长按中外部变速互斥：长按结束，
+  /// 新速成为菜单基准（防松手把用户刚选的倍速恢复掉）。
   @override
   Future<void> setPlaybackSpeed(double speed) async {
     lastPlaybackSpeed = playbackSpeed;
-    await KernelBridgeManager.setSpeed(speed);
-    _playbackSpeed.value = speed;
+    if (!_isFs) {
+      await KernelBridgeManager.setSpeed(speed);
+      _playbackSpeed.value = speed;
+      return;
+    }
+    if (_fsLongPressActive) {
+      _fsLongPressActive = false;
+      longPressStatus.value = false;
+      LogBus.instance.log(LogLevel.info, _kernelTag,
+          '长按中菜单变速，长按结束 newBase=${speed}x');
+    }
+    _fsLongPressBaseSpeed = null;
+    await _applyFsTargetSpeed(speed);
   }
 
   @override
@@ -953,7 +1067,9 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
       return;
     }
     _playerCount = 0;
-    _stopFsLongPress();
+    _stopFsSpeedTimer();
+    _fsLongPressActive = false;
+    _fsLongPressBaseSpeed = null;
     _clearEndTimers();
     _clearSeekVerify();
     kernelCommonDispose();
