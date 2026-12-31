@@ -29,6 +29,20 @@ import 'package:material_ui/material_ui.dart';
 bool seekTickAcceptable(int rawMs, int targetMs, int guardAgeMs) =>
     (rawMs - targetMs).abs() <= 2000 || guardAgeMs >= 5000;
 
+/// seek 落点验证（2026-12-31 主人真机 v1.3.53：FS 自动下一集已好、
+/// 快进仍无反应）。宿主 seek 链与 IJK 共用且 IJK 真机 seek 全通，
+/// FS 桥 seekTo 在插件 APK 内（不在本仓）静默失效时宿主此前无从
+/// 感知：channel 错误被吞、position 守卫 5s 后进度跳回原位。
+/// 改为可验证：seek 后 2.5s 以原始 tick 判定落点（±2s，同守卫
+/// 容差），未落点按 pause→seek→play 时序重试（上限 2 次，第二次
+/// 先重绑 Surface——FS 尺寸握手历史与 seek 无反应同源），仍失败
+/// 打 W 级日志留痕（导出日志可定性插件侧形态）。
+bool bridgeSeekVerified(int rawMs, int targetMs) =>
+    (rawMs - targetMs).abs() <= 2000;
+
+/// seek 重试判定：已重试次数未达上限才重试（attempts 为已重试数）
+bool bridgeSeekRetryDue(int attempts) => attempts < 2;
+
 /// 桥接内核（IJK/FS）播完兜底判定（2026-12-31 主人真机 v1.3.52 实锤：
 /// FS 桥播完不发 completed，position 151s 超 duration 137s 还在走、
 /// 不连播）。原生 completed 不再是唯一入口，对齐 Exo 两段 tick 兜底：
@@ -172,6 +186,24 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
     _seekGuardAt = DateTime.now().millisecondsSinceEpoch;
   }
 
+  /// seek 落点验证状态（见 bridgeSeekVerified）：目标/已重试次数/
+  /// seek 前是否在播（重试时序据此决定是否补 play）/最近原始 tick
+  /// （守卫丢弃的 tick 也记录——验证判定的事实源）
+  Timer? _seekVerifyTimer;
+  int _seekAttempts = 0;
+  bool _seekWasPlaying = false;
+  int _lastRawTickMs = 0;
+  int _lastRawTickAt = 0;
+
+  void _clearSeekVerify() {
+    _seekVerifyTimer?.cancel();
+    _seekVerifyTimer = null;
+    _seekAttempts = 0;
+  }
+
+  String get _kernelTag =>
+      pluginKernelId == KernelId.fsplayer ? 'fs' : 'ijk';
+
   /// 锁屏时被本 observer 暂停的标记：回前台只恢复自己暂停的
   bool _pausedByLifecycle = false;
 
@@ -276,6 +308,9 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
           debugPrint('[DSDEBUG] ijk prepared dur=${e.durationMs}ms');
         }
       case 'position':
+        // 原始 tick 先记录（守卫丢弃的也算）：seek 落点验证的事实源
+        _lastRawTickMs = e.positionMs;
+        _lastRawTickAt = DateTime.now().millisecondsSinceEpoch;
         // seek 进行中的 tick 读数不可信（见 _seekGuardMs），保持 seekTo
         // 的乐观值不覆盖；listeners（弹幕逐秒/进度记忆/跳片尾）一并跳过
         // ——旧值/0 不该驱动它们
@@ -283,7 +318,14 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
         if (guardMs != null) {
           final age = DateTime.now().millisecondsSinceEpoch - _seekGuardAt;
           if (seekTickAcceptable(e.positionMs, guardMs, age)) {
+            if (bridgeSeekVerified(e.positionMs, guardMs) &&
+                _seekVerifyTimer != null) {
+              LogBus.instance.log(LogLevel.info, _kernelTag,
+                  'seek 落点确认 target=${guardMs}ms tick=${e.positionMs}ms '
+                  '重试=$_seekAttempts');
+            }
             _seekGuardMs = null;
+            _clearSeekVerify();
           } else {
             break;
           }
@@ -361,6 +403,12 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
       case 'firstFrame':
         notifyFirstFrame();
       case 'seekComplete':
+        // 只留痕不解守卫（与位置更新一拍竞态，见 _seekGuardMs 注释）；
+        // FS 若发此事件而 tick 不到点，日志可区分「桥报完成但没跳」
+        // 与「桥根本没响应」
+        LogBus.instance.log(LogLevel.info, _kernelTag,
+            'seekComplete 事件 tick=${_lastRawTickMs}ms '
+            'target=${_seekGuardMs}ms');
         isSeeking.value = false;
         onSeekEnd();
       default:
@@ -444,6 +492,8 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
   /// 播完收口（幂等依据 = [_completedNotified]，同 Exo 断链实锤语义）
   void _fireCompleted(int posSec, int durSec) {
     _clearEndTimers();
+    _clearSeekVerify();
+    _seekGuardMs = null;
     if (_completedNotified) {
       debugPrint('[DSDEBUG] ijk 播完收口幂等跳过(pos=$posSec/dur=$durSec)');
       return;
@@ -503,6 +553,8 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
     _heldByPause = false;
     _seekEndCompleted = false;
     _clearEndTimers();
+    _clearSeekVerify();
+    _seekGuardMs = null;
     _lastTickPositionMs = 0;
     _lastTickDurationMs = 0;
     _loggedUnknownEvents.clear();
@@ -621,6 +673,9 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
   Future<void> pause({bool notify = true, bool isInterrupt = false}) async {
     _heldByPause = true;
     _clearEndTimers();
+    // 人为暂停作废 seek 验证：tick 冻结在旧位会被误判未落点，
+    // 重试的补 play 会把用户刚暂停的播放又拉起来
+    _clearSeekVerify();
     await KernelBridgeManager.pause();
     playerStatus.value = PlayerStatus.paused;
     WakelockPlus.toggle(enable: false);
@@ -690,9 +745,17 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
     _seekEndCompleted = false;
     _clearEndTimers();
     if (isSeek) isSeeking.value = true;
-    _guardSeekTo(position.inMilliseconds);
+    final targetMs = position.inMilliseconds;
+    _guardSeekTo(targetMs);
     this.position.value = position.inSeconds;
-    await KernelBridgeManager.seekTo(position.inMilliseconds);
+    _seekWasPlaying = playerStatus.value == PlayerStatus.playing;
+    LogBus.instance.log(LogLevel.info, _kernelTag,
+        'seek target=${targetMs}ms from=${_lastRawTickMs}ms '
+        'dur=${durationInMilliseconds}ms playing=$_seekWasPlaying '
+        'live=$isLive');
+    _seekAttempts = 0;
+    await _bridgeSeek(targetMs, first: true);
+    _armSeekVerify(targetMs);
     if (isSeek) {
       // seekComplete 事件复位 isSeeking 并回调 onSeekEnd；此处只做超时
       // 保险（事件丢失时 1.5s 后复位，避免进度条永久卡 seeking 态）
@@ -703,6 +766,68 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
         }
       });
     }
+  }
+
+  /// 桥 seek 时序：FS 播放中先 pause 再 seek 后 play（播放中 seek
+  /// 被 demuxer flush 吞掉是 FFmpeg 系播放器常见形态；pause/play
+  /// 直调桥不经 Dart 状态机，playerStatus 保持 playing 不闪暂停
+  /// 态）。IJK 播放中 seek 真机已验证全通，保持直 seek 不回归；
+  /// 重试轮（first=false）两桥统一走 pause 时序。暂停态 seek
+  /// （拖条预览）不补 play，不擅自起播。
+  Future<void> _bridgeSeek(int targetMs, {required bool first}) async {
+    final pauseFirst = !isLive &&
+        _seekWasPlaying &&
+        (!first || pluginKernelId == KernelId.fsplayer);
+    if (pauseFirst) await KernelBridgeManager.pause();
+    final ok = await KernelBridgeManager.seekTo(targetMs);
+    if (!ok) {
+      LogBus.instance.log(LogLevel.warn, _kernelTag,
+          'seek channel 失败 target=${targetMs}ms（桥未驻留或插件抛错）');
+    }
+    if (pauseFirst) await KernelBridgeManager.play();
+  }
+
+  /// seek 落点验证定时器：2.5s 后原始 tick 仍不在目标 ±2s 内
+  /// （或 tick 已停发）→ 重试；重试耗尽打 W 日志并解守卫，
+  /// 进度回真实位置（不再假装已快进）。
+  void _armSeekVerify(int targetMs) {
+    _seekVerifyTimer?.cancel();
+    _seekVerifyTimer = Timer(const Duration(milliseconds: 2500), () {
+      _seekVerifyTimer = null;
+      if (_seekGuardMs != targetMs) return; // 已确认/已被新 seek 取代
+      final tickAge =
+          DateTime.now().millisecondsSinceEpoch - _lastRawTickAt;
+      if (bridgeSeekVerified(_lastRawTickMs, targetMs) &&
+          tickAge < 2500) {
+        _seekGuardMs = null;
+        _clearSeekVerify();
+        return;
+      }
+      if (!bridgeSeekRetryDue(_seekAttempts)) {
+        LogBus.instance.log(LogLevel.warn, _kernelTag,
+            'seek 未落点 target=${targetMs}ms tick=${_lastRawTickMs}ms '
+            'tickAge=${tickAge}ms 重试=$_seekAttempts 已耗尽'
+            '（插件桥 seekTo 疑似未生效）');
+        _seekGuardMs = null;
+        _clearSeekVerify();
+        isSeeking.value = false;
+        return;
+      }
+      _seekAttempts += 1;
+      LogBus.instance.log(LogLevel.warn, _kernelTag,
+          'seek 未落点重试#$_seekAttempts target=${targetMs}ms '
+          'tick=${_lastRawTickMs}ms tickAge=${tickAge}ms');
+      _guardSeekTo(targetMs);
+      unawaited(() async {
+        // 第二次重试先重绑 Surface：FS 尺寸握手未回执时视频管线
+        // 停在等确认态、seek 看不到变化（宿主历史实锤同症状）
+        if (_seekAttempts >= 2) {
+          await KernelBridgeManager.attachSurface();
+        }
+        await _bridgeSeek(targetMs, first: false);
+        _armSeekVerify(targetMs);
+      }());
+    });
   }
 
   @override
@@ -732,6 +857,7 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
     }
     _playerCount = 0;
     _clearEndTimers();
+    _clearSeekVerify();
     kernelCommonDispose();
     statusListeners.clear();
     positionListeners.clear();
