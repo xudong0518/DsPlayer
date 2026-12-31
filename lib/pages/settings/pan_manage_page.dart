@@ -14,6 +14,8 @@ import 'package:ds_player/pages/settings/pan/pan_builtin_tab.dart';
 import 'package:ds_player/pages/common/focus/page_first_focus.dart';
 import 'package:ds_player/pages/shell/shell_page.dart';
 import 'package:ds_player/services/automation/ui_actions.dart';
+import 'package:ds_player/services/log/log_bus.dart';
+import 'package:ds_player/services/log/log_level.dart';
 import 'package:ds_player/services/pan/pan_drive.dart';
 import 'package:ds_player/services/pan/pan_driver_bootstrap.dart';
 import 'package:ds_player/services/pan/pan_drive_client.dart';
@@ -633,6 +635,9 @@ Future<void> showPanDriveEditor(
     },
   );
   if (account == null) return;
+  // 诊断（v1.3.63）：开关保存实值
+  LogBus.instance.log(LogLevel.info, 'pan',
+      '保存账号 ${account.name} showAll=${account.showAll} protocol=${account.protocol.key}');
   PanDriveStore.instance.save(account);
   refreshPanDriveSites();
   SmartDialog.showToast(editing == null ? '已添加账号' : '已保存');
