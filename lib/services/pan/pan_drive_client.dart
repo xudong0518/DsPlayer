@@ -7,9 +7,12 @@ import 'package:xml/xml.dart';
 
 /// 网盘通道异常（消息直接用于 toast 文案）
 class PanDriveException implements Exception {
-  const PanDriveException(this.message);
+  const PanDriveException(this.message, {this.unreachable = false});
 
   final String message;
+
+  /// 服务连不上（连接拒绝/DNS/超时）：预期内故障，日志降 W 不刷 E
+  final bool unreachable;
 
   @override
   String toString() => message;
@@ -106,7 +109,14 @@ abstract class _HttpBase implements PanDriveClient {
       final req = await client.openUrl(method, uri).timeout(timeout);
       _headers.forEach(req.headers.set);
       headers.forEach(req.headers.set);
-      if (body != null) req.write(body);
+      if (body != null) {
+        // HttpClientRequest 默认 latin1 编码，中文路径 JSON 直接 write 抛
+        // Invalid argument (string): Contains invalid characters。
+        // 一律 UTF-8 字节下发并钉 content-length。
+        final bytes = utf8.encode(body);
+        req.headers.contentLength = bytes.length;
+        req.add(bytes);
+      }
       final res = await req.close().timeout(timeout);
       final text = await res
           .transform(const Utf8Decoder(allowMalformed: true))
@@ -114,13 +124,17 @@ abstract class _HttpBase implements PanDriveClient {
           .timeout(timeout);
       return (status: res.statusCode, body: text);
     } on SocketException catch (e) {
-      throw PanDriveException('连接失败：${e.message}');
+      throw PanDriveException(_unreachableMessage(e), unreachable: true);
     } on HandshakeException {
       throw const PanDriveException('HTTPS 证书校验失败（可开启「容忍自签证书」）');
     } finally {
       client.close(force: true);
     }
   }
+
+  /// 连不上友好提示（纯函数可测）：地址只留 scheme://host:port 防凭据入日志
+  String _unreachableMessage(SocketException e) =>
+      panUnreachableMessage(e.message, account.url);
 
   /// JSON 请求（content-type 由调用方给）
   Future<({int status, String body})> sendJson(
@@ -133,7 +147,7 @@ abstract class _HttpBase implements PanDriveClient {
         method,
         uri,
         headers: {
-          'content-type': 'application/json',
+          'content-type': 'application/json; charset=utf-8',
           ...headers,
         },
         body: payload == null ? null : jsonEncode(payload),
@@ -499,3 +513,27 @@ class EmbyPanClient extends _HttpBase {
     return PanPlay(url: uri.toString());
   }
 }
+/// 网盘服务连不上提示（纯函数，离线可测）。
+/// [raw] = SocketException.message；[url] = 账号地址（只取 origin 防凭据外泄）。
+String panUnreachableMessage(String raw, String url) {
+  final uri = Uri.tryParse(url.trim());
+  final origin = uri == null || uri.host.isEmpty
+      ? ''
+      : '（${uri.scheme}://${uri.host}${uri.hasPort ? ':${uri.port}' : ''}）';
+  final lower = raw.toLowerCase();
+  if (lower.contains('connection refused')) {
+    return '连不上网盘服务$origin：服务未启动或地址/端口不对';
+  }
+  if (lower.contains('failed host lookup') ||
+      lower.contains('name or service not known') ||
+      lower.contains('nodename nor servname')) {
+    return '连不上网盘服务$origin：域名解析失败，检查地址与网络';
+  }
+  if (lower.contains('timed out') || lower.contains('timeout')) {
+    return '连不上网盘服务$origin：连接超时，检查服务与网络';
+  }
+  return '连不上网盘服务$origin：$raw';
+}
+
+/// 请求体 UTF-8 字节（纯函数）：中文路径 JSON 不走 latin1 write。
+List<int> panBodyUtf8Bytes(String body) => utf8.encode(body);
