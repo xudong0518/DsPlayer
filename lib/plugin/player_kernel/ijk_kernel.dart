@@ -17,6 +17,7 @@ import 'package:ds_player/utils/storage_pref.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:flutter/foundation.dart'
     show VoidCallback, debugPrint, kDebugMode;
+import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -42,6 +43,19 @@ bool bridgeSeekVerified(int rawMs, int targetMs) =>
 
 /// seek 重试判定：已重试次数未达上限才重试（attempts 为已重试数）
 bool bridgeSeekRetryDue(int attempts) => attempts < 2;
+
+/// FS 长按快进步长（2026-12-31 主人真机 v1.3.55：底栏快进钮可以、
+/// 屏幕按住不松手快进不行）。长按语义是倍速加压（基类
+/// setLongPressStatus → setPlaybackSpeed → 桥 setSpeed），接口
+/// IKernelBridge 有 setSpeed 且 IJK 桥真实现，但 FS 桥在市场插件
+/// APK 内、setSpeed 疑似空实现（channel 不报错、宿主错误又被静默
+/// 吞，感知=按住没反应）。宿主绕法：FS 长按改定时步进 seek——
+/// 每 interval 额外跳 (speed-1)*interval，与正常播放叠加等效
+/// speed 倍速；步长钳 [500,4000]ms 防极端倍速一跳过头/无感。
+int bridgeLongPressStepMs(double speed, int intervalMs) {
+  final extra = ((speed - 1) * intervalMs).round();
+  return extra.clamp(500, 4000);
+}
 
 /// 桥接内核（IJK/FS）播完兜底判定（2026-12-31 主人真机 v1.3.52 实锤：
 /// FS 桥播完不发 completed，position 151s 超 duration 137s 还在走、
@@ -194,6 +208,25 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
   bool _seekWasPlaying = false;
   int _lastRawTickMs = 0;
   int _lastRawTickAt = 0;
+
+  /// FS 长按步进 seek 定时器（见 bridgeLongPressStepMs）与上次
+  /// 步进目标：tick 滞后时以目标为基准续跳，不原地打转
+  Timer? _fsLongPressTimer;
+  int _fsLongPressTargetMs = 0;
+
+  void _stopFsLongPress({bool log = false}) {
+    final wasActive = _fsLongPressTimer != null;
+    _fsLongPressTimer?.cancel();
+    _fsLongPressTimer = null;
+    _fsLongPressTargetMs = 0;
+    if (wasActive) {
+      longPressStatus.value = false;
+      if (log) {
+        LogBus.instance.log(LogLevel.info, _kernelTag,
+            '长按快进结束 pos=${positionInMilliseconds}ms');
+      }
+    }
+  }
 
   void _clearSeekVerify() {
     _seekVerifyTimer?.cancel();
@@ -533,6 +566,7 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
     _lastHttpHeaders = httpHeaders;
     // 新会话不继承长按加压态（换集/切内核时手势事件已断）
     resetLongPressBoostState();
+    _stopFsLongPress();
     this.isLive = isLive;
     this.width = width;
     this.height = height;
@@ -671,6 +705,7 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
 
   @override
   Future<void> pause({bool notify = true, bool isInterrupt = false}) async {
+    _stopFsLongPress();
     _heldByPause = true;
     _clearEndTimers();
     // 人为暂停作废 seek 验证：tick 冻结在旧位会被误判未落点，
@@ -835,6 +870,63 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
     });
   }
 
+  /// 长按倍速：IJK 走基类加压（桥 setSpeed 真实现）；FS 桥
+  /// setSpeed 疑似空实现，改定时步进 seek 等效倍速（见
+  /// bridgeLongPressStepMs）。longPressStatus 同步置位，OSD
+  /// 「x倍速播放」照常显示；松手/暂停/换集/dispose 停表。
+  @override
+  Future<void> setLongPressStatus(bool val) async {
+    if (pluginKernelId != KernelId.fsplayer) {
+      return super.setLongPressStatus(val);
+    }
+    if (!val) {
+      _stopFsLongPress(log: true);
+      return;
+    }
+    if (isLive ||
+        controlsLock.value ||
+        _fsLongPressTimer != null ||
+        playerStatus.value != PlayerStatus.playing) {
+      return;
+    }
+    final speed =
+        enableAutoLongPressSpeed ? playbackSpeed * 2 : longPressSpeed;
+    final stepMs = bridgeLongPressStepMs(speed, 500);
+    longPressStatus.value = true;
+    HapticFeedback.lightImpact();
+    LogBus.instance.log(LogLevel.info, _kernelTag,
+        '长按快进开始（步进seek绕倍速）speed=${speed}x step=${stepMs}ms/500ms '
+        'pos=${positionInMilliseconds}ms dur=${durationInMilliseconds}ms');
+    void step() {
+      if (playerStatus.value != PlayerStatus.playing || _heldByPause) {
+        _stopFsLongPress();
+        return;
+      }
+      final base = positionInMilliseconds > _fsLongPressTargetMs
+          ? positionInMilliseconds
+          : _fsLongPressTargetMs;
+      var target = base + stepMs;
+      if (durationInMilliseconds > 0 && target >= durationInMilliseconds) {
+        target = durationInMilliseconds;
+        _stopFsLongPress();
+      }
+      _fsLongPressTargetMs = target;
+      unawaited(seekTo(Duration(milliseconds: target), isSeek: false));
+    }
+
+    step();
+    if (longPressStatus.value) {
+      _fsLongPressTimer =
+          Timer.periodic(const Duration(milliseconds: 500), (_) => step());
+    }
+  }
+
+  @override
+  Future<void> cancelLongPressBoost() async {
+    _stopFsLongPress();
+    await super.cancelLongPressBoost();
+  }
+
   @override
   Future<void> setPlaybackSpeed(double speed) async {
     lastPlaybackSpeed = playbackSpeed;
@@ -861,6 +953,7 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
       return;
     }
     _playerCount = 0;
+    _stopFsLongPress();
     _clearEndTimers();
     _clearSeekVerify();
     kernelCommonDispose();
