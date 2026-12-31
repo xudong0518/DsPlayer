@@ -71,7 +71,7 @@ void main() {
     expect(pill, contains('this.focusNode'));
     expect(pill, contains('onDirection: onDirection'));
     final pubspec = src('pubspec.yaml');
-    expect(pubspec, contains('version: 1.3.65+192'));
+    expect(pubspec, contains('version: 1.3.66+194'));
     expect(pubspec, contains('- path: docs/changelog/v1.3.62.md'));
     expect(src('docs/changelog/v1.3.62.md'), contains('v1.3.62'));
     expect(src('docs/changelog/README.md'), contains('[v1.3.62]'));

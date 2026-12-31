@@ -36,15 +36,15 @@ void main() {
     expect(show.seasons.last.episodes.first.epNo, 1);
   });
 
-  test('源码契约：双视图+thumb+lib令牌+版本 1.3.65', () {
+  test('源码契约：双视图+thumb+lib令牌+版本 1.3.66', () {
     expect(src('lib/pages/shell/scoped_vod_page.dart'), contains('媒体库'));
     expect(src('lib/pages/shell/scoped_vod_page.dart'), contains('资源库'));
     expect(src('lib/services/pan/pan_drive_client.dart'), contains("item['thumb']"));
     expect(src('lib/services/pan/pan_site_client.dart'), contains("startsWith('lib:')"));
     expect(src('lib/services/pan/pan_drive.dart'), contains('mediaRoot'));
     final pubspec = src('pubspec.yaml');
-    expect(pubspec, contains('version: 1.3.65+192'));
-    expect(pubspec, contains('- path: docs/changelog/v1.3.65.md'));
-    expect(src('docs/changelog/v1.3.65.md'), contains('v1.3.65'));
+    expect(pubspec, contains('version: 1.3.66+194'));
+    expect(pubspec, contains('- path: docs/changelog/v1.3.66.md'));
+    expect(src('docs/changelog/v1.3.66.md'), contains('v1.3.66'));
   });
 }
