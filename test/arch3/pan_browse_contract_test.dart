@@ -55,7 +55,7 @@ void main() {
     expect(PanDriveAccount.fromJson(legacy)?.enabled, isTrue);
   });
 
-  test('源码契约：卡片操作行+浏览直达+tab 同步+版本 1.3.60', () {
+  test('源码契约：卡片操作行+浏览直达+tab 同步+版本 1.3.61', () {
     final manage = src('lib/pages/settings/pan_manage_page.dart');
     expect(manage, contains("'测试'"));
     expect(manage, contains("'浏览'"));
@@ -75,10 +75,10 @@ void main() {
     expect(site, contains('drives.where((a) => a.enabled)'));
 
     final pubspec = src('pubspec.yaml');
-    expect(pubspec, contains('version: 1.3.60+188'));
-    expect(pubspec, contains('- path: docs/changelog/v1.3.60.md'));
-    expect(src('docs/changelog/v1.3.60.md'), contains('v1.3.60'));
-    expect(src('docs/changelog/README.md'), contains('[v1.3.60]'));
-    expect(src('docs/README.md'), contains('v1.3.60.md'));
+    expect(pubspec, contains('version: 1.3.61+189'));
+    expect(pubspec, contains('- path: docs/changelog/v1.3.61.md'));
+    expect(src('docs/changelog/v1.3.61.md'), contains('v1.3.61'));
+    expect(src('docs/changelog/README.md'), contains('[v1.3.61]'));
+    expect(src('docs/README.md'), contains('v1.3.61.md'));
   });
 }

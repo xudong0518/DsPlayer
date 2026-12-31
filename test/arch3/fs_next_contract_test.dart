@@ -166,7 +166,7 @@ void main() {
     );
   });
 
-  test('源码契约：确认窗+复查+seek 收口+未知事件日志+版本 1.3.60', () {
+  test('源码契约：确认窗+复查+seek 收口+未知事件日志+版本 1.3.61', () {
     final ijk = src('lib/plugin/player_kernel/ijk_kernel.dart');
     // position 分支驱动兜底、1s 确认窗、2.5s 复查
     expect(ijk, contains('_checkBridgeEnd(e.positionMs)'));
@@ -181,10 +181,10 @@ void main() {
     // 幂等收口仍在
     expect(ijk, contains('_completedNotified'));
     final pubspec = src('pubspec.yaml');
-    expect(pubspec, contains('version: 1.3.60+188'));
-    expect(pubspec, contains('- path: docs/changelog/v1.3.60.md'));
-    expect(src('docs/changelog/v1.3.60.md'), contains('v1.3.60'));
-    expect(src('docs/changelog/README.md'), contains('[v1.3.60]'));
-    expect(src('docs/README.md'), contains('v1.3.60.md'));
+    expect(pubspec, contains('version: 1.3.61+189'));
+    expect(pubspec, contains('- path: docs/changelog/v1.3.61.md'));
+    expect(src('docs/changelog/v1.3.61.md'), contains('v1.3.61'));
+    expect(src('docs/changelog/README.md'), contains('[v1.3.61]'));
+    expect(src('docs/README.md'), contains('v1.3.61.md'));
   });
 }
