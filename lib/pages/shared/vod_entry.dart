@@ -9,6 +9,7 @@ import 'package:ds_player/pages/action/action_entry.dart';
 import 'package:ds_player/pages/detail/detail_controller.dart' show DetailArgs;
 import 'package:ds_player/pages/search/search_controller.dart';
 import 'package:ds_player/router/app_pages.dart';
+import 'package:ds_player/services/pan/pan_drive.dart' show panEpisodeName;
 import 'package:flutter/widgets.dart' show BuildContext;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
@@ -159,6 +160,9 @@ Future<void> openVod(
       categoryName: categoryName,
       // 特化标签页 id（详情换源收敛过滤域；null = 全局）
       tabId: tabId,
+      // 网盘目录选集（v1.3.62）：点开的文件即目标集，集名与 detail
+      // 组集同口径 panEpisodeName，详情页按名定位初始集
+      initialEpisode: site.isPan ? panEpisodeName(vod.vodName) : null,
     ),
   );
 }
