@@ -1,5 +1,6 @@
 import 'package:ds_player/models/t4/t4.dart';
-import 'package:ds_player/pages/shared/vod_entry.dart';
+import 'package:ds_player/pages/detail/detail_controller.dart' show DetailArgs;
+import 'package:ds_player/router/app_pages.dart';
 import 'package:ds_player/services/history_service.dart';
 import 'package:ds_player/services/pan/media_library.dart';
 import 'package:ds_player/services/pan/pan_drive.dart';
@@ -9,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 /// 网盘媒体库视图（v1.3.64）：最近观看横卡 + 分类行 + 海报墙。
 /// 海报 = 网盘缩略图，点开进现有详情页（lib: 令牌按季选集）。
 /// TV 遥控逐格焦点下包，本包触摸形态。
+/// v1.3.66：最近观看绑续播、条目预置选集直达详情、分类标题展开全量。
 class MediaLibraryPage extends StatelessWidget {
   const MediaLibraryPage({super.key});
 
@@ -32,39 +34,50 @@ class MediaLibraryPage extends StatelessWidget {
                     store.scanning.value
                         ? store.scanStatus.value
                         : (items.isEmpty
-                            ? '还没有媒体库，点扫描按文件名分组分季'
-                            : '共 ${items.length} 部 · ${store.scanStatus.value}'),
+                              ? '还没有媒体库，点扫描按文件名分组分季'
+                              : '共 ${items.length} 部 · ${store.scanStatus.value}'),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
                 if (store.scanning.value)
                   TextButton(
-                      onPressed: store.cancelScan, child: const Text('取消'))
+                    onPressed: store.cancelScan,
+                    child: const Text('取消'),
+                  )
                 else
                   FilledButton.tonal(
-                      onPressed: store.scan,
-                      child: Text(items.isEmpty ? '开始扫描' : '重新扫描')),
+                    onPressed: store.scan,
+                    child: Text(items.isEmpty ? '开始扫描' : '重新扫描'),
+                  ),
               ],
             ),
           ),
           if (store.scanning.value) const LinearProgressIndicator(),
           Expanded(
             child: items.isEmpty
-                ? const Center(child: Text('扫描后这里出海报墙\n媒体库目录在网盘账号编辑里指定，空=起始目录',
-                    textAlign: TextAlign.center))
+                ? const Center(
+                    child: Text(
+                      '扫描后这里出海报墙\n媒体库目录在网盘账号编辑里指定，空=起始目录',
+                      textAlign: TextAlign.center,
+                    ),
+                  )
                 : ListView(
                     children: [
                       _recentRow(context),
                       for (final e in cats.entries) ...[
-                        _sectionTitle('${e.key} ${e.value.length}'),
+                        _sectionTitle(
+                          '${e.key} ${e.value.length} ›',
+                          onTap: () => _openCategory(context, e.key, e.value),
+                        ),
                         SizedBox(
                           height: 196,
                           child: ListView.builder(
                             scrollDirection: Axis.horizontal,
                             padding: const EdgeInsets.symmetric(horizontal: 12),
                             itemCount: e.value.length,
-                            itemBuilder: (_, i) => _posterCard(context, e.value[i]),
+                            itemBuilder: (_, i) =>
+                                _posterCard(context, e.value[i]),
                           ),
                         ),
                       ],
@@ -77,22 +90,58 @@ class MediaLibraryPage extends StatelessWidget {
     });
   }
 
-  Widget _sectionTitle(String t) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-        child: Text(t,
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-      );
+  Widget _sectionTitle(String t, {VoidCallback? onTap}) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Text(
+        t,
+        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+      ),
+    ),
+  );
+
+  void _openCategory(
+    BuildContext context,
+    String name,
+    List<LibraryItem> items,
+  ) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          appBar: AppBar(title: Text('$name ${items.length}')),
+          body: GridView.builder(
+            padding: const EdgeInsets.all(12),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 3,
+              mainAxisSpacing: 12,
+              crossAxisSpacing: 8,
+              childAspectRatio: 110 / 196,
+            ),
+            itemCount: items.length,
+            itemBuilder: (c, i) => _posterCard(c, items[i]),
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _poster(String url, {required double w, required double h}) {
     final placeholder = Container(
-      width: w, height: h,
+      width: w,
+      height: h,
       color: Colors.black12,
       child: const Icon(Icons.movie_outlined, size: 40),
     );
     if (url.isEmpty) return placeholder;
-    return Image.network(url,
-        width: w, height: h, fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => placeholder);
+    return Image.network(
+      url,
+      width: w,
+      height: h,
+      fit: BoxFit.cover,
+      errorBuilder: (_, __, ___) => placeholder,
+    );
   }
 
   Widget _posterCard(BuildContext context, LibraryItem item) {
@@ -109,12 +158,18 @@ class MediaLibraryPage extends StatelessWidget {
               child: _poster(item.poster, w: 110, h: 140),
             ),
             const SizedBox(height: 4),
-            Text(item.title,
-                maxLines: 1, overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.w600)),
-            Text(item.subtitle,
-                maxLines: 1, overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 12, color: Colors.grey)),
+            Text(
+              item.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+            Text(
+              item.subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12, color: Colors.grey),
+            ),
           ],
         ),
       ),
@@ -124,16 +179,106 @@ class MediaLibraryPage extends StatelessWidget {
   void _open(BuildContext context, LibraryItem item) {
     final account = PanDriveStore.instance.byId(item.accountId);
     if (account == null) return;
-    openVod(
-      context,
-      panSiteOf(account),
-      T4Vod(
-        vodId: 'lib:${item.id}',
-        vodName: item.title,
-        vodPic: item.poster,
-        vodRemarks: item.subtitle,
+    // 预置选集直达详情（v1.3.66）：不再经 openVod 分发 + lib: detail
+    // 回查（真机点条目无展开），线路/集串在此按季组好，详情页直接
+    // 展开选集起播，每集仍走 pan play 解析直链。
+    final vod = T4Vod(
+      vodId: 'lib:${item.id}',
+      vodName: item.title,
+      vodPic: item.poster,
+      vodRemarks: item.subtitle,
+      vodClass: item.category,
+      year: item.year?.toString() ?? '',
+      playFrom: item.seasons
+          .map((s) => item.seasons.length > 1 ? '第${s.seasonNo}季' : '网盘')
+          .join(r'$$$'),
+      playUrl: item.seasons
+          .map(
+            (s) => s.episodes
+                .map(
+                  (e) =>
+                      '${panEpisodeName(e.name)}\$${panPlayToken(account.id, e.path)}',
+                )
+                .join('#'),
+          )
+          .join(r'$$$'),
+    );
+    Get.toNamed(
+      Routes.detail,
+      arguments: DetailArgs(
+        siteKey: panSiteKeyOf(account.id),
+        vod: vod,
+        tabId: 'system-pan',
+        presetEpisodes: true,
       ),
-      onAction: (_) {},
+      preventDuplicates: false,
+    );
+  }
+
+  /// 最近观看续播（v1.3.66）：按历史条目进详情，详情页历史恢复
+  /// 自动落到上次集数/进度；lib: 条目走预置选集同 _open。
+  void _openRecent(Map<String, dynamic> v) {
+    final site = v['site'];
+    final key = site is Map ? '${site['key'] ?? ''}' : '';
+    if (!key.startsWith('pan_')) return;
+    final vodId = '${v['entryVodId'] ?? v['vodId'] ?? ''}';
+    if (vodId.startsWith('lib:')) {
+      final item = MediaLibraryStore.instance.byId(vodId.substring(4));
+      if (item != null) {
+        // context 不参与路由（Get 全局导航），传空上下文占位不可行，
+        // 故 _open 内部不依赖 context，此处复用同一构造
+        _openLibraryItem(item);
+        return;
+      }
+    }
+    Get.toNamed(
+      Routes.detail,
+      arguments: DetailArgs(
+        siteKey: key,
+        vod: T4Vod(
+          vodId: vodId,
+          vodName: '${v['vodName'] ?? ''}',
+          vodPic: '${v['vodPic'] ?? ''}',
+          vodRemarks: '${v['vodRemarks'] ?? ''}',
+        ),
+        tabId: 'system-pan',
+      ),
+      preventDuplicates: false,
+    );
+  }
+
+  void _openLibraryItem(LibraryItem item) {
+    final account = PanDriveStore.instance.byId(item.accountId);
+    if (account == null) return;
+    Get.toNamed(
+      Routes.detail,
+      arguments: DetailArgs(
+        siteKey: panSiteKeyOf(account.id),
+        vod: T4Vod(
+          vodId: 'lib:${item.id}',
+          vodName: item.title,
+          vodPic: item.poster,
+          vodRemarks: item.subtitle,
+          vodClass: item.category,
+          year: item.year?.toString() ?? '',
+          playFrom: item.seasons
+              .map((s) => item.seasons.length > 1 ? '第${s.seasonNo}季' : '网盘')
+              .join(r'$$$'),
+          playUrl: item.seasons
+              .map(
+                (s) => s.episodes
+                    .map(
+                      (e) =>
+                          '${panEpisodeName(e.name)}\$${panPlayToken(account.id, e.path)}',
+                    )
+                    .join('#'),
+              )
+              .join(r'$$$'),
+        ),
+        tabId: 'system-pan',
+        presetEpisodes: true,
+      ),
+      preventDuplicates: false,
     );
   }
 
@@ -141,11 +286,14 @@ class MediaLibraryPage extends StatelessWidget {
   Widget _recentRow(BuildContext context) {
     List<MapEntry<String, Map<String, dynamic>>> entries;
     try {
-      entries = HistoryService.to.sortedEntries.where((e) {
-        final site = e.value['site'];
-        final key = site is Map ? '${site['key'] ?? ''}' : '';
-        return key.startsWith('pan_');
-      }).take(12).toList();
+      entries = HistoryService.to.sortedEntries
+          .where((e) {
+            final site = e.value['site'];
+            final key = site is Map ? '${site['key'] ?? ''}' : '';
+            return key.startsWith('pan_');
+          })
+          .take(12)
+          .toList();
     } catch (_) {
       entries = const [];
     }
@@ -165,22 +313,29 @@ class MediaLibraryPage extends StatelessWidget {
               final pos = (v['position'] as num?)?.toDouble() ?? 0;
               final dur = (v['duration'] as num?)?.toDouble() ?? 0;
               final ep = (v['episodeIndex'] as num?)?.toInt() ?? 0;
-              return Container(
-                width: 220,
-                margin: const EdgeInsets.symmetric(horizontal: 4),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(8),
-                      child: _poster('${v['vodPic'] ?? ''}', w: 220, h: 104),
-                    ),
-                    if (dur > 0)
-                      LinearProgressIndicator(value: (pos / dur).clamp(0, 1)),
-                    const SizedBox(height: 4),
-                    Text('${v['vodName'] ?? ''} 第${ep + 1}集',
-                        maxLines: 1, overflow: TextOverflow.ellipsis),
-                  ],
+              return GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => _openRecent(v),
+                child: Container(
+                  width: 220,
+                  margin: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: _poster('${v['vodPic'] ?? ''}', w: 220, h: 104),
+                      ),
+                      if (dur > 0)
+                        LinearProgressIndicator(value: (pos / dur).clamp(0, 1)),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${v['vodName'] ?? ''} 第${ep + 1}集',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
                 ),
               );
             },
