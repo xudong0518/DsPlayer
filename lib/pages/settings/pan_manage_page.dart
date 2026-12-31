@@ -10,8 +10,8 @@ import 'package:ds_player/common/density.dart';
 import 'package:ds_player/common/widgets/app_sheet.dart';
 import 'package:ds_player/common/widgets/clearable_text_field.dart';
 import 'package:ds_player/common/widgets/dialog_actions.dart';
-import 'package:ds_player/pages/common/focus/page_first_focus.dart';
 import 'package:ds_player/pages/settings/pan/pan_builtin_tab.dart';
+import 'package:ds_player/pages/shell/shell_page.dart';
 import 'package:ds_player/services/automation/ui_actions.dart';
 import 'package:ds_player/services/pan/pan_drive.dart';
 import 'package:ds_player/services/pan/pan_driver_bootstrap.dart';
@@ -33,6 +33,10 @@ const _skyBlueDeep = Color(0xFF3B95EE);
 void refreshPanDriveSites() {
   if (Get.isRegistered<SiteController>()) {
     SiteController.to.refreshPanSites();
+  }
+  // v1.3.60：账号增删/启停联动底栏托管「网盘」tab
+  if (Get.isRegistered<ShellController>()) {
+    ShellController.to.syncPanTab();
   }
 }
 
@@ -236,17 +240,15 @@ class _PanManagePageState extends State<PanManagePage>
       ),
       // 未安装服务时直接给自建页：不建 TabBarView，也不构建
       // PanBuiltinTab（驱动需用户确认后从市场安装，见一键修复入口）。
-      // 页级首焦：进页/切页签落该页首个可聚焦项（内置=工具条首钮，
-      // 自建=首账号卡控件/空态添加钮；active 门防预构建抢焦）
       body: hasBuiltin
           ? TabBarView(
               controller: _tab,
-              children: [
-                PageFirstFocus(active: _tab.index == 0, child: const PanBuiltinTab()),
-                PageFirstFocus(active: _tab.index == 1, child: const _SelfBuiltTab()),
+              children: const [
+                PanBuiltinTab(),
+                _SelfBuiltTab(),
               ],
             )
-          : const PageFirstFocus(child: _SelfBuiltTab()),
+          : const _SelfBuiltTab(),
     );
   }
 }
@@ -417,6 +419,48 @@ class _PanDriveCardState extends State<_PanDriveCard> {
 
   void _edit() => showPanDriveEditor(context, editing: a);
 
+  /// v1.3.60 启用开关：关 = 虚拟源下线、网盘 tab 隐藏该账号
+  void _toggleEnabled(bool v) {
+    PanDriveStore.instance.save(a.copyWith(enabled: v));
+    refreshPanDriveSites();
+  }
+
+  /// v1.3.60 浏览：切底栏网盘 tab 并选中该源落根目录
+  /// （tab 被停用时退化点播页选源，见 ShellController.openPanSite）
+  void _browse() {
+    if (!a.enabled) {
+      SmartDialog.showToast('账号已停用，先打开开关再浏览');
+      return;
+    }
+    refreshPanDriveSites();
+    if (!Get.isRegistered<ShellController>() ||
+        !ShellController.to.openPanSite(panSiteKeyOf(a.id))) {
+      SmartDialog.showToast('网盘源未就绪，请稍后重试');
+      return;
+    }
+    Navigator.of(context).popUntil((r) => r.isFirst);
+  }
+
+  Widget _actionBtn(
+    IconData icon,
+    String label,
+    VoidCallback? onPressed, {
+    Color? color,
+  }) {
+    return TextButton.icon(
+      onPressed: onPressed,
+      icon: Icon(icon, size: 17),
+      label: Text(label, style: const TextStyle(fontSize: 13)),
+      style: TextButton.styleFrom(
+        foregroundColor: color,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        minimumSize: Size.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        visualDensity: VisualDensity.compact,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -433,8 +477,11 @@ class _PanDriveCardState extends State<_PanDriveCard> {
           borderRadius: BorderRadius.circular(12),
           onTap: _edit,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 4, 12),
-            child: Row(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
               children: [
                 Container(
                   width: 40,
@@ -525,39 +572,24 @@ class _PanDriveCardState extends State<_PanDriveCard> {
                     ],
                   ),
                 ),
-                PopupMenuButton<String>(
-                  tooltip: '更多操作',
-                  padding: EdgeInsets.zero,
-                  iconSize: Ds.ic3,
-                  onSelected: (action) {
-                    switch (action) {
-                      case 'test':
-                        unawaited(_test());
-                      case 'edit':
-                        _edit();
-                      case 'delete':
-                        unawaited(_delete());
-                    }
-                  },
-                  itemBuilder: (_) => [
-                    const PopupMenuItem(
-                      value: 'test',
-                      height: 40,
-                      child: Text('测试连接', style: TextStyle(fontSize: 13)),
-                    ),
-                    const PopupMenuItem(
-                      value: 'edit',
-                      height: 40,
-                      child: Text('编辑', style: TextStyle(fontSize: 13)),
-                    ),
-                    PopupMenuItem(
-                      value: 'delete',
-                      height: 40,
-                      child: Text(
-                        '删除',
-                        style: TextStyle(fontSize: 13, color: cs.error),
-                      ),
-                    ),
+                Switch(
+                  value: a.enabled,
+                  onChanged: _toggleEnabled,
+                ),
+                ],
+                ),
+                const SizedBox(height: 4),
+                // v1.3.60 操作行平铺（借鉴图1）：测试/浏览/编辑/删除
+                Row(
+                  children: [
+                    _actionBtn(Icons.radar_outlined, '测试',
+                        _testing ? null : () => unawaited(_test())),
+                    _actionBtn(Icons.folder_open_outlined, '浏览', _browse),
+                    _actionBtn(Icons.edit_outlined, '编辑', _edit),
+                    const Spacer(),
+                    _actionBtn(Icons.delete_outline, '删除',
+                        () => unawaited(_delete()),
+                        color: cs.error),
                   ],
                 ),
               ],
@@ -766,6 +798,9 @@ class _PanDriveEditorState extends State<_PanDriveEditor> {
       allowSelfSigned: _allowSelfSigned,
       dirPassword: _dirPassCtrl.text,
       headers: _headersCtrl.text.trim(),
+      checkedAt: widget.editing?.checkedAt ?? 0,
+      ok: widget.editing?.ok ?? false,
+      enabled: widget.editing?.enabled ?? true,
     );
     Navigator.of(context).pop(account);
   }
