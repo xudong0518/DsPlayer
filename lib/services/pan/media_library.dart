@@ -345,7 +345,7 @@ class MediaLibraryStore {
           try {
             entries = await client.list(cur.dir);
           } catch (e) {
-            LogBus.instance.log(LogLevel.warning, 'pan', '媒体库扫描目录失败 ${cur.dir}: $e');
+            LogBus.instance.log(LogLevel.warn, 'pan', '媒体库扫描目录失败 ${cur.dir}: $e');
             continue;
           }
           await Future<void>.delayed(const Duration(milliseconds: 60));
