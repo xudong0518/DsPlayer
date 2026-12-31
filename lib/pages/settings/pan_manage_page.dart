@@ -889,7 +889,7 @@ class _PanDriveEditorState extends State<_PanDriveEditor> {
                     style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
                   ),
                   subtitle: const Text(
-                    '关 = 只显示音视频与文件夹（推荐）',
+                    '关 = 只显示音视频（文件夹始终显示，保存即刷新列表）',
                     style: TextStyle(fontSize: 12),
                   ),
                   value: _showAll,
