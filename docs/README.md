@@ -330,6 +330,7 @@
 | [docs/changelog/v0.4.2.md](changelog/v0.4.2.md) | v0.4.2 版本档案 | 版本档案 |
 | [docs/changelog/v0.4.3.md](changelog/v0.4.3.md) | v0.4.3 版本档案 | 版本档案 |
 | [docs/changelog/v0.4.5.md](changelog/v0.4.5.md) | v0.4.5 版本档案 | 版本档案 |
+| [docs/changelog/v1.3.58.md](changelog/v1.3.58.md) | v1.3.58 版本档案（FS 倍速补足真生效：直 seek+锚点校准） | 版本档案 |
 | [docs/changelog/v1.3.57.md](changelog/v1.3.57.md) | v1.3.57 版本档案（FS 倍速上限 2x 补足：>2 桥下发 2x+步进补差值） | 版本档案 |
 | [docs/changelog/v1.3.56.md](changelog/v1.3.56.md) | v1.3.56 版本档案（FS 长按快进步进 seek 绕倍速） | 版本档案 |
 | [docs/changelog/v1.3.54.md](changelog/v1.3.54.md) | v1.3.54 版本档案（FS 内核快进修复） | 版本档案 |
