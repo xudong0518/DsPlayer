@@ -47,7 +47,7 @@ bool bridgeSeekRetryDue(int attempts) => attempts < 2;
 /// FS 桥倍速上限（2026-12-31 主人真机纠正 v1.3.55/56 口径：底栏
 /// 倍速 2.0 可以、3.0 不行，长按 3.0 同理——FS 桥 setSpeed 不是
 /// 空实现，而是上限 2x，>2 被拒绝/钳制且 channel 不报错）。
-/// 宿主统一绕法：目标倍速 >2 时桥只下发 2x，每 500ms 以锚点
+/// 宿主统一绕法：目标倍速 >2 时桥只下发 2x，每 200ms 以锚点（v1.3.59 由 500ms 加密，单跳约 600ms@3x 减跳跃感）
 /// 期望位置校准步进 seek 补足等效 target 倍速（v1.3.58 起直
 /// seek 不 pause、全量期望+实际增量校准，见 bridgeSpeedStepMs）；
 /// 目标 <=2 直下发真倍速、不步进（画面顺滑）。
@@ -56,12 +56,18 @@ bool bridgeSeekRetryDue(int attempts) => attempts < 2;
 /// 松手恢复菜单基准；长按中菜单变速互斥——长按结束、新速为基准。
 const double bridgeFsMaxSpeed = 2.0;
 
+/// FS 倍速步进间隔（v1.3.59）：500→200ms，3x 单跳 1500→600ms，
+/// 画面跳跃感减弱；锚点期望按真实流逝校准，间隔只影响粒度不
+/// 影响等效倍速。seek 未返回时跳过本 tick 自适应防堆积（见
+/// _fsStepSeekInFlight），跳过后下 tick 期望自动追赶。
+const int bridgeFsStepIntervalMs = 200;
+
 /// FS 桥实际下发倍速：目标钳到上限 2x
 double bridgeFsAppliedSpeed(double targetSpeed) =>
     targetSpeed > bridgeFsMaxSpeed ? bridgeFsMaxSpeed : targetSpeed;
 
 /// 倍速步进全量步长：每 interval 期望位置前进 target*interval
-///（3x 每 500ms 期望 +1500ms）。v1.3.57 差值步长
+///（3x 每 200ms 期望 +600ms；v1.3.58 为 500ms/+1500ms，真机 effective 已达 2.89x 但跳跃感强）。v1.3.57 差值步长
 /// (target-applied)*interval 真机实锤无效速：步进 seek 走
 /// pause→seek→play 时序把 FS 播放打停，seek 间 position 不前进
 ///（from=上次 target），长按 4.75s 只进 5s、菜单 3.0 11.9s 只进
@@ -69,7 +75,7 @@ double bridgeFsAppliedSpeed(double targetSpeed) =>
 /// 期望位置按目标倍速全量推进，实际 tick 已到期望就不跳（桥
 /// 2x 正常前进时只补差值、不叠加过速），没到才直 seek 到期望
 ///（播放被打停时步进独力贡献全量倍速）。钳 [0,4000]ms 防极端
-/// 倍速一跳过头（4000/500ms=等效上限 8x）。
+/// 倍速一跳过头（单跳钳 4000ms 仅作 seek 持续失败/跳过 tick 后的追赶上限，正常单跳 target*200ms）。
 int bridgeSpeedStepMs({
   required double targetSpeed,
   required double appliedSpeed,
@@ -79,7 +85,7 @@ int bridgeSpeedStepMs({
   return (targetSpeed * intervalMs).round().clamp(0, 4000);
 }
 
-/// 长按步长（兼容旧名）：全量步长，如 3x 每 500ms 期望 +1500ms。
+/// 长按步长（兼容旧名）：全量步长，如 3x 每 200ms 期望 +600ms。
 int bridgeLongPressStepMs(double speed, int intervalMs) => bridgeSpeedStepMs(
       targetSpeed: speed,
       appliedSpeed: bridgeFsAppliedSpeed(speed),
@@ -90,8 +96,8 @@ int bridgeLongPressStepMs(double speed, int intervalMs) => bridgeSpeedStepMs(
 /// 每 tick 以实际 position 增量校准：实际 >= 期望-容差说明桥
 /// 播放已贡献足量、本 tick 不 seek；实际落后才 seek 到期望。
 /// 两种极端都等效目标倍速——播放冻结（实际=上次目标）时每
-/// 500ms seek +1500ms=3x；播放 2x 前进（实际每 tick +1000ms）
-/// 时只 seek 补 +500ms，合计仍 3x 不过速。
+/// 200ms seek +600ms=3x；播放 2x 前进（实际每 tick +400ms）
+/// 时只 seek 补 +200ms，合计仍 3x 不过速。
 int bridgeSpeedDesiredMs({
   required int anchorPosMs,
   required int anchorAtMs,
@@ -283,6 +289,9 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
   int _fsSpeedStartPosMs = 0;
   int _fsSpeedStartAtMs = 0;
   bool _fsStepSeekPending = false;
+  bool _fsStepSeekInFlight = false;
+  int _fsStepSeekFails = 0;
+  int _fsStepSkips = 0;
   bool _fsLongPressActive = false;
   double? _fsLongPressBaseSpeed;
 
@@ -298,6 +307,7 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
     _fsSpeedTimer = null;
     _fsSpeedTargetMs = 0;
     _fsStepSeekPending = false;
+    _fsStepSeekInFlight = false;
     if (wasActive && _fsSpeedSteps > 0) {
       // 步进汇总（开始行在 _armFsSpeedTimer）：等效速率=
       // 实际位置增量/流逝时间，日志可直接核倍速是否真生效
@@ -309,16 +319,19 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
           : '-';
       LogBus.instance.log(LogLevel.info, _kernelTag,
           '倍速步进汇总 target=${_playbackSpeed.value}x '
-          'steps=$_fsSpeedSteps pos=$_fsSpeedStartPosMs->'
+          'steps=$_fsSpeedSteps fails=$_fsStepSeekFails '
+          'skips=$_fsStepSkips pos=$_fsSpeedStartPosMs->'
           '${_lastRawTickMs}ms elapsed=${elapsed}ms effective=${eff}x');
     }
     _fsSpeedSteps = 0;
+    _fsStepSeekFails = 0;
+    _fsStepSkips = 0;
   }
 
   /// 步进专用直 seek：不 pause（pause→seek→play 时序把 FS 播放
   /// 打停是 v1.3.57 无效速根因）、不挂落点验证（验证重试走
   /// pause 时序同病）、不逐条打日志（汇总见 _stopFsSpeedTimer）。
-  /// 到尾走 seekTo 收口连播。channel 失败仍打 W 留痕。
+  /// 到尾走 seekTo 收口连播。channel 失败计数进汇总 fails=。
   void _stepSeek(int targetMs) {
     if (durationInMilliseconds > 0 &&
         targetMs >= durationInMilliseconds) {
@@ -332,18 +345,18 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
     _fsSpeedTargetMs = targetMs;
     _fsSpeedSteps += 1;
     _fsStepSeekPending = true;
+    _fsStepSeekInFlight = true;
     position.value = targetMs ~/ 1000;
     unawaited(KernelBridgeManager.seekTo(targetMs).then((ok) {
-      if (!ok) {
-        LogBus.instance.log(LogLevel.warn, _kernelTag,
-            '倍速步进 seek channel 失败 target=${targetMs}ms');
-      }
+      _fsStepSeekInFlight = false;
+      // 200ms 加密后失败不逐条刷 W，计数进停表汇总 fails=
+      if (!ok) _fsStepSeekFails += 1;
     }));
   }
 
   /// 按当前目标倍速（_playbackSpeed 显示值）启停锚点校准步进：
   /// 目标 >2 且播放中非直播才步进；暂停时停表、play() 再启。
-  /// 每 500ms 算期望位置（锚点+目标倍速×流逝），实际 tick 已到
+  /// 每 200ms 算期望位置（锚点+目标倍速×流逝），实际 tick 已到
   /// 不跳、落后直 seek 到期望——播放冻结与 2x 前进都等效目标。
   void _armFsSpeedTimer() {
     _stopFsSpeedTimer();
@@ -351,7 +364,8 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
     final target = _playbackSpeed.value;
     final applied = bridgeFsAppliedSpeed(target);
     if (bridgeSpeedStepMs(
-            targetSpeed: target, appliedSpeed: applied, intervalMs: 500) <=
+            targetSpeed: target, appliedSpeed: applied,
+            intervalMs: bridgeFsStepIntervalMs) <=
         0) {
       return;
     }
@@ -366,16 +380,22 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
     LogBus.instance.log(LogLevel.info, _kernelTag,
         '倍速步进开始 target=${target}x applied=${applied}x '
         'pos=${_fsSpeedAnchorPosMs}ms');
-    _fsSpeedTimer =
-        Timer.periodic(const Duration(milliseconds: 500), (_) {
+    _fsSpeedTimer = Timer.periodic(
+        const Duration(milliseconds: bridgeFsStepIntervalMs), (_) {
       if (playerStatus.value != PlayerStatus.playing || _heldByPause) {
         _stopFsSpeedTimer();
         return;
       }
       if (isBuffering.value) {
         // 缓冲中不跳且锚点时钟暂停，恢复后不追赶式大跳
-        _fsSpeedAnchorAtMs += 500;
-        _fsSpeedStartAtMs += 500;
+        _fsSpeedAnchorAtMs += bridgeFsStepIntervalMs;
+        _fsSpeedStartAtMs += bridgeFsStepIntervalMs;
+        return;
+      }
+      if (_fsStepSeekInFlight) {
+        // 上一跳 channel 未返回：跳过本 tick 防 seek 堆积打爆 FS，
+        // 锚点期望继续按真实流逝推进，下 tick 一跳追赶（钳 4000）
+        _fsStepSkips += 1;
         return;
       }
       final desired = bridgeSpeedDesiredMs(
@@ -628,7 +648,7 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
         // 只留痕不解守卫（与位置更新一拍竞态，见 _seekGuardMs 注释）；
         // FS 若发此事件而 tick 不到点，日志可区分「桥报完成但没跳」
         // 与「桥根本没响应」。步进 seek 的 seekComplete 不打（每
-        // 500ms 一条刷屏，步进只打开始/汇总）
+        // 200ms 一条刷屏，步进只打开始/汇总）
         if (_fsStepSeekPending) {
           _fsStepSeekPending = false;
         } else {
