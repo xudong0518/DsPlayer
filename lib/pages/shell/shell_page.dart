@@ -148,6 +148,41 @@ class ShellController extends GetxController {
     revalidateScopedSites();
   }
 
+  /// v1.3.60 系统托管网盘 tab 同步：启用自建账号 → 生成/更新白名单，
+  /// 删光/全停用 → 移除，用户停用过（dismissed）不复活。
+  void syncPanTab() {
+    PanDriveStore.instance.ensureLoaded();
+    final keys = [
+      for (final a in PanDriveStore.instance.drives)
+        if (a.enabled) panSiteKeyOf(a.id),
+    ];
+    final next = syncPanTabConfig(
+      customTabs.toList(),
+      keys,
+      dismissed: Pref.panTabDismissed,
+    );
+    if (next.length == customTabs.length &&
+        next.every((c) => customTabs.contains(c))) {
+      return;
+    }
+    saveCustomTabs(next, systemSync: true);
+  }
+
+  /// v1.3.60 浏览直达：选中该 pan 源落网盘 tab 根目录。tab 被用户
+  /// 停用/删除时退化切点播页并选该源。返回是否成功切换。
+  bool openPanSite(String siteKey) {
+    syncPanTab();
+    if (!Get.isRegistered<SiteController>()) return false;
+    final site = SiteController.to.byKey(siteKey);
+    if (site == null) return false;
+    final tab = customTabById(panTabId);
+    if (tab != null && tab.enabled) {
+      SiteController.to.setScopedSite(panTabId, site);
+      return switchToId('nav.custom.$panTabId');
+    }
+    SiteController.to.setCurrent(site);
+    return switchToId('nav.vod');
+  }
 
   /// 启用守门：把 [target] 计入启用态后总项数是否超 maxNavCount
   ///（管理页启停开关与编辑弹层保存共用）。target 不在现有列表（新增）
