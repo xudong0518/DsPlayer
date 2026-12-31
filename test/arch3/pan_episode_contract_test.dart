@@ -56,7 +56,7 @@ void main() {
     expect(src('lib/pages/settings/pan_manage_page.dart'),
         contains('文件夹始终显示'));
     final pubspec = src('pubspec.yaml');
-    expect(pubspec, contains('version: 1.3.62+190'));
+    expect(pubspec, contains('version: 1.3.63+191'));
     expect(pubspec, contains('- path: docs/changelog/v1.3.62.md'));
     expect(src('docs/changelog/v1.3.62.md'), contains('v1.3.62'));
     expect(src('docs/changelog/README.md'), contains('[v1.3.62]'));
