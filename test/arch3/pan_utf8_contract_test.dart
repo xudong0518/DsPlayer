@@ -32,7 +32,7 @@ void main() {
         isTrue);
   });
 
-  test('源码契约：UTF-8 下发+降级+版本 1.3.61', () {
+  test('源码契约：UTF-8 下发+降级+版本 1.3.62', () {
     final client = src('lib/services/pan/pan_drive_client.dart');
     expect(client, contains('req.add(bytes)'));
     expect(client, isNot(contains('req.write(body)')));
@@ -41,10 +41,10 @@ void main() {
     expect(t4, contains('e.unreachable'));
     expect(t4, contains('LogLevel.warn'));
     final pubspec = src('pubspec.yaml');
-    expect(pubspec, contains('version: 1.3.61+189'));
-    expect(pubspec, contains('- path: docs/changelog/v1.3.61.md'));
-    expect(src('docs/changelog/v1.3.61.md'), contains('v1.3.61'));
-    expect(src('docs/changelog/README.md'), contains('[v1.3.61]'));
-    expect(src('docs/README.md'), contains('v1.3.61.md'));
+    expect(pubspec, contains('version: 1.3.62+190'));
+    expect(pubspec, contains('- path: docs/changelog/v1.3.62.md'));
+    expect(src('docs/changelog/v1.3.62.md'), contains('v1.3.62'));
+    expect(src('docs/changelog/README.md'), contains('[v1.3.62]'));
+    expect(src('docs/README.md'), contains('v1.3.62.md'));
   });
 }

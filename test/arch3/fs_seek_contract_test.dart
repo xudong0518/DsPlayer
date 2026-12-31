@@ -38,7 +38,7 @@ void main() {
     );
   });
 
-  test('源码契约：FS pause 时序+验证重试+日志+NO_BRIDGE+版本 1.3.61', () {
+  test('源码契约：FS pause 时序+验证重试+日志+NO_BRIDGE+版本 1.3.62', () {
     final ijk = src('lib/plugin/player_kernel/ijk_kernel.dart');
     // FS 首 seek pause 时序、重试轮统一 pause 时序、直播排除
     expect(ijk, contains('pluginKernelId == KernelId.fsplayer'));
@@ -61,10 +61,10 @@ void main() {
     );
     expect(host, contains('NO_BRIDGE'));
     final pubspec = src('pubspec.yaml');
-    expect(pubspec, contains('version: 1.3.61+189'));
-    expect(pubspec, contains('- path: docs/changelog/v1.3.61.md'));
-    expect(src('docs/changelog/v1.3.61.md'), contains('v1.3.61'));
-    expect(src('docs/changelog/README.md'), contains('[v1.3.61]'));
-    expect(src('docs/README.md'), contains('v1.3.61.md'));
+    expect(pubspec, contains('version: 1.3.62+190'));
+    expect(pubspec, contains('- path: docs/changelog/v1.3.62.md'));
+    expect(src('docs/changelog/v1.3.62.md'), contains('v1.3.62'));
+    expect(src('docs/changelog/README.md'), contains('[v1.3.62]'));
+    expect(src('docs/README.md'), contains('v1.3.62.md'));
   });
 }

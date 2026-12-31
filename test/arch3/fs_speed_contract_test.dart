@@ -71,7 +71,7 @@ void main() {
         17000);
   });
 
-  test('源码契约：统一倍速状态机+叠加互斥+停表+版本 1.3.61', () {
+  test('源码契约：统一倍速状态机+叠加互斥+停表+版本 1.3.62', () {
     final ijk = src('lib/plugin/player_kernel/ijk_kernel.dart');
     // 菜单/长按共用下发收口，显示目标倍速
     expect(ijk, contains('Future<void> _applyFsTargetSpeed(double target)'));
@@ -103,10 +103,10 @@ void main() {
     expect(ijk, contains('skips=$_fsStepSkips'));
     expect(ijk, contains('_fsSpeedAnchorPosMs = position.inMilliseconds;'));
     final pubspec = src('pubspec.yaml');
-    expect(pubspec, contains('version: 1.3.61+189'));
-    expect(pubspec, contains('- path: docs/changelog/v1.3.61.md'));
-    expect(src('docs/changelog/v1.3.61.md'), contains('v1.3.61'));
-    expect(src('docs/changelog/README.md'), contains('[v1.3.61]'));
-    expect(src('docs/README.md'), contains('v1.3.61.md'));
+    expect(pubspec, contains('version: 1.3.62+190'));
+    expect(pubspec, contains('- path: docs/changelog/v1.3.62.md'));
+    expect(src('docs/changelog/v1.3.62.md'), contains('v1.3.62'));
+    expect(src('docs/changelog/README.md'), contains('[v1.3.62]'));
+    expect(src('docs/README.md'), contains('v1.3.62.md'));
   });
 }

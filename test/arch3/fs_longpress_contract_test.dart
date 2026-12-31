@@ -19,7 +19,7 @@ void main() {
     expect(bridgeLongPressStepMs(10.0, 500), 4000); // 上限防一跳过头
   });
 
-  test('源码契约：FS长按override+setSpeed留痕+版本 1.3.61', () {
+  test('源码契约：FS长按override+setSpeed留痕+版本 1.3.62', () {
     final ijk = src('lib/plugin/player_kernel/ijk_kernel.dart');
     expect(ijk, contains('Future<void> setLongPressStatus(bool val)'));
     expect(ijk, contains('bool get _isFs => pluginKernelId == KernelId.fsplayer;'));
@@ -40,10 +40,10 @@ void main() {
         'android/app/src/main/kotlin/com/dsplayer/ds_player/kernel_bridge/KernelBridgeHost.kt');
     expect(host, contains('桥未驻留，setSpeed 未下发'));
     final pubspec = src('pubspec.yaml');
-    expect(pubspec, contains('version: 1.3.61+189'));
-    expect(pubspec, contains('- path: docs/changelog/v1.3.61.md'));
-    expect(src('docs/changelog/v1.3.61.md'), contains('v1.3.61'));
-    expect(src('docs/changelog/README.md'), contains('[v1.3.61]'));
-    expect(src('docs/README.md'), contains('v1.3.61.md'));
+    expect(pubspec, contains('version: 1.3.62+190'));
+    expect(pubspec, contains('- path: docs/changelog/v1.3.62.md'));
+    expect(src('docs/changelog/v1.3.62.md'), contains('v1.3.62'));
+    expect(src('docs/changelog/README.md'), contains('[v1.3.62]'));
+    expect(src('docs/README.md'), contains('v1.3.62.md'));
   });
 }

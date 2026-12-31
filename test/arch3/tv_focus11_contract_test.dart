@@ -139,7 +139,7 @@ void main() {
     );
   });
 
-  test('源码契约：真可见候选+阅读序+校验重试+日志目标+版本 1.3.61', () {
+  test('源码契约：真可见候选+阅读序+校验重试+日志目标+版本 1.3.62', () {
     final wrap = src('lib/pages/common/focus/focus_wrap.dart');
     expect(wrap, contains('dsFocusNodeInvisibleReason(n)'));
     expect(wrap, contains('enter scope target='));
@@ -148,10 +148,10 @@ void main() {
     expect(shell, contains('dsFocusNodeId(FocusManager.instance.primaryFocus)'));
     expect(shell, isNot(contains('primaryFocus?.debugLabel')));
     final pubspec = src('pubspec.yaml');
-    expect(pubspec, contains('version: 1.3.61+189'));
-    expect(pubspec, contains('- path: docs/changelog/v1.3.61.md'));
-    expect(src('docs/changelog/v1.3.61.md'), contains('v1.3.61'));
-    expect(src('docs/changelog/README.md'), contains('[v1.3.61]'));
-    expect(src('docs/README.md'), contains('v1.3.61.md'));
+    expect(pubspec, contains('version: 1.3.62+190'));
+    expect(pubspec, contains('- path: docs/changelog/v1.3.62.md'));
+    expect(src('docs/changelog/v1.3.62.md'), contains('v1.3.62'));
+    expect(src('docs/changelog/README.md'), contains('[v1.3.62]'));
+    expect(src('docs/README.md'), contains('v1.3.62.md'));
   });
 }
