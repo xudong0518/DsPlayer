@@ -1,6 +1,8 @@
 import 'package:ds_player/models/t4/t4.dart';
 import 'package:ds_player/services/pan/pan_drive.dart';
 import 'package:ds_player/services/pan/pan_drive_client.dart';
+import 'package:ds_player/services/log/log_bus.dart';
+import 'package:ds_player/services/log/log_level.dart';
 
 /// 网盘源 → 点播协议桥（sourceType = 'pan'）。
 ///
@@ -134,6 +136,9 @@ class PanSiteClient {
         vodTag: e.isDir ? 'folder' : 'file',
       ));
     }
+    // 诊断（v1.3.63）：开关无反应定位——过滤前后计数 + showAll 实值
+    LogBus.instance.log(LogLevel.info, 'pan',
+        '${a.name} 列表 dir=$dir showAll=${a.showAll} 过滤前=${entries.length} 过滤后=${out.length} 目录=${out.where((v) => v.isFolder).length}');
     // 目录优先，其后按名称自然序（数字段按数值）
     out.sort((x, y) {
       final xd = x.isFolder ? 0 : 1;
