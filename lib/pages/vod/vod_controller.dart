@@ -4,6 +4,7 @@ import 'package:ds_player/pages/shared/category_filter.dart';
 import 'package:ds_player/common/widgets/paged.dart';
 import 'package:ds_player/services/py_plugin/py_plugin_manager.dart';
 import 'package:ds_player/services/py_plugin/py_result_cache.dart';
+import 'package:ds_player/services/pan/pan_drive.dart' show PanDriveStore;
 import 'package:ds_player/services/site/site_service.dart';
 import 'package:ds_player/services/jar_plugin/jar_spider_client.dart'
     show JarHomeCache;
@@ -59,6 +60,10 @@ class VodController extends PagedController<T4Vod>
   void onInit() {
     super.onInit();
     ever<T4Site?>(_siteRx, (_) => _onSiteChanged());
+    // 网盘账号保存广播失效：当前源是网盘时重拉（开关保存即生效，v1.3.62）
+    ever<int>(PanDriveStore.instance.revision, (_) {
+      if (currentSite?.isPan ?? false) reload();
+    });
   }
 
   @override
