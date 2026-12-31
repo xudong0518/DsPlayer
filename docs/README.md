@@ -330,6 +330,7 @@
 | [docs/changelog/v0.4.2.md](changelog/v0.4.2.md) | v0.4.2 版本档案 | 版本档案 |
 | [docs/changelog/v0.4.3.md](changelog/v0.4.3.md) | v0.4.3 版本档案 | 版本档案 |
 | [docs/changelog/v0.4.5.md](changelog/v0.4.5.md) | v0.4.5 版本档案 | 版本档案 |
+| [docs/changelog/v1.3.53.md](changelog/v1.3.53.md) | v1.3.53 版本档案（FS 内核连播修复） | 版本档案 |
 | [docs/changelog/v1.3.52.md](changelog/v1.3.52.md) | v1.3.52 版本档案（日志优化 4 项） | 版本档案 |
 | [docs/changelog/v1.3.51.md](changelog/v1.3.51.md) | v1.3.51 版本档案（点站源名打开片源弹层修复） | 版本档案 |
 | [docs/changelog/v1.3.50.md](changelog/v1.3.50.md) | v1.3.50 版本档案（片源弹层遥控相邻移动） | 版本档案 |
