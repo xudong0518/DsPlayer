@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:flutter/services.dart'
     show MethodChannel, PlatformException;
 
+import 'package:ds_player/services/log/log_bus.dart';
+import 'package:ds_player/services/log/log_level.dart';
 import 'package:ds_player/services/plugin_center/plugin_descriptor.dart';
 import 'package:ds_player/services/player/kernel_plugin.dart';
 import 'package:ds_player/utils/platform_utils.dart';
@@ -217,11 +219,18 @@ abstract final class KernelBridgeManager {
     }
   }
 
-  static Future<void> seekTo(int ms) async {
+  /// seek 下发（毫秒，IKernelBridge.seekTo 约定）。返回 channel
+  /// 是否成功送达：此前错误只在 debug 打一行、release 静默吞掉，
+  /// FS 快进无反应无从定性（2026-12-31 真机）；失败落 W 级日志
+  /// 并回 false 供内核验证/重试链消费。
+  static Future<bool> seekTo(int ms) async {
     try {
       await _channel.invokeMethod<Object>('seekTo', {'ms': ms});
+      return true;
     } catch (e) {
-      if (kDebugMode) debugPrint('[bridge] seekTo: $e');
+      LogBus.instance
+          .log(LogLevel.warn, 'bridge', 'seekTo(${ms}ms) 下发失败: $e');
+      return false;
     }
   }
 
