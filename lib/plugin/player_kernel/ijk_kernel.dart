@@ -1,4 +1,4 @@
-import 'dart:async' show StreamSubscription, unawaited;
+import 'dart:async' show StreamSubscription, Timer, unawaited;
 import 'dart:ui' as ui show Image;
 
 import 'package:ds_player/models/video/play/url.dart' show Volume;
@@ -28,6 +28,63 @@ import 'package:material_ui/material_ui.dart';
 /// 防 seek 失败（流不支持 seek 回原位）时进度永久冻结。
 bool seekTickAcceptable(int rawMs, int targetMs, int guardAgeMs) =>
     (rawMs - targetMs).abs() <= 2000 || guardAgeMs >= 5000;
+
+/// 桥接内核（IJK/FS）播完兜底判定（2026-12-31 主人真机 v1.3.52 实锤：
+/// FS 桥播完不发 completed，position 151s 超 duration 137s 还在走、
+/// 不连播）。原生 completed 不再是唯一入口，对齐 Exo 两段 tick 兜底：
+/// ①精确到点 position>=duration（调用方再叠 1s 确认窗防 duration
+/// 假值偏短误杀）；②片尾停住（position 停在 duration-2s 窗口内
+/// 不再前进，2.5s 复查）。时长下限 2s 防实时流亚秒假 duration
+/// 秒杀（同 Exo）；直播无播完语义恒不触发。
+bool bridgeEndReached({
+  required int positionMs,
+  required int durationMs,
+  required bool isLive,
+}) =>
+    !isLive && durationMs >= 2000 && positionMs >= durationMs;
+
+/// 片尾停住窗口判定（②）：未到点但停在最后 2s 内、非缓冲、非人为
+/// 暂停。调用方 2.5s 后复查 position 未前进才收口（慢倍速正常播放
+/// 穿过窗口时 position 在前进，不误杀）。
+bool bridgeEndStalled({
+  required int positionMs,
+  required int durationMs,
+  required bool isLive,
+  required bool heldByPause,
+  required bool isBuffering,
+}) =>
+    !isLive &&
+    !heldByPause &&
+    !isBuffering &&
+    durationMs >= 2000 &&
+    positionMs < durationMs &&
+    durationMs - positionMs <= 2000;
+
+/// seek 目标到尾判定：快进/拖尾提交即按播完收口（FS 桥 seek 到 EOF
+/// 不发 completed，停末帧感知为「快进无反应」，同根因）。
+bool bridgeSeekToEnd({
+  required int targetMs,
+  required int durationMs,
+  required bool isLive,
+}) =>
+    !isLive && durationMs >= 2000 && targetMs >= durationMs;
+
+/// state 值域里的播完形态：completed 直接认；stopped 只在片尾附近
+/// （最后 5s 内）认——中途 stopped 是停播/切源，不是播完，
+/// 误认会无故跳下一集。
+bool bridgeStateIsCompleted(
+  String? state, {
+  required int positionMs,
+  required int durationMs,
+  required bool isLive,
+}) {
+  if (isLive) return false;
+  if (state == 'completed') return true;
+  if (state == 'stopped') {
+    return durationMs >= 2000 && positionMs >= durationMs - 5000;
+  }
+  return false;
+}
 
 /// IJK 内核（CarGuo 修正版 ijkplayer，桥接式插件——docs/player/BRIDGE-KERNEL-DESIGN.md）。
 /// 播放器实例跑本体进程（DexClassLoader 加载插件桥类），FFmpeg 全协议自动
@@ -81,6 +138,28 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
   /// 本源已通知宿主演完（连播幂等依据，同 Exo 的 _completedNotified 语义：
   /// 不用 playerStatus 做判据——它会被外部写坏）
   bool _completedNotified = false;
+
+  /// 人为暂停态（pause() 置位、play() 清除，同 Exo _heldByPause）：
+  /// 片尾停住兜底只认自然停住，人为暂停在片尾不切集
+  bool _heldByPause = false;
+
+  /// 精确到点 1s 确认窗 / 片尾停住 2.5s 复查定时器（恒单实例）
+  Timer? _preciseConfirmTimer;
+  Timer? _stallConfirmTimer;
+
+  /// 最近一次 position tick 现场（确认窗/复查时以最新读数判定，
+  /// duration 假值被后续 tick 修正时不误杀）
+  int _lastTickPositionMs = 0;
+  int _lastTickDurationMs = 0;
+
+  /// seek 到尾已收口标记：步进快进提交是 seekTo().whenComplete(play)，
+  /// 紧随的 play() 若照常重置 _completedNotified+原生 play，旧源 EOF
+  /// tick 会二次收口（防重复切集）；play() 见此标记且仍在片尾则跳过。
+  /// setDataSource/非到尾 seek/重播时清除
+  bool _seekEndCompleted = false;
+
+  /// 未知桥事件日志去重（每集每形态一行，插件事件形态变化可定性）
+  final Set<String> _loggedUnknownEvents = {};
 
   /// seek 读数守卫目标（毫秒，null=无 seek 进行中；判定见
   /// [seekTickAcceptable]）。解封只靠读数接近目标或超时——不挂 seekComplete
@@ -221,6 +300,7 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
         final playing = playerStatus.value == PlayerStatus.playing &&
             !_completedNotified;
         WakelockPlus.toggle(enable: playing);
+        _checkBridgeEnd(e.positionMs);
       case 'state':
         switch (e.state) {
           case 'started':
@@ -231,13 +311,31 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
             isBuffering.value = true;
           case 'bufferingEnd':
             isBuffering.value = false;
+          case 'stopped':
+          case 'completed':
+            // FS 桥可能以 state 形态报播完（旧代码静默吞掉=连播断链
+            // 候选根因）；stopped 只认片尾附近（见 bridgeStateIsCompleted）
+            final posMs =
+                e.positionMs > 0 ? e.positionMs : _lastTickPositionMs;
+            if (bridgeStateIsCompleted(e.state,
+                positionMs: posMs,
+                durationMs: durationInMilliseconds,
+                isLive: isLive)) {
+              _fireCompleted(
+                  posMs ~/ 1000, durationInMilliseconds ~/ 1000);
+            } else {
+              _logUnknownEvent('state=${e.state} pos=${posMs}ms '
+                  'dur=${durationInMilliseconds}ms live=$isLive');
+            }
+          default:
+            _logUnknownEvent('state=${e.state}');
         }
       case 'buffering':
         buffered.value =
             (e.percent.clamp(0, 100) / 100 * duration.value).round();
       case 'completed':
-        // 原生 completion（FFmpeg eof），无 Exo 的截断兜底需求；
-        // 保守留位置兜底：已通知就不再重复（见 _fireCompleted 幂等）
+        // 原生 completion（IJK FFmpeg eof）；FS 桥可能不发，兜底见
+        // _checkBridgeEnd。双到只触发一次（_fireCompleted 幂等）
         _fireCompleted(
             e.positionMs ~/ 1000, e.durationMs ~/ 1000);
       case 'error':
@@ -265,11 +363,87 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
       case 'seekComplete':
         isSeeking.value = false;
         onSeekEnd();
+      default:
+        _logUnknownEvent('type=${e.type}');
+    }
+  }
+
+  void _logUnknownEvent(String what) {
+    if (!_loggedUnknownEvents.add(what)) return;
+    LogBus.instance
+        .log(LogLevel.warn, 'ijk', '桥接内核未知事件（未处理）: $what');
+  }
+
+  void _clearEndTimers() {
+    _preciseConfirmTimer?.cancel();
+    _preciseConfirmTimer = null;
+    _stallConfirmTimer?.cancel();
+    _stallConfirmTimer = null;
+  }
+
+  /// 播完兜底（position tick 驱动，对齐 Exo 两段判定）：
+  /// ①精确到点：position>=duration 后开 1s 确认窗，窗内最新读数
+  /// 仍到点才收口（duration 假值偏短被后续 tick 修正时不误杀；
+  /// tick 停发也靠定时器收口）。②片尾停住：停在最后 2s 窗口内
+  /// 2.5s 且 position 未前进才收口。seek 守卫丢弃的 tick 不进此
+  /// 函数（守卫在 position 分支前段 break），seek 中不误判。
+  void _checkBridgeEnd(int positionMs) {
+    _lastTickPositionMs = positionMs;
+    _lastTickDurationMs = durationInMilliseconds;
+    if (_completedNotified) return;
+    if (bridgeEndReached(
+        positionMs: positionMs,
+        durationMs: durationInMilliseconds,
+        isLive: isLive)) {
+      _stallConfirmTimer?.cancel();
+      _stallConfirmTimer = null;
+      _preciseConfirmTimer ??= Timer(const Duration(seconds: 1), () {
+        _preciseConfirmTimer = null;
+        if (bridgeEndReached(
+            positionMs: _lastTickPositionMs,
+            durationMs: _lastTickDurationMs,
+            isLive: isLive)) {
+          _fireCompleted(_lastTickPositionMs ~/ 1000,
+              _lastTickDurationMs ~/ 1000);
+        }
+      });
+      return;
+    }
+    _preciseConfirmTimer?.cancel();
+    _preciseConfirmTimer = null;
+    if (bridgeEndStalled(
+        positionMs: positionMs,
+        durationMs: durationInMilliseconds,
+        isLive: isLive,
+        heldByPause: _heldByPause,
+        isBuffering: isBuffering.value)) {
+      if (_stallConfirmTimer == null) {
+        final startPosMs = positionMs;
+        _stallConfirmTimer =
+            Timer(const Duration(milliseconds: 2500), () {
+          _stallConfirmTimer = null;
+          // 复查：仍在窗口内且 position 未前进（慢倍速穿越不误杀）
+          if (_lastTickPositionMs <= startPosMs + 250 &&
+              bridgeEndStalled(
+                  positionMs: _lastTickPositionMs,
+                  durationMs: _lastTickDurationMs,
+                  isLive: isLive,
+                  heldByPause: _heldByPause,
+                  isBuffering: isBuffering.value)) {
+            _fireCompleted(_lastTickPositionMs ~/ 1000,
+                _lastTickDurationMs ~/ 1000);
+          }
+        });
+      }
+    } else {
+      _stallConfirmTimer?.cancel();
+      _stallConfirmTimer = null;
     }
   }
 
   /// 播完收口（幂等依据 = [_completedNotified]，同 Exo 断链实锤语义）
   void _fireCompleted(int posSec, int durSec) {
+    _clearEndTimers();
     if (_completedNotified) {
       debugPrint('[DSDEBUG] ijk 播完收口幂等跳过(pos=$posSec/dur=$durSec)');
       return;
@@ -326,6 +500,12 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
     isAudioTrack.value = false;
     _pausedByLifecycle = false;
     _completedNotified = false;
+    _heldByPause = false;
+    _seekEndCompleted = false;
+    _clearEndTimers();
+    _lastTickPositionMs = 0;
+    _lastTickDurationMs = 0;
+    _loggedUnknownEvents.clear();
     _pendingSeek = seekTo;
     danmakuController?.clear();
     // 播放诊断会话：一次 setDataSource 一会话
@@ -412,6 +592,21 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
   @override
   Future<void> play({bool repeat = false, bool hideControls = true}) async {
     controls = !hideControls;
+    // seek 到尾刚收口时紧随的 whenComplete(play)：跳过——重置幂等
+    // 标志+原生 play 旧源会让 EOF tick 二次收口（防重复切集）；
+    // 宿主连播的 setDataSource 会清标记并正常起播下一集
+    if (!repeat &&
+        _seekEndCompleted &&
+        bridgeEndReached(
+            positionMs: position.value * 1000,
+            durationMs: durationInMilliseconds,
+            isLive: isLive)) {
+      debugPrint('[DSDEBUG] ijk seek到尾收口后 play() 跳过（防二次收口）');
+      return;
+    }
+    _seekEndCompleted = false;
+    _heldByPause = false;
+    _clearEndTimers();
     // 重新播放（含 seekend 重播/焦点恢复）：允许下次 EOF 重新通知宿主
     _completedNotified = false;
     if (repeat) {
@@ -424,6 +619,8 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
 
   @override
   Future<void> pause({bool notify = true, bool isInterrupt = false}) async {
+    _heldByPause = true;
+    _clearEndTimers();
     await KernelBridgeManager.pause();
     playerStatus.value = PlayerStatus.paused;
     WakelockPlus.toggle(enable: false);
@@ -438,12 +635,15 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
     if (const <AppLifecycleState>[.paused, .detached].contains(state)) {
       if (playerStatus.value == PlayerStatus.playing) {
         _pausedByLifecycle = true;
+        _heldByPause = true;
+        _clearEndTimers();
         debugPrint('[DSDEBUG] ijk lifecycle: 退后台($state)→暂停');
         unawaited(KernelBridgeManager.pause());
         playerStatus.value = PlayerStatus.paused;
       }
     } else if (_pausedByLifecycle) {
       _pausedByLifecycle = false;
+      _heldByPause = false;
       debugPrint('[DSDEBUG] ijk lifecycle: 回前台→恢复播放');
       unawaited(KernelBridgeManager.play());
       playerStatus.value = PlayerStatus.playing;
@@ -455,6 +655,9 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
     if (textureId == null) return;
     if (!isLive && isCompleted) {
       _completedNotified = false; // 手动重播：允许下次 EOF 重新通知宿主
+      _seekEndCompleted = false;
+      _heldByPause = false;
+      _clearEndTimers();
       await seekTo(Duration.zero, isSeek: false);
       await KernelBridgeManager.play();
       playerStatus.value = PlayerStatus.playing;
@@ -469,6 +672,23 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
   Future<void> seekTo(Duration position, {bool isSeek = true}) async {
     if (_playerCount == 0) return;
     if (position < Duration.zero) position = Duration.zero;
+    // seek 到尾即播完收口：不真 seek（FS 桥 seek 到 EOF 不发
+    // completed、停末帧=「快进无反应」），直接走连播状态机；
+    // 直播/时长未知不触发。紧随的 whenComplete(play) 由
+    // _seekEndCompleted 守卫防二次收口
+    if (dataStatus.value == DataStatus.loaded &&
+        bridgeSeekToEnd(
+        targetMs: position.inMilliseconds,
+        durationMs: durationInMilliseconds,
+        isLive: isLive)) {
+      _seekEndCompleted = true;
+      this.position.value = duration.value;
+      isSeeking.value = false;
+      _fireCompleted(duration.value, duration.value);
+      return;
+    }
+    _seekEndCompleted = false;
+    _clearEndTimers();
     if (isSeek) isSeeking.value = true;
     _guardSeekTo(position.inMilliseconds);
     this.position.value = position.inSeconds;
@@ -511,6 +731,7 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
       return;
     }
     _playerCount = 0;
+    _clearEndTimers();
     kernelCommonDispose();
     statusListeners.clear();
     positionListeners.clear();
