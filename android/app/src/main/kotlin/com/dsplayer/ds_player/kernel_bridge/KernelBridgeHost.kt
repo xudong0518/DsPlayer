@@ -217,11 +217,27 @@ object KernelBridgeHost {
                 )
                 result.success(true)
             }
-            "play" -> { bridge?.play(); result.success(true) }
-            "pause" -> { bridge?.pause(); result.success(true) }
+            // 桥未驻留时不再假成功：seek 静默丢失正是「快进无反应」
+            // 无从定性的来源之一（2026-12-31 FS 真机），报错让 Dart
+            // 侧落日志并走验证/重试链
+            "play" -> {
+                val b = bridge
+                if (b == null) result.error("NO_BRIDGE", "桥未驻留", null)
+                else { b.play(); result.success(true) }
+            }
+            "pause" -> {
+                val b = bridge
+                if (b == null) result.error("NO_BRIDGE", "桥未驻留", null)
+                else { b.pause(); result.success(true) }
+            }
             "seekTo" -> {
-                bridge?.seekTo((call.argument<Number>("ms") ?: 0).toLong())
-                result.success(true)
+                val b = bridge
+                if (b == null) {
+                    result.error("NO_BRIDGE", "桥未驻留，seek 未下发", null)
+                } else {
+                    b.seekTo((call.argument<Number>("ms") ?: 0).toLong())
+                    result.success(true)
+                }
             }
             "setSpeed" -> {
                 bridge?.setSpeed((call.argument<Number>("speed") ?: 1.0).toFloat())
