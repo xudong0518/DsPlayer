@@ -332,7 +332,7 @@
 | [docs/changelog/v0.4.5.md](changelog/v0.4.5.md) | v0.4.5 版本档案 | 版本档案 |
 | [docs/changelog/v1.3.62.md](changelog/v1.3.62.md) | v1.3.62 版本档案（网盘开关即时生效+目录选集） | 版本档案 |
 | [docs/changelog/v1.3.63.md](changelog/v1.3.63.md) | v1.3.63 版本档案（网盘开关诊断日志+推荐缓存失效） | 版本档案 |
-| [docs/changelog/v1.3.64.md](changelog/v1.3.64.md) | v1.3.64 版本档案（网盘媒体库MVP缩略图方案） | 版本档案 |
+| [docs/changelog/v1.3.65.md](changelog/v1.3.65.md) | v1.3.65 版本档案（网盘媒体库MVP缩略图方案） | 版本档案 |
 | [docs/changelog/v1.3.61.md](changelog/v1.3.61.md) | v1.3.61 版本档案（自建网盘中文路径 UTF-8 修复） | 版本档案 |
 | [docs/changelog/v1.3.60.md](changelog/v1.3.60.md) | v1.3.60 版本档案（自建网盘浏览项+底栏网盘 tab） | 版本档案 |
 | [docs/changelog/v1.3.58.md](changelog/v1.3.58.md) | v1.3.58 版本档案（FS 倍速补足真生效：直 seek+锚点校准） | 版本档案 |
