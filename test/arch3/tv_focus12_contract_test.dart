@@ -180,7 +180,7 @@ void main() {
     final focusable = src('lib/pages/common/focus/ds_focusable.dart');
     expect(focusable, contains('yield ancestorKeyLayer node=\${dsFocusNodeId(_node)}'));
     final pubspec = src('pubspec.yaml');
-    expect(pubspec, contains('version: 1.3.63+191'));
+    expect(pubspec, contains('version: 1.3.64+192'));
     expect(pubspec, contains('- path: docs/changelog/v1.3.62.md'));
     expect(src('docs/changelog/v1.3.62.md'), contains('v1.3.62'));
     expect(src('docs/changelog/README.md'), contains('[v1.3.62]'));
