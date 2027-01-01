@@ -1,5 +1,8 @@
+import 'package:ds_player/plugin/player_kernel/play_stats.dart';
 import 'package:ds_player/plugin/player_kernel/player_kernel.dart';
 import 'package:ds_player/services/media/net_speed.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart' show Obx;
 import 'package:material_ui/material_ui.dart';
 
@@ -19,6 +22,12 @@ class KernelInfoOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Obx(() {
+      // 三档：关=不渲染；简版=既有分辨率·网速；详细版=五组参数面板。
+      // 读 vcEpoch 使换源（controller 重建）时面板现取重建，不串台。
+      final mode = kernel.playStatsMode.value;
+      if (mode == PlayStatsMode.off) return const SizedBox.shrink();
+      kernel.vcEpoch.value;
+      if (mode == PlayStatsMode.detail) return _detailPanel();
       final res = kernel.resolutionLabel.value;
       final speed = NetSpeedMonitor.speed.value;
       if (res.isEmpty && speed.isEmpty) return const SizedBox.shrink();
@@ -38,6 +47,56 @@ class KernelInfoOverlay extends StatelessWidget {
         ),
       );
     });
+  }
+
+  /// 详细版面板：五组字段现取现组，取不到 '-';点按复制纯文本（无源地址）。
+  Widget _detailPanel() {
+    // 订阅位置/缓冲/状态变化驱动刷新（Obx 内读 Rx）
+    kernel.position.value;
+    kernel.buffered.value;
+    kernel.isBuffering.value;
+    kernel.resolutionLabel.value;
+    final snap = kernel.statsSnapshot(
+      netSpeed: NetSpeedMonitor.speed.value.isEmpty
+          ? null
+          : NetSpeedMonitor.speed.value,
+    );
+    return Padding(
+      padding: const EdgeInsets.only(top: 2, right: 10, bottom: 2),
+      child: GestureDetector(
+        onTap: () async {
+          await Clipboard.setData(ClipboardData(text: snap.plainText));
+          SmartDialog.showToast('播放参数已复制');
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: const Color(0x99000000),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final e in snap.groups.entries) ...[
+                Text(e.key,
+                    style: const TextStyle(
+                        color: Color(0xB3FFFFFF),
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600)),
+                for (final (k, v) in e.value)
+                  Text('$k  $v',
+                      style: const TextStyle(
+                          color: Color(0xF0FFFFFF), fontSize: 11.5)),
+              ],
+              const Text('点按复制',
+                  style:
+                      TextStyle(color: Color(0x8CFFFFFF), fontSize: 10)),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _text(String s) => Text(

@@ -1,6 +1,6 @@
 # 杜比视界 / HDR 播放支持设计文档（探测驱动按需启用）
 
-> 状态：设计稿 ｜ 最后更新：2026-10-09 ｜ 关联代码：lib/services/play_resolver.dart、lib/services/diag/degrade_policy.dart、lib/plugin/mpv_kernel/mpv_kernel.dart、third_party/video_player_android/
+> 状态：部分实施（探测+提示+自动直绘开关已落地 v1.3.71，渲染接线未做） ｜ 最后更新：2027-01-02 ｜ 关联代码：lib/services/play_resolver.dart、lib/services/diag/degrade_policy.dart、lib/plugin/mpv_kernel/mpv_kernel.dart、third_party/video_player_android/
 > 调研基线：2026-10-09 双仓排查（FongMi TV `<FongMi-TV>` @2f88a0b87 ↔ 本仓三内核现状）；同日精修校审（media_kit vo 消费链/probeStream 调用面/ffmpeg 插件依赖三项实证修正，见 D1-D3 ⚠️ 标记）。
 > 设计目标：**在默认行为零回归的前提下，把杜比视界（DV）与 HDR 的可补能力全部补齐**——
 > 非 DV 源的播放路径一行不改，DV 源按探测结果按需启用正确路径。

@@ -235,7 +235,10 @@ class ImportGateActivity : Activity() {
             return
         }
         if (intent.scheme == "dsplayer") {
-            processSub(intent)
+            // sub 走原生导入闭环（行为不变）；plugin/market/install/vpm/
+            // browser 全量深链转发主任务，Dart DeepLinkRouter 确认后落地
+            if (intent.data?.host == "sub") processSub(intent)
+            else forwardToMain(intent)
             return
         }
         if (intent.action == Intent.ACTION_SEND_MULTIPLE) {

@@ -235,6 +235,8 @@ abstract final class SettingBoxKey {
 
   // 弹幕
   static const String enableShowDanmaku = 'enableShowDanmaku';
+  static const String playStatsMode = 'playStatsMode';
+  static const String hdrAutoDirect = 'hdrAutoDirect';
   static const String enableShowLiveDanmaku = 'enableShowLiveDanmaku';
   static const String enableTapDm = 'enableTapDm';
   static const String mergeDanmaku = 'mergeDanmaku';

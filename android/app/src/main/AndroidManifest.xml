@@ -223,6 +223,14 @@
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="dsplayer" android:host="sub"/>
+                <!-- dsplayer:// 全量深链（1.4.5 对齐项1）：plugin/market/
+                     install/vpm/browser 由 ImportGate 转发主任务，Dart
+                     DeepLinkRouter 弹确认后落地，不静默安装 -->
+                <data android:scheme="dsplayer" android:host="plugin"/>
+                <data android:scheme="dsplayer" android:host="market"/>
+                <data android:scheme="dsplayer" android:host="install"/>
+                <data android:scheme="dsplayer" android:host="vpm"/>
+                <data android:scheme="dsplayer" android:host="browser"/>
             </intent-filter>
         </activity>
         <!-- Web 源多开挂机窗口（docs/web/WEB-WINDOW-DESIGN.md）：独立

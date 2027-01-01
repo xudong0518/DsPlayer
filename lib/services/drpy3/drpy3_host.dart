@@ -21,6 +21,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
+import 'package:ds_player/services/drpy3/drpy3_module_resolve.dart';
 import 'package:ds_player/services/infra/asset_pack.dart';
 import 'package:ds_player/http/app_http_client.dart';
 import 'package:qjs_ultra/qjs_ultra.dart';
@@ -269,6 +270,28 @@ class Drpy3Host {
     );
   }
 
+  /// 递归注册本地 import 依赖（深度优先，环引用靠 seen 收口）。
+  Future<void> _registerLocalImports(
+      String baseModule, String code, Set<String> seen) async {
+    for (final spec in Drpy3ModuleResolve.scanImports(code)) {
+      final forbidden = Drpy3ModuleResolve.forbiddenReason(spec);
+      if (forbidden != null) throw StateError(forbidden);
+      final name = Drpy3ModuleResolve.normalize(baseModule, spec);
+      if (name == null || name.isEmpty) continue; // 裸说明符交既有机制
+      if (!seen.add(name)) continue;
+      if (_bytecodeLoader!.modules.containsKey(name)) continue;
+      final loaded = await handlers.loadAsset(name);
+      final text = loaded?.toString() ?? '';
+      if (text.isEmpty) {
+        throw StateError('dr3 本地模块未找到：$spec（归一 $name，'
+            '请确认文件在源目录对应位置）');
+      }
+      await _registerLocalImports(name, text, seen);
+      _bytecodeLoader!.modules[name] =
+          _bytecodeLoader!.compileCached(engine, text, name);
+    }
+  }
+
   /// 桥分发：bundle 的 {action, ...} 消息 → Dart 处理器。
   /// 返回值走 qjs_ultra JSON-like 契约（对齐 fjs JsResult.ok 的载荷语义）。
   Future<Object?> _dispatch(Object? message) async {
@@ -297,6 +320,10 @@ class Drpy3Host {
           // 源热更需重建引擎（与 fjs 版一致的限制）。源真语法错在 compileModule
           // 处显式抛出（确定性错误，与随机损坏可区分）。
           final name = 'drpy3_src_${_moduleSeq++}';
+          // 本地相对 import（./ ../ assets://）：预扫描递归经 loadAsset
+          // 取源码、bytecode 注册，引擎 import 时 loader 按归一名命中。
+          // 网络/绝对路径 import 明示拒绝；缺模块明示报错不降级空模块。
+          await _registerLocalImports(name, str('code'), <String>{});
           _bytecodeLoader!.modules[name] = _bytecodeLoader!
               .compileCached(engine, str('code'), '$name.js');
           return name;
@@ -445,5 +472,6 @@ class _BytecodeModuleLoader implements JsModuleLoader {
   String? getModuleSource(String name) => null;
 
   @override
-  String normalizeName(String base, String name) => name;
+  String normalizeName(String base, String name) =>
+      Drpy3ModuleResolve.normalize(base, name) ?? name;
 }

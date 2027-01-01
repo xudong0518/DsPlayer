@@ -23,7 +23,7 @@ import 'package:ds_player/utils/platform_utils.dart';
 import 'package:ds_player/utils/storage_pref.dart';
 import 'package:ds_player/utils/tv_keys.dart';
 import 'package:flutter/services.dart'
-    show KeyDownEvent, KeyRepeatEvent, KeyUpEvent;
+    show KeyDownEvent, KeyRepeatEvent, KeyUpEvent, LogicalKeyboardKey;
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -351,6 +351,11 @@ class _KernelControlLayerState extends State<KernelControlLayer> {
       return true;
     }());
 
+    // I 键循环播放参数浮层三档（关/简版/详细版）
+    if (key == LogicalKeyboardKey.keyI) {
+      if (isDown) k.cyclePlayStatsMode();
+      return .handled;
+    }
     if (TvKeys.isOk(key)) {
       // YouTube TV 式语义：单击 = 播放/暂停；**按住 500ms = 临时倍速播
       // 放**（复用内核 setLongPressStatus：速度自动×2 或 longPressSpeed，

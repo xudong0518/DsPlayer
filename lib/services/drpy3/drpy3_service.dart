@@ -5,6 +5,7 @@ import 'dart:isolate' show Isolate, ReceivePort, SendPort;
 import 'package:ds_player/services/infra/asset_pack.dart';
 import 'package:ds_player/services/drpy3/drpy3_host.dart';
 import 'package:ds_player/services/drpy3/drpy3_worker.dart';
+import 'package:ds_player/services/web/webview_fetch_service.dart';
 import 'package:ds_player/services/site/local_source_limits.dart';
 import 'package:ds_player/services/log/log_bus.dart';
 import 'package:ds_player/services/log/log_level.dart';
@@ -336,6 +337,38 @@ abstract final class Drpy3Service {
         return;
       case 'evicted':
         _loadedKeys.remove(raw['key']?.toString());
+        return;
+      case 'webviewFetch':
+        // worker 无 UI：主 isolate 真 WebView 过盾后回包 worker
+        unawaited(() async {
+          final wfId = raw['wfId']?.toString() ?? '';
+          try {
+            final headers = <String, String>{
+              if (raw['headers'] is Map)
+                for (final e in (raw['headers'] as Map).entries)
+                  e.key.toString(): e.value.toString(),
+            };
+            final r = await WebviewFetchService.fetch(
+              raw['url']?.toString() ?? '',
+              headers: headers,
+              timeout: Duration(
+                  milliseconds: (raw['timeoutMs'] as num?)?.toInt() ?? 45000),
+            );
+            _workerSend?.send({
+              'op': 'webviewFetchResult',
+              'wfId': wfId,
+              'ok': true,
+              'result': r.toJson(),
+            });
+          } catch (e) {
+            _workerSend?.send({
+              'op': 'webviewFetchResult',
+              'wfId': wfId,
+              'ok': false,
+              'error': e.toString(),
+            });
+          }
+        }());
         return;
       case 'soOutdated':
         if (raw['outdated'] == true) {

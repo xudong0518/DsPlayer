@@ -99,6 +99,16 @@ void _onMessage(dynamic raw) {
   if (raw is! Map) return;
   final op = raw['op']?.toString() ?? '';
   switch (op) {
+    case 'webviewFetchResult':
+      final c = _webviewPending.remove(raw['wfId']?.toString());
+      if (c != null && !c.isCompleted) {
+        if (raw['ok'] == true) {
+          c.complete(Map<String, dynamic>.from(raw['result'] as Map));
+        } else {
+          c.completeError(StateError(raw['error']?.toString() ?? '过盾失败'));
+        }
+      }
+      return;
     case 'setGatewayPort':
       _gatewayPort = raw['port'] as int?;
       return;
@@ -337,15 +347,68 @@ Future<void> _retire(String key) async {
 
 /// 桥处理器（原 _SourceHandlers 内化）：loadAsset 按 worker 内 _sourceDirs；
 /// getProxy 用动态端口拼三引擎统一代理形态。
+/// webview 过盾回环挂起表（worker 无 UI，请求转主 isolate 真 WebView）
+final _webviewPending = <String, Completer<Map<String, dynamic>>>{};
+int _webviewSeq = 0;
+
 class _WorkerHandlers extends Drpy3IoHandlers {
   _WorkerHandlers(this.key);
   final String key;
+
+  /// request({webview:true})：转主 isolate WebviewFetchService 过盾取页，
+  /// 回传 content + headers(cookie/user-agent) 供源复用。失败走 req 契约
+  /// 出错不抛（content 空 + headers.error 明示原因），不挂死。
+  @override
+  Future<Map<String, dynamic>> req(
+      String url, Map<String, dynamic> options) async {
+    if (options['webview'] != true) return super.req(url, options);
+    final wfId = 'wf${_webviewSeq++}';
+    final c = Completer<Map<String, dynamic>>();
+    _webviewPending[wfId] = c;
+    final timeoutMs = (options['timeout'] as num?)?.toInt() ?? 45000;
+    _main.send({
+      'type': 'webviewFetch',
+      'wfId': wfId,
+      'url': url,
+      'headers': options['headers'] ?? const {},
+      'timeoutMs': timeoutMs,
+    });
+    try {
+      final r = await c.future
+          .timeout(Duration(milliseconds: timeoutMs + 10000));
+      return {
+        'content': r['content'] ?? '',
+        'headers': {
+          'status': 'HTTP/1.1 200',
+          ...Map<String, dynamic>.from((r['headers'] as Map?) ?? const {}),
+        },
+      };
+    } catch (e) {
+      return {
+        'content': '',
+        'headers': {'error': 'webview 过盾失败: $e'},
+      };
+    } finally {
+      _webviewPending.remove(wfId);
+    }
+  }
 
   @override
   Future<Object?> loadAsset(String path) async {
     final dir = _sourceDirs[key];
     if (dir == null) return null;
     final rel = path.replaceFirst(RegExp(r'^\./'), '');
+    // 逃逸守卫：归一后最多越到源目录上一级（../ 合法），再深拒绝
+    final parts = rel.split('/');
+    var depth = 0;
+    for (final seg in parts) {
+      if (seg == '..') {
+        depth--;
+        if (depth < -1) return null;
+      } else if (seg.isNotEmpty && seg != '.') {
+        depth++;
+      }
+    }
     final f = File('$dir/$rel');
     if (f.existsSync()) return f.readAsStringSync();
     return null;

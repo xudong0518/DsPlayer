@@ -1,8 +1,11 @@
 import 'dart:async' show Timer, unawaited;
+import 'dart:convert' show utf8;
 import 'dart:ui' as ui show Image;
 
 import 'package:ds_player/models/video/play/url.dart' show Volume;
 import 'package:ds_player/plugin/player_kernel/exo_embedded_subs.dart';
+import 'package:ds_player/http/app_http_client.dart';
+import 'package:ds_player/plugin/player_kernel/hdr_detect.dart';
 import 'package:ds_player/plugin/player_kernel/player_kernel.dart';
 import 'package:ds_player/services/media/shot_service.dart';
 import 'package:ds_player/plugin/player_kernel/media_container.dart'
@@ -334,6 +337,40 @@ class ExoKernel extends PlayerKernel with WidgetsBindingObserver {
 
   VideoPlayerController? get videoPlayerController => _vc;
 
+  /// HDR 探测：HLS 拉 master playlist 头部判 CODECS/VIDEO-RANGE（确证），
+  /// 判不出再用文件名弱标记。失败静默（探测不影响播放）。
+  Future<void> _detectHdr(String url, Map<String, String> headers,
+      {required bool isHls}) async {
+    try {
+      var kind = HdrKind.none;
+      if (isHls && url.startsWith('http')) {
+        final client = AppHttpClient.create(
+            connectionTimeout: const Duration(seconds: 3));
+        try {
+          final req = await client.getUrl(Uri.parse(url));
+          headers.forEach(req.headers.set);
+          final res = await req.close().timeout(const Duration(seconds: 5));
+          final buf = StringBuffer();
+          await for (final chunk in res.transform(utf8.decoder)) {
+            buf.write(chunk);
+            if (buf.length > 65536) break;
+          }
+          kind = HdrDetect.fromM3u8(buf.toString());
+        } finally {
+          client.close(force: true);
+        }
+      }
+      if (kind.isHdr) {
+        maybePromptHdr(kind, url);
+        return;
+      }
+      final weak = HdrDetect.fromName(Uri.decodeFull(url));
+      if (weak.isHdr) maybePromptHdr(weak, url, weak: true);
+    } catch (_) {
+      // 探测失败静默，不打扰播放
+    }
+  }
+
   /// 外部加载直链（对齐 PlayerKernel.setDataSource 主参数）
   @override
   Future<void> setDataSource(
@@ -445,6 +482,10 @@ class ExoKernel extends PlayerKernel with WidgetsBindingObserver {
         : (probedHls ? VideoFormat.hls : null);
     PlayDiag.event('container.hint',
         'hint=$hint 显式后缀=$hasExplicitSuffix');
+    // HDR 探测（不阻塞起播）：HLS 拉 master playlist 判 CODECS/
+    // VIDEO-RANGE，文件名标记弱提示兜底
+    unawaited(_detectHdr(dataSource.videoSource, httpHeaders,
+        isHls: hint == VideoFormat.hls));
     // 可重试 = HLS 提示或渐进推断（无显式容器后缀，真实容器存疑）；
     // 失败后按对立格式重试一次（电视源混点播 mp4 / 点播混电视 HLS 双向覆盖）
     final formatRetryable =

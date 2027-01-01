@@ -270,6 +270,39 @@ class BaseSpider:
         return self._req('GET', url, params=params, headers=headers, cookies=cookies, timeout=timeout,
                          verify=verify, allow_redirects=allow_redirects, stream=stream)
 
+    def webview_fetch(self, url, headers=None, timeout=45):
+        """WebView 过盾取页（宿主真 WebView 通道）：目标站有 JS 挑战
+        （Cloudflare 等）普通 fetch 被拦时用。返回 dict：
+        {content, final_url, cookie, user_agent, headers}；cookie/ua
+        同时写入本源 Session，后续 fetch/post 自动复用。失败抛
+        RuntimeError 并带宿主明示原因（不静默返回空）。"""
+        from urllib.parse import urlsplit
+        proxy = self.getProxyUrl() or ''
+        parts = urlsplit(proxy)
+        if not parts.scheme or not parts.netloc:
+            raise RuntimeError('webview_fetch 不可用：宿主代理地址未注入')
+        endpoint = f'{parts.scheme}://{parts.netloc}/webviewFetch'
+        rsp = requests.post(
+            endpoint,
+            json={'url': url, 'headers': headers or {}, 'timeout': timeout},
+            timeout=timeout + 15,
+        )
+        try:
+            data = rsp.json()
+        except Exception:
+            raise RuntimeError(f'webview_fetch 宿主响应异常 HTTP {rsp.status_code}')
+        if rsp.status_code != 200 or data.get('error'):
+            raise RuntimeError(data.get('error') or f'webview_fetch HTTP {rsp.status_code}')
+        # Cookie+UA 回传复用：写入本源 Session，后续普通请求直达
+        sess = getattr(self, '_session', None)
+        if sess is None:
+            sess = self._session = requests.Session()
+        if data.get('cookie'):
+            sess.headers['Cookie'] = data['cookie']
+        if data.get('user_agent'):
+            sess.headers['User-Agent'] = data['user_agent']
+        return data
+
     def post(self, url, data=None, headers=None, cookies=None, timeout=5, verify=False, allow_redirects=True,
              stream=None, json=None):
         return self._req('POST', url, data=data, json=json, headers=headers, cookies=cookies, timeout=timeout,

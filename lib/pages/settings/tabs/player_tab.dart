@@ -9,6 +9,7 @@ import 'package:ds_player/pages/music/music_library_page.dart';
 import 'package:ds_player/pages/settings/parse_manage_page.dart';
 import 'package:ds_player/pages/settings/sniff_rules_page.dart';
 import 'package:ds_player/plugin/player_kernel/kernel_id.dart';
+import 'package:ds_player/plugin/player_kernel/play_stats.dart';
 import 'package:ds_player/common/density.dart';
 import 'package:ds_player/services/player/kernel_bridge.dart';
 import 'package:ds_player/services/player/fs_kernel.dart';
@@ -547,6 +548,26 @@ class _PlayerTabState extends State<PlayerTab> {
             '硬件解码',
             Pref.enableHA,
             (v) => GStorage.setting.put('enableHA', v),
+          ),
+          ListTile(
+            dense: true,
+            title: const Text('播放参数浮层（I 键循环）',
+                style: TextStyle(fontSize: 13)),
+            subtitle: Wrap(
+              spacing: 8,
+              children: [
+                for (final m in PlayStatsMode.values)
+                  ChoiceChip(
+                    label:
+                        Text(m.label, style: const TextStyle(fontSize: 12)),
+                    selected: Pref.playStatsMode == m.index,
+                    onSelected: (_) {
+                      Pref.playStatsMode = m.index;
+                      setState(() {});
+                    },
+                  ),
+              ],
+            ),
           ),
           _switchTile(
             '画质增强（Anime4K 超分）默认开启',
