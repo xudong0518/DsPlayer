@@ -8,7 +8,7 @@ import 'package:ds_player/utils/json_utils.dart';
 import 'package:ds_player/utils/storage.dart';
 import 'package:get/get.dart';
 
-/// 网盘媒体库（v1.3.64 MVP 缩略图方案）：文件名解析分组分季 +
+/// 网盘媒体库（v1.3.64 MVP 缩略图方案）：文件夹名作影视名分组分季（v1.3.67）+
 /// 网盘缩略图当海报，无外部刮削源。TV 焦点专项下包。
 
 // ===== 纯解析逻辑（离线可单测） =====
@@ -214,41 +214,141 @@ class LibraryItem {
   }
 }
 
-/// 聚合扫描到的文件 → 条目（纯函数）。
-/// [files] 每项 (path, name, thumb)。同剧名合并、多季归季、单文件电影。
+/// 通用分类/容器文件夹名：其下散文件不以文件夹名为剧名（防全组「电影」一锅）。
+const _genericFolders = {
+  '电影', '电视剧', '剧集', '动漫', '动画', '番剧', '综艺', '纪录片',
+  '儿童', '少儿', '儿歌', '影视', '视频', '影片', '媒体库', '资源库',
+  '天翼云盘', '夸克', '百度网盘', '阿里云盘', '115', '123云盘',
+  'movies', 'movie', 'tv', 'shows', 'anime', 'videos', 'media',
+};
+
+/// 文件夹名清洗作影视名：去年份/季/画质/来源后缀，保留可读名
+/// （「海尔兄弟 1995」→海尔兄弟+year；「Blue Planet 2」尾数保留）。
+({String title, int? season, int? year}) parseFolderTitle(String folder) {
+  var name = folder.trim();
+  int? season, year;
+  final yearM = RegExp(r'[(（\s]((?:19|20)\d{2})[)）\s]').firstMatch(' $name ');
+  if (yearM != null) {
+    year = int.tryParse(yearM.group(1)!);
+    name = name.replaceAll(RegExp(r'[(（]?(?:19|20)\d{2}[)）]?'), ' ');
+  }
+  final seasonM =
+      RegExp(r'第\s*([0-9一二两三四五六七八九十]{1,4})\s*季').firstMatch(name);
+  if (seasonM != null) {
+    season = cnNum(seasonM.group(1)!);
+    name = name.replaceFirst(seasonM.group(0)!, ' ');
+  } else {
+    final s2 = RegExp(r'(?:Season|S)\s*(\d{1,2})(?:$|[\s._\-])',
+            caseSensitive: false)
+        .firstMatch(name);
+    if (s2 != null) {
+      season = int.tryParse(s2.group(1)!);
+      name = name.replaceFirst(s2.group(0)!, ' ');
+    }
+  }
+  // 集数标记在文件夹名里是噪音（季已单独取）
+  name = name.replaceAll(
+      RegExp(r'第\s*[0-9一二两三四五六七八九十]{1,4}\s*[集话回]'), ' ');
+  var title = cleanTitle(name);
+  // 清洗后只剩纯数字/符号 → 无可读名，交上层回退
+  if (RegExp(r'^[\d\s]+$').hasMatch(title)) title = '';
+  return (title: title, season: season, year: year);
+}
+
+String _normDir(String d) {
+  var v = d.trim();
+  if (v.isEmpty) return '/';
+  if (!v.startsWith('/')) v = '/$v';
+  while (v.length > 1 && v.endsWith('/')) {
+    v = v.substring(0, v.length - 1);
+  }
+  return v;
+}
+
+/// 聚合扫描到的文件 → 条目（纯函数，v1.3.67 文件夹优先）。
+/// [files] 每项 (path, name, thumb)；[root] 扫描根目录。
+/// 规则：父文件夹名（清洗后）为影视名、同文件夹视频全作集数自然序；
+/// 纯季文件夹（第X季/Season X）归并上级剧名；分类容器文件夹与
+/// 根目录散文件才用文件名解析。
 List<LibraryItem> aggregateLibrary(
-    String accountId, List<({String path, String name, String thumb})> files) {
-  final byTitle = <String, List<({ParsedName p, String path, String name, String thumb})>>{};
+    String accountId, List<({String path, String name, String thumb})> files,
+    {String root = '/'}) {
+  final rootDir = _normDir(root);
+  final byTitle =
+      <String, List<({ParsedName p, String path, String name, String thumb, String itemRoot})>>{};
   for (final f in files) {
-    final dir = panBaseName(panParentDir(f.path));
-    var p = parseMediaName(f.name);
-    // 文件名无剧名信息（如纯序号）时用父目录名
-    if (p.title.isEmpty || RegExp(r'^\d+$').hasMatch(p.title)) {
-      final dp = parseMediaName(dir);
-      p = ParsedName(
-          title: dp.title, season: p.season ?? dp.season,
-          episode: p.episode, year: p.year ?? dp.year);
-    } else if (p.season == null) {
-      final dp = parseMediaName(dir);
-      if (dp.season != null && dp.title == p.title) {
-        p = ParsedName(title: p.title, season: dp.season, episode: p.episode, year: p.year);
+    final parent = _normDir(panParentDir(f.path));
+    final folder = panBaseName(parent);
+    final fileParsed = parseMediaName(f.name);
+    ParsedName p;
+    var itemRoot = parent;
+    final isLoose = parent == rootDir ||
+        folder.isEmpty ||
+        _genericFolders.contains(folder.toLowerCase());
+    if (isLoose) {
+      p = fileParsed;
+    } else {
+      final fp = parseFolderTitle(folder);
+      if (fp.title.isNotEmpty) {
+        p = ParsedName(
+          title: fp.title,
+          season: fp.season ?? fileParsed.season,
+          episode: fileParsed.episode,
+          year: fp.year ?? fileParsed.year,
+        );
+      } else {
+        // 纯季/无可读名文件夹 → 上级文件夹作剧名
+        final grand = _normDir(panParentDir(parent));
+        final gp = parseFolderTitle(panBaseName(grand));
+        if (gp.title.isNotEmpty &&
+            grand != rootDir &&
+            !_genericFolders.contains(panBaseName(grand).toLowerCase())) {
+          itemRoot = grand;
+          p = ParsedName(
+            title: gp.title,
+            season: fp.season ?? gp.season ?? fileParsed.season,
+            episode: fileParsed.episode,
+            year: gp.year ?? fp.year ?? fileParsed.year,
+          );
+        } else {
+          p = fileParsed;
+        }
       }
     }
-    byTitle.putIfAbsent(p.title, () => []).add((p: p, path: f.path, name: f.name, thumb: f.thumb));
+    if (p.title.isEmpty) {
+      p = ParsedName(
+          title: panEpisodeName(f.name),
+          season: p.season,
+          episode: p.episode,
+          year: p.year);
+    }
+    byTitle
+        .putIfAbsent(p.title, () => [])
+        .add((p: p, path: f.path, name: f.name, thumb: f.thumb, itemRoot: itemRoot));
   }
   final items = <LibraryItem>[];
   byTitle.forEach((title, list) {
-    final seasonMap = <int, List<LibraryEpisode>>{};
+    final seasonMap = <int, List<({LibraryEpisode ep, String name})>>{};
     for (final f in list) {
       final s = f.p.season ?? 1;
-      seasonMap.putIfAbsent(s, () => []).add(LibraryEpisode(
-          name: panEpisodeName(f.name), path: f.path, epNo: f.p.episode ?? 0));
+      seasonMap.putIfAbsent(s, () => []).add((
+        ep: LibraryEpisode(
+            name: panEpisodeName(f.name), path: f.path, epNo: f.p.episode ?? 0),
+        name: f.name,
+      ));
     }
     final seasons = seasonMap.entries.map((e) {
-      final eps = e.value
-        ..sort((a, b) => a.epNo != b.epNo && a.epNo > 0 && b.epNo > 0
-            ? a.epNo.compareTo(b.epNo)
-            : panNaturalCompare(a.name, b.name));
+      // 同文件夹集数按文件名自然序（01/02/…/10），不用解析集号防误判
+      final raw = e.value
+        ..sort((a, b) => panNaturalCompare(a.name, b.name));
+      final eps = [
+        for (var i = 0; i < raw.length; i++)
+          LibraryEpisode(
+            name: raw[i].ep.name,
+            path: raw[i].ep.path,
+            epNo: raw[i].ep.epNo > 0 ? raw[i].ep.epNo : i + 1,
+          ),
+      ];
       return LibrarySeason(seasonNo: e.key, episodes: eps);
     }).toList()
       ..sort((a, b) => a.seasonNo.compareTo(b.seasonNo));
@@ -261,7 +361,7 @@ List<LibraryItem> aggregateLibrary(
       seasons: seasons,
       poster: poster,
       year: list.map((f) => f.p.year).whereType<int>().fold<int?>(null, (a, y) => a ?? y),
-      rootPath: panParentDir(list.first.path),
+      rootPath: list.first.itemRoot,
     ));
   });
   items.sort((a, b) => panNaturalCompare(a.title, b.title));
@@ -274,7 +374,8 @@ class MediaLibraryStore {
   MediaLibraryStore._();
   static final MediaLibraryStore instance = MediaLibraryStore._();
   static const _key = 'mediaLibraryV1';
-  static const _fpKey = 'mediaLibraryFpV1';
+  // 指纹键升版：旧库指纹作废，升级后首次重扫强制按新分组重聚合覆盖旧库
+  static const _fpKey = 'mediaLibraryFpV2';
 
   final items = <LibraryItem>[].obs;
   final scanning = false.obs;
@@ -369,7 +470,7 @@ class MediaLibraryStore {
         if (unchanged && items.any((i) => i.accountId == account.id)) {
           all.addAll(items.where((i) => i.accountId == account.id));
         } else {
-          all.addAll(aggregateLibrary(account.id, files));
+          all.addAll(aggregateLibrary(account.id, files, root: root));
         }
       }
       if (!_cancel) {
