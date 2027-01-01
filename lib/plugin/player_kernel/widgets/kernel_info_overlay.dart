@@ -70,9 +70,9 @@ class KernelInfoOverlay extends StatelessWidget {
         },
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          decoration: BoxDecoration(
-            color: const Color(0x99000000),
-            borderRadius: BorderRadius.circular(8),
+          decoration: const BoxDecoration(
+            color: Color(0x99000000),
+            borderRadius: BorderRadius.all(Radius.circular(8)),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

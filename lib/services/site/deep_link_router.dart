@@ -15,9 +15,9 @@ import 'package:ds_player/services/vpm_plugin/vpm_plugin_manager.dart';
 ///
 /// 订阅导入仍走既有 dsplayer://sub（SubLinkImport / ImportGate 原生闭环，
 /// 本文件不接管、不改行为）。新增四类 host：
-/// - dsplayer://plugin?id=<插件id>        插件中心插件 tab
-/// - dsplayer://market[?id=<市场条目id>]  插件中心市场 tab
-/// - dsplayer://install?url=<https直链>[&name=<文件名>]
+/// - `dsplayer://plugin?id=<插件id>`        插件中心插件 tab
+/// - `dsplayer://market[?id=<市场条目id>]`  插件中心市场 tab
+/// - `dsplayer://install?url=<https直链>[&name=<文件名>]`
 ///     下载 zip 包后交 OpenedZipHandler 分流安装（插件包/备份包/VPM 均由
 ///     其内部再确认）；本层先弹确认，绝不静默下载/安装
 /// - dsplayer://vpm?id=<模块id>[&route=<模块内路由>]

@@ -48,6 +48,8 @@ abstract final class HdrDetect {
   static HdrKind fromName(String name) {
     final n = name.toLowerCase();
     if (n.contains('dolby vision') ||
+        n.contains('dolby.vision') ||
+        n.contains('dolby_vision') ||
         n.contains('dolbyvision') ||
         RegExp(r'\bdv\b').hasMatch(n) ||
         n.contains('dovi')) {
