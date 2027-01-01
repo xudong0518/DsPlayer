@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 /// 海报 = 网盘缩略图，点开进现有详情页（lib: 令牌按季选集）。
 /// TV 遥控逐格焦点下包，本包触摸形态。
 /// v1.3.66：最近观看绑续播、条目预置选集直达详情、分类标题展开全量。
+/// v1.3.68：最近观看查看全部展开列表 + 清除（只清 pan 源条目）。
 class MediaLibraryPage extends StatelessWidget {
   const MediaLibraryPage({super.key});
 
@@ -282,26 +283,139 @@ class MediaLibraryPage extends StatelessWidget {
     );
   }
 
-  /// 最近观看：历史里 pan 源条目横卡 + 进度条
-  Widget _recentRow(BuildContext context) {
-    List<MapEntry<String, Map<String, dynamic>>> entries;
+  /// 最近观看条目：历史里 pan 源全部条目（横卡只展示前 12，
+  /// 查看全部展开全量）。清除也只删这批 key，不动其他源历史/收藏。
+  List<MapEntry<String, Map<String, dynamic>>> _panRecentEntries() {
     try {
-      entries = HistoryService.to.sortedEntries
-          .where((e) {
-            final site = e.value['site'];
-            final key = site is Map ? '${site['key'] ?? ''}' : '';
-            return key.startsWith('pan_');
-          })
-          .take(12)
-          .toList();
+      return HistoryService.to.sortedEntries.where((e) {
+        final site = e.value['site'];
+        final key = site is Map ? '${site['key'] ?? ''}' : '';
+        return key.startsWith('pan_');
+      }).toList();
     } catch (_) {
-      entries = const [];
+      return const [];
     }
-    if (entries.isEmpty) return const SizedBox.shrink();
+  }
+
+  /// 清除最近观看（v1.3.68）：确认弹窗后逐条 remove pan 条目。
+  /// remove 自带墓碑，播放中条目不会被 record 写回复活；
+  /// 其他源历史与收藏完全不碰。
+  Future<void> _confirmClearRecent(BuildContext context, int count) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('清除最近观看'),
+        content: Text('清除网盘最近观看 $count 条？只清网盘记录，不影响其他源历史与收藏。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(c).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(c).pop(true),
+            child: const Text('清除'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    for (final e in _panRecentEntries()) {
+      HistoryService.to.remove(e.key);
+    }
+  }
+
+  /// 查看全部（v1.3.68）：最近观看全量竖列表，点续播、单条可删、
+  /// 顶栏可一键清除（同确认弹窗）。
+  void _openRecentAll(BuildContext context) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (pageContext) => Obx(() {
+          final entries = _panRecentEntries();
+          return Scaffold(
+            appBar: AppBar(
+              title: Text('最近观看 ${entries.length}'),
+              actions: [
+                if (entries.isNotEmpty)
+                  TextButton(
+                    onPressed: () =>
+                        _confirmClearRecent(pageContext, entries.length),
+                    child: const Text('清除'),
+                  ),
+              ],
+            ),
+            body: entries.isEmpty
+                ? const Center(child: Text('暂无最近观看'))
+                : ListView.builder(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    itemCount: entries.length,
+                    itemBuilder: (_, i) {
+                      final e = entries[i];
+                      final v = e.value;
+                      final pos = (v['position'] as num?)?.toDouble() ?? 0;
+                      final dur = (v['duration'] as num?)?.toDouble() ?? 0;
+                      final ep = (v['episodeIndex'] as num?)?.toInt() ?? 0;
+                      return ListTile(
+                        leading: ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: _poster('${v['vodPic'] ?? ''}', w: 96, h: 54),
+                        ),
+                        title: Text(
+                          '${v['vodName'] ?? ''}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(
+                          dur > 0
+                              ? '第${ep + 1}集 · 已看 ${(pos / dur * 100).clamp(0, 100).round()}%'
+                              : '第${ep + 1}集',
+                        ),
+                        trailing: IconButton(
+                          icon: const Icon(Icons.delete_outline),
+                          tooltip: '删除这条',
+                          onPressed: () => HistoryService.to.remove(e.key),
+                        ),
+                        onTap: () => _openRecent(v),
+                      );
+                    },
+                  ),
+          );
+        }),
+      ),
+    );
+  }
+
+  /// 最近观看：历史里 pan 源条目横卡 + 进度条（前 12 条）
+  Widget _recentRow(BuildContext context) {
+    final all = _panRecentEntries();
+    if (all.isEmpty) return const SizedBox.shrink();
+    final entries = all.take(12).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _sectionTitle('最近观看 ${entries.length}'),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 8, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '最近观看 ${all.length}',
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: () => _openRecentAll(context),
+                child: const Text('查看全部 ›'),
+              ),
+              TextButton(
+                onPressed: () => _confirmClearRecent(context, all.length),
+                child: const Text('清除'),
+              ),
+            ],
+          ),
+        ),
         SizedBox(
           height: 150,
           child: ListView.builder(
