@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 /// v1.3.66：最近观看绑续播、条目预置选集直达详情、分类标题展开全量。
 /// v1.3.68：最近观看查看全部展开列表 + 清除（只清 pan 源条目）。
 /// v1.3.69：查看全部改海报网格（同分类展开）+ 媒体库搜索。
+/// v1.3.70：查看全部入口改点「最近观看」标题进入（标题带 ›，同分类标题），去掉单独链接，清除保留。
 class MediaLibraryPage extends StatefulWidget {
   const MediaLibraryPage({super.key});
 
@@ -516,17 +517,17 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
           child: Row(
             children: [
               Expanded(
-                child: Text(
-                  '最近观看 ${all.length}',
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => _openRecentAll(context),
+                  child: Text(
+                    '最近观看 ${all.length} ›',
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                 ),
-              ),
-              TextButton(
-                onPressed: () => _openRecentAll(context),
-                child: const Text('查看全部 ›'),
               ),
               TextButton(
                 onPressed: () => _confirmClearRecent(context, all.length),
