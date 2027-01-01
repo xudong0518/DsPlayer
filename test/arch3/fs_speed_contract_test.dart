@@ -103,7 +103,7 @@ void main() {
     expect(ijk, contains('skips=$_fsStepSkips'));
     expect(ijk, contains('_fsSpeedAnchorPosMs = position.inMilliseconds;'));
     final pubspec = src('pubspec.yaml');
-    expect(pubspec, contains('version: 1.3.69+197'));
+    expect(pubspec, contains('version: 1.3.70+198'));
     expect(pubspec, contains('- path: docs/changelog/v1.3.62.md'));
     expect(src('docs/changelog/v1.3.62.md'), contains('v1.3.62'));
     expect(src('docs/changelog/README.md'), contains('[v1.3.62]'));
