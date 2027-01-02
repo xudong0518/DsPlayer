@@ -63,4 +63,46 @@ void main() {
       expect(musicWidgetFormTitle(MusicWidgetForm.off), '关闭');
     });
   });
+
+  group('后台灵动岛呈现判定', () {
+    test('岛形胶囊 + 开关开 + 退后台 → 呈现（不要求音乐队列非空）', () {
+      expect(
+        islandOverlayShouldShow(
+          backgrounded: true,
+          bgEnabled: true,
+          form: MusicWidgetForm.island,
+        ),
+        isTrue,
+      );
+    });
+
+    test('回前台 / 开关关 / 非岛形态 → 不呈现', () {
+      expect(
+        islandOverlayShouldShow(
+          backgrounded: false,
+          bgEnabled: true,
+          form: MusicWidgetForm.island,
+        ),
+        isFalse,
+      );
+      expect(
+        islandOverlayShouldShow(
+          backgrounded: true,
+          bgEnabled: false,
+          form: MusicWidgetForm.island,
+        ),
+        isFalse,
+      );
+      for (final f in [MusicWidgetForm.ball, MusicWidgetForm.off]) {
+        expect(
+          islandOverlayShouldShow(
+            backgrounded: true,
+            bgEnabled: true,
+            form: f,
+          ),
+          isFalse,
+        );
+      }
+    });
+  });
 }

@@ -785,18 +785,20 @@ class MusicController extends GetxService {
   // ============ 后台灵动岛（悬浮窗，docs/music/MUSIC-BALL-FUSION-DESIGN.md §七）============
 
   /// 生命周期切换（main.dart AppLifecycleListener 调用）：
-  /// [backgrounded]=true 退后台 → 开关开 + 岛形胶囊 + 队列活跃则呈现悬浮岛；
-  /// false 回前台 → 收岛（前台由自绘 IslandCapsule 接管，同位同形）。
+  /// [backgrounded]=true 退后台 → 开关开 + 岛形胶囊则呈现悬浮岛（判定见
+  /// [islandOverlayShouldShow]，不要求队列非空）；false 回前台 → 收岛
+  /// （前台由自绘 IslandCapsule 接管，同位同形）。
   /// 曲目/播放态变化走 [updateIslandOverlay]。
   void syncIslandOverlay(bool backgrounded) {
     if (!Platform.isAndroid) return;
-    final show = backgrounded &&
-        Pref.musicIslandBg &&
-        widgetForm.value == MusicWidgetForm.island &&
-        isActive;
+    final show = islandOverlayShouldShow(
+      backgrounded: backgrounded,
+      bgEnabled: Pref.musicIslandBg,
+      form: widgetForm.value,
+    );
     if (show) {
       IslandOverlay.show(
-        title: current?.title ?? '音乐播放中',
+        title: current?.title ?? 'DsPlayer',
         cover: current?.cover,
         playing: isPlaying,
       );
@@ -808,13 +810,11 @@ class MusicController extends GetxService {
   /// 后台期间曲目切换/播放暂停跟随岛内容（未显示时原生侧 no-op）
   void updateIslandOverlay() {
     if (!Platform.isAndroid) return;
-    if (!Pref.musicIslandBg ||
-        widgetForm.value != MusicWidgetForm.island ||
-        !isActive) {
+    if (!Pref.musicIslandBg || widgetForm.value != MusicWidgetForm.island) {
       return;
     }
     IslandOverlay.update(
-      title: current?.title ?? '音乐播放中',
+      title: current?.title ?? 'DsPlayer',
       cover: current?.cover,
       playing: isPlaying,
     );

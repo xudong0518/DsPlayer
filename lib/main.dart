@@ -339,6 +339,10 @@ Future<void> _bootstrap() async {
     onPause: () {
       PanDriverGuard.onPause();
       DataGuard.snapshotAll();
+      // onHide 已呈现则原生侧仅更新内容；onHide 通道丢失时此处兜底再触发
+      if (Get.isRegistered<MusicController>()) {
+        MusicController.to.syncIslandOverlay(true);
+      }
     },
     onResume: () {
       // 回前台立刻复验网盘驱动真实就绪（/health + token），不健康当场自愈，

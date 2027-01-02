@@ -12,6 +12,16 @@ String musicWidgetFormTitle(MusicWidgetForm f) => switch (f) {
       MusicWidgetForm.off => '关闭',
     };
 
+/// 后台灵动岛呈现判定：与设置页文案契约一致——岛形胶囊 + 后台开关开 +
+/// 退后台即呈现，不以音乐队列非空为前提（无队列时岛作回前台入口，
+/// 标题走 DsPlayer 兜底；曾因 isActive 门控导致开关全开退后台无岛）。
+bool islandOverlayShouldShow({
+  required bool backgrounded,
+  required bool bgEnabled,
+  required MusicWidgetForm form,
+}) =>
+    backgrounded && bgEnabled && form == MusicWidgetForm.island;
+
 /// 三形态循环切换（设置页/DebugAutomation 共用）：ball→island→off→ball
 MusicWidgetForm nextWidgetForm(MusicWidgetForm f) =>
     MusicWidgetForm.values[(f.index + 1) % MusicWidgetForm.values.length];

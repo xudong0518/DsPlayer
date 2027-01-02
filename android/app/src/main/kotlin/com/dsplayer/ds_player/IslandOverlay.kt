@@ -76,7 +76,9 @@ object IslandOverlay {
                     manager.addView(v, lp(c))
                     shown = true
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                // 不再静默吞：addView 失败（权限/窗口令牌）落 logcat 可排查
+                android.util.Log.e("IslandOverlay", "show failed", e)
                 shown = false
             }
         }
