@@ -5,6 +5,7 @@ import 'dart:isolate' show Isolate, ReceivePort, SendPort;
 import 'package:ds_player/services/infra/asset_pack.dart';
 import 'package:ds_player/services/drpy3/drpy3_host.dart';
 import 'package:ds_player/services/drpy3/drpy3_worker.dart';
+import 'package:ds_player/services/web/webview_fetch_service.dart';
 import 'package:ds_player/services/site/local_source_limits.dart';
 import 'package:ds_player/services/log/log_bus.dart';
 import 'package:ds_player/services/log/log_level.dart';
@@ -32,6 +33,38 @@ import 'package:path_provider/path_provider.dart' show getTemporaryDirectory;
 /// 调用点契约不变：call 抛 Drpy3Exception（结构化字段）；超时统一走
 /// LocalSourceLimits 档位表（call 与 callDynamic 同口径，2026-10-17
 /// 本地源限速；网关侧不再包外层超时）。
+
+/// extend 规范化（真机实锤：本地源 ext 存成 '{}' 对象形态时，源 init 收到
+/// 对象覆盖写死配置，category 报 [object Object]）：空对象/空数组/空串
+/// → null（源内写死默认值保留）；对象含 share/url/link/ext 字符串字段
+/// → 取该字符串；其余对象原样（真配置对象源不受影响）。字符串是 JSON
+/// 对象文本时先解码再同口径判定。
+Object? normalizeDrpy3Extend(Object? extend) {
+  if (extend == null) return null;
+  if (extend is String) {
+    final t = extend.trim();
+    if (t.isEmpty || t == '{}' || t == '[]' || t == 'null') return null;
+    if (t.startsWith('{')) {
+      try {
+        return normalizeDrpy3Extend(jsonDecode(t));
+      } catch (_) {
+        return extend;
+      }
+    }
+    return extend;
+  }
+  if (extend is Map) {
+    if (extend.isEmpty) return null;
+    for (final k in const ['share', 'url', 'link', 'ext']) {
+      final v = extend[k];
+      if (v is String && v.trim().isNotEmpty) return v;
+    }
+    return extend;
+  }
+  if (extend is List && extend.isEmpty) return null;
+  return extend;
+}
+
 abstract final class Drpy3Service {
   // ── worker isolate 状态 ──
   static Isolate? _worker;
@@ -99,14 +132,17 @@ abstract final class Drpy3Service {
   /// drpy2 老源不支持，调用方负责特征过滤。
   /// [localDir]：本地源文件目录（loadAsset 相对资产如 ./cntv-wasm.cjs 的解析根）。
   static Future<void> loadSource(String code, String key,
-      {Object? extend, String? localDir}) async {
+      {Object? extend,
+      String? localDir,
+      Map<String, String>? localModules}) async {
     // 装载上限随档位（LocalSourceLimits.loadLimit：性能 30s / 常规 60s /
     // 无限制 null）——冷路径不随方法档缩，但「无限制」不再被 30s 截断
     await _rpc('load', {
       'key': key,
       'code': code,
-      'extend': ?extend,
+      'extend': ?normalizeDrpy3Extend(extend),
       'localDir': ?localDir,
+      'localModules': ?localModules,
       'snapshot': ?_snapshotFor(key),
     }, timeout: LocalSourceLimits.loadLimit);
     _loadedKeys.add(key);
@@ -334,8 +370,44 @@ abstract final class Drpy3Service {
         final json = raw['json']?.toString() ?? '';
         if (key.isNotEmpty && json.isNotEmpty) _saveSnapshot(key, json);
         return;
+      case 'log':
+        LogBus.instance
+            .log(LogLevel.warn, 'drpy3', raw['msg']?.toString() ?? '');
+        return;
       case 'evicted':
         _loadedKeys.remove(raw['key']?.toString());
+        return;
+      case 'webviewFetch':
+        // worker 无 UI：主 isolate 真 WebView 过盾后回包 worker
+        unawaited(() async {
+          final wfId = raw['wfId']?.toString() ?? '';
+          try {
+            final headers = <String, String>{
+              if (raw['headers'] is Map)
+                for (final e in (raw['headers'] as Map).entries)
+                  e.key.toString(): e.value.toString(),
+            };
+            final r = await WebviewFetchService.fetch(
+              raw['url']?.toString() ?? '',
+              headers: headers,
+              timeout: Duration(
+                  milliseconds: (raw['timeoutMs'] as num?)?.toInt() ?? 45000),
+            );
+            _workerSend?.send({
+              'op': 'webviewFetchResult',
+              'wfId': wfId,
+              'ok': true,
+              'result': r.toJson(),
+            });
+          } catch (e) {
+            _workerSend?.send({
+              'op': 'webviewFetchResult',
+              'wfId': wfId,
+              'ok': false,
+              'error': e.toString(),
+            });
+          }
+        }());
         return;
       case 'soOutdated':
         if (raw['outdated'] == true) {

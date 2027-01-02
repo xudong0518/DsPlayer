@@ -17,6 +17,7 @@ import 'package:ds_player/plugin/player_kernel/media_container.dart'
 import 'package:ds_player/plugin/player_kernel/models/data_source.dart';
 import 'package:ds_player/plugin/player_kernel/models/data_status.dart';
 import 'package:ds_player/plugin/player_kernel/models/play_status.dart';
+import 'package:ds_player/plugin/player_kernel/hdr_detect.dart';
 import 'package:ds_player/plugin/player_kernel/player_kernel.dart';
 import 'package:ds_player/services/diag/play_diag.dart';
 import 'package:ds_player/services/log/log_bus.dart';
@@ -105,6 +106,37 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
 
   /// 播放器实例只读访问（net_speed 网速读数等外部诊断消费）
   Player? get mpvPlayer => _mpv;
+
+  /// 首帧后按 video-params 探测 HDR（同源提示去重在基类）
+  void _checkHdr() {
+    final p = _mpv;
+    if (p == null) return;
+    String? prop(String n) {
+      try {
+        final v = p.getProperty(n).trim();
+        return v.isEmpty ? null : v;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    final kind = HdrDetect.fromMpvProps({
+      'gamma': prop('video-params/gamma'),
+      'primaries': prop('video-params/primaries'),
+      'sig-peak': prop('video-params/sig-peak'),
+    });
+    if (kind.isHdr) {
+      maybePromptHdr(kind, 'mpv:${resolutionLabel.value}:${kind.name}');
+    }
+  }
+
+  @override
+  bool applyHdrDirect() {
+    if (Pref.hwRender) return true;
+    Pref.hwRender = true;
+    return true;
+  }
+
 
   /// media_kit 视频控制器（Rxn：视图/字幕层 Obx 实时读——mount 早于
   /// setDataSource 就绪的场景禁止 initState 拍照，CLAUDE.md 全屏换面实锤）
@@ -488,6 +520,7 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
           }
         }
         resolutionLabel.value = resolutionTextOf(w, h);
+        _checkHdr();
         if (_pendingAutoFullScreen) {
           _pendingAutoFullScreen = false;
           _autoFsFallbackTimer?.cancel();

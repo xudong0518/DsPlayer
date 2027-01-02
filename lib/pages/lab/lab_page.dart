@@ -1,5 +1,6 @@
 import 'dart:async' show unawaited;
-import 'dart:io' show Platform;
+import 'dart:convert' show utf8;
+import 'dart:io' show HttpClient, Platform;
 
 import 'package:ds_player/app/catalog.dart' show ProCatalog;
 import 'package:ds_player/common/widgets/clearable_text_field.dart';
@@ -13,6 +14,7 @@ import 'package:ds_player/pages/sniff/sniff_runner.dart'
     show SniffRunner, SniffOutcome;
 import 'package:ds_player/pages/vod/widgets/push_sheet.dart'
     show pushContentViaAgent;
+import 'package:ds_player/plugin/player_kernel/hdr_detect.dart';
 import 'package:ds_player/plugin/player_kernel/utils/fullscreen.dart'
     show applyUiFormOrientation;
 import 'package:ds_player/router/app_pages.dart';
@@ -61,6 +63,9 @@ class _LabPageState extends State<LabPage> {
 
   /// 浏览器自动嗅探卡的网址输入（与下方「嗅探测试」互不干扰）
   final _browserUrlCtrl = TextEditingController();
+  final _hdrCtrl = TextEditingController();
+  String _hdrResult = '';
+  bool _hdrAuto = Pref.hdrAutoDirect;
   bool _sniffing = false;
   SniffOutcome? _outcome;
 
@@ -112,6 +117,7 @@ class _LabPageState extends State<LabPage> {
     UiActions.unbindOwner('lab');
     _urlCtrl.dispose();
     _browserUrlCtrl.dispose();
+    _hdrCtrl.dispose();
     super.dispose();
   }
 
@@ -312,6 +318,8 @@ class _LabPageState extends State<LabPage> {
           _stubCard(cs),
           const SizedBox(height: 8),
           _sniffCard(context, cs),
+          const SizedBox(height: 8),
+          _hdrCard(cs),
           const SizedBox(height: 8),
           _panCard(cs),
         ],
@@ -531,6 +539,117 @@ class _LabPageState extends State<LabPage> {
 
   /// ④ 网盘管理（v1.3.10 对照）：内置网盘 17 家登录/分享接管 +
   /// 自建网盘 WebDAV / Alist / Emby 账号管理
+  /// HDR 测试卡：贴 m3u8 直链探测 CODECS/VIDEO-RANGE + 自动直绘开关
+  Widget _hdrCard(ColorScheme cs) {
+    return _card(
+      cs,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _cardTitle(Icons.hdr_on_outlined, 'HDR / 杜比视界探测', cs, badge: '新'),
+          const SizedBox(height: 4),
+          Text(
+            '贴 HLS 直链探测 HDR10/HLG/杜比视界；播放时 Exo 按 playlist、'
+            'MPV 按 video-params 自动探测并提示。自动直绘开时探测命中'
+            '自动切硬件直绘（下次起播生效），关时只提示。',
+            style: TextStyle(fontSize: 11, color: cs.outline),
+          ),
+          const SizedBox(height: 10),
+          ClearableTextField(
+            controller: _hdrCtrl,
+            keyboardType: TextInputType.url,
+            style: const TextStyle(fontSize: 12.5),
+            decoration: const InputDecoration(
+              isDense: true,
+              hintText: 'https://…/index.m3u8',
+              contentPadding:
+                  EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              FilledButton(
+                onPressed: _probeHdr,
+                child: const Text('开始探测'),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(_hdrResult,
+                    style: const TextStyle(fontSize: 12.5)),
+              ),
+            ],
+          ),
+          SwitchListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: const Text('HDR 内容自动直绘', style: TextStyle(fontSize: 13)),
+            value: _hdrAuto,
+            onChanged: (v) {
+              Pref.hdrAutoDirect = v;
+              setState(() => _hdrAuto = v);
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _probeHdr() async {
+    final url = _hdrCtrl.text.trim();
+    if (!url.startsWith('http')) {
+      SmartDialog.showToast('请先输入 HLS 直链');
+      return;
+    }
+    setState(() => _hdrResult = '探测中…');
+    var kind = HdrKind.none;
+    try {
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 5);
+      try {
+        final req = await client.getUrl(Uri.parse(url));
+        final res = await req.close().timeout(const Duration(seconds: 8));
+        if (res.statusCode != 200) {
+          if (mounted) {
+            setState(() => _hdrResult = '探测失败：服务器返回 ${res.statusCode}，请确认是可直达的 m3u8 直链');
+          }
+          return;
+        }
+        final bytes = <int>[];
+        await for (final chunk in res) {
+          bytes.addAll(chunk);
+          if (bytes.length > 65536) break;
+        }
+        // 容错解码：gzip/二进制响应不再抛 FormatException 原始错误
+        final text = utf8.decode(bytes, allowMalformed: true);
+        if (!text.contains('#EXTM3U')) {
+          if (mounted) {
+            setState(() => _hdrResult = '探测失败：返回内容不是 m3u8 播放列表，请贴 HLS 直链');
+          }
+          return;
+        }
+        kind = HdrDetect.fromM3u8(text);
+      } finally {
+        client.close(force: true);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _hdrResult = e is FormatException
+            ? '探测失败：链接格式不正确，请贴完整的 https m3u8 直链'
+            : '探测失败：网络请求未完成，请检查链接可达性后重试');
+      }
+      return;
+    }
+    final weak = kind.isHdr ? kind : HdrDetect.fromName(Uri.decodeFull(url));
+    if (!mounted) return;
+    setState(() => _hdrResult = kind.isHdr
+        ? '结果：${kind.label}（playlist 确证）'
+        : weak.isHdr
+            ? '结果：疑似${weak.label}（仅文件名标记）'
+            : '结果：SDR / 未探测到 HDR');
+  }
+
   Widget _panCard(ColorScheme cs) {
     return _card(
       cs,

@@ -63,4 +63,5 @@ void main() {
       expect(musicWidgetFormTitle(MusicWidgetForm.off), '关闭');
     });
   });
+
 }

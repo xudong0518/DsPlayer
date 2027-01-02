@@ -46,7 +46,7 @@ void main() {
           name: '多聚短剧',
           enabled: enabled,
           sources: [
-            VpmSourceInfo(
+            const VpmSourceInfo(
               moduleId: 'org.jmwpower.duojudrama',
               instanceId: 'main',
               name: '多聚短剧',
@@ -79,7 +79,7 @@ void main() {
       const updated = VpmModuleInfo(
         id: 'org.jmwpower.duojudrama',
         enabled: true,
-        sources: const [
+        sources: [
           VpmSourceInfo(
             moduleId: 'org.jmwpower.duojudrama',
             instanceId: 'main',

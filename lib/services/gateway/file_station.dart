@@ -291,7 +291,7 @@ abstract final class FileStation {
       await sink.flush();
       await sink.close();
     }
-    _text(req, 200, 'ok:${await f.length()}');
+    _text(req, 200, 'ok:${f.lengthSync()}');
   }
 
   /// 目录打包下载（内存 zip；面板用途，单目录体积可控）

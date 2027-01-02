@@ -6,15 +6,15 @@ import 'package:flutter_test/flutter_test.dart';
 String src(String path) => File(path).readAsStringSync();
 
 void main() {
-  test('源码契约：最近观看续播+预置选集+分类展开+版本 1.3.70', () {
+  test('源码契约：最近观看续播+预置选集+分类展开+版本 1.3.71', () {
     final page = src('lib/pages/pan_library/media_library_page.dart');
     expect(page, contains('_openRecent'));
     expect(page, contains('presetEpisodes: true'));
     expect(page, contains('_openCategory'));
     expect(page, contains('preventDuplicates: false'));
     final pubspec = src('pubspec.yaml');
-    expect(pubspec, contains('version: 1.3.70+198'));
-    expect(pubspec, contains('- path: docs/changelog/v1.3.70.md'));
-    expect(src('docs/changelog/v1.3.70.md'), contains('v1.3.70'));
+    expect(pubspec, contains('version: 1.3.71+199'));
+    expect(pubspec, contains('- path: docs/changelog/v1.3.71.md'));
+    expect(src('docs/changelog/v1.3.71.md'), contains('v1.3.71'));
   });
 }

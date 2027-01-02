@@ -275,15 +275,16 @@ void main() {
       ['WebDAV', 'Alist', 'Emby'],
     );
 
-    // 6 个基础字段（高级区折叠时不构建）
+    // 7 个基础字段（高级区折叠时不构建，含媒体库目录）
     var fields = tester.widgetList<TextField>(find.byType(TextField)).toList();
-    expect(fields.length, 6);
+    expect(fields.length, 7);
     expect(fields[0].decoration?.hintText, '我的 WebDAV');
     expect(fields[1].decoration?.hintText, 'http://192.168.1.10:5005/dav');
     expect(fields[2].decoration?.hintText, 'anonymous');
     expect(fields[3].obscureText, isTrue);
     expect(fields[4].decoration?.hintText, 'emby api_key');
     expect(fields[5].controller?.text, '/');
+    expect(fields[6].decoration?.hintText, '/影视');
 
     // 字段标签在输入框上方（非浮动 label）
     expect(
@@ -333,7 +334,7 @@ void main() {
     expect(find.text('目录密码'), findsOneWidget);
     expect(find.text('自定义请求头'), findsOneWidget);
     fields = tester.widgetList<TextField>(find.byType(TextField)).toList();
-    expect(fields.length, 8);
+    expect(fields.length, 9);
 
     // 切协议：地址占位符随协议联动（Alist）
     await tester.ensureVisible(find.text('Alist'));

@@ -59,7 +59,7 @@ void main() {
   });
 
   test('filterOptionSelected：未筛选态「全部」（空值项）默认选中；有值严格匹配', () {
-    const g = T4FilterGroup(key: 'lang', name: '语种', options: [
+    final g = T4FilterGroup(key: 'lang', name: '语种', options: [
       T4FilterOption(value: '', label: '全部'),
       T4FilterOption(value: 'cn', label: '华语'),
     ]);
@@ -101,7 +101,7 @@ void main() {
   });
 
   test('首页映射：推荐可见时 chip0=推荐、分类整体右移 1（与点播原语语义相反）', () {
-    const classes = [
+    final classes = [
       T4Category(typeId: '1', name: 'A'),
       T4Category(typeId: '2', name: 'B'),
     ];
@@ -120,12 +120,12 @@ void main() {
     expect(homeClassIndexFromChip(1, true), 1);
 
     // 未知分类回落推荐位（cat==null 同路径）
-    const unknown = T4Category(typeId: 'x', name: 'X');
+    final unknown = T4Category(typeId: 'x', name: 'X');
     expect(homeChipIndexOf(unknown, classes, false), 0);
   });
 
   test('resetCategoryContext：清筛选/分类/列表并复位推荐标记', () {
-    c.classes.addAll(const [
+    c.classes.addAll([
       T4Category(typeId: '1', name: 'A'),
       T4Category(typeId: '2', name: 'B'),
     ]);
@@ -144,7 +144,7 @@ void main() {
   });
 
   test('applyFiltersFor：按 tid 取缓存，未知/空 tid 回落空组，且同步清空已选', () {
-    c.filterCache['1'] = const [
+    c.filterCache['1'] = [
       T4FilterGroup(key: 'year', name: '年份', options: []),
     ];
     c.applyFiltersFor('1');

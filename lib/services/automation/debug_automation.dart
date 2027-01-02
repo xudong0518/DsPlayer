@@ -143,7 +143,6 @@ import 'package:get/get.dart';
 /// adb shell am broadcast -a com.dsplayer.DEBUG --es action music_fav_toggle      # 收藏/取消当前曲
 /// adb shell am broadcast -a com.dsplayer.DEBUG --es action music_ball_toggle    # 前台挂件形态切换（ball/island/off/无参=循环）——旧「悬浮球开关」语义升级
 /// adb shell am broadcast -a com.dsplayer.DEBUG --es action music_widget_form    # 前台挂件形态（ball/island/off/无参=循环，融合篇 §七）
-/// adb shell am broadcast -a com.dsplayer.DEBUG --es action music_island_bg      # 后台灵动岛悬浮窗开关（on/off/无参=切换）
 /// adb shell am broadcast -a com.dsplayer.DEBUG --es action music_url --es arg <mp3直链>  # 注入单轨直链播放（播放管线验收）
 /// adb shell am broadcast -a com.dsplayer.DEBUG --es action music_sw_toggle       # 音乐播放器开关（on/off/无参=切换）
 /// adb shell am broadcast -a com.dsplayer.DEBUG --es action music_play_at --es arg <i>  # 音乐队列跳第 i 首（0 起）
@@ -1961,16 +1960,6 @@ abstract final class DebugAutomation {
       Audit.log('pref.set', target: '音乐播放器', after: {'v': '$target'});
       _toast('音乐播放器开关 ${target ? '开' : '关'}（下一次起播生效）');
     },
-    'music_island_bg': (arg) async {
-      // 后台灵动岛悬浮窗开关：on/off/无参=切换（岛形胶囊形态退后台生效）
-      final target = arg == 'on'
-          ? true
-          : arg == 'off'
-              ? false
-              : !Pref.musicIslandBg;
-      Pref.musicIslandBg = target;
-      _toast('后台灵动岛开关 ${target ? '开' : '关'}（退后台生效）');
-    },
     'music_play_at': (arg) async {
       // 音乐队列跳播（arg=下标 0 起）：驱动播放列表语义通道，
       // 本地分区行播放钮无 id 时的等价驱动（列表=当前队列）
@@ -2515,6 +2504,7 @@ abstract final class DebugAutomation {
           if (pfCtx != null) {
             final types = <String>[];
             pfCtx.visitAncestorElements((el) {
+              // ignore: avoid_type_to_string
               final t = el.widget.runtimeType.toString();
               if (types.isEmpty || types.last != t) types.add(t);
               return types.length < 22;

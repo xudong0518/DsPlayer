@@ -1,5 +1,4 @@
 import 'dart:async' show StreamSubscription, TimeoutException, unawaited;
-import 'dart:io' show Platform;
 
 import 'package:ds_player/models/common/play_repeat_mode.dart';
 import 'package:ds_player/models/t4/t4.dart';
@@ -12,13 +11,14 @@ import 'package:ds_player/services/music/music_favorite_service.dart';
 import 'package:ds_player/services/music/music_media_handler.dart';
 import 'package:ds_player/services/music/music_queue.dart';
 import 'package:ds_player/services/music/music_track.dart';
-import 'package:ds_player/services/music/island_overlay.dart';
 import 'package:ds_player/services/music/music_widget_spec.dart';
+import 'package:ds_player/services/log/log_bus.dart';
+import 'package:ds_player/services/log/log_level.dart';
+import 'package:ds_player/services/player/background_play.dart';
 import 'package:ds_player/services/t4/play_resolver.dart';
 import 'package:ds_player/services/t4/t4_client.dart';
 import 'package:ds_player/services/media/traffic_stat.dart';
 import 'package:ds_player/utils/storage_pref.dart';
-import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 
@@ -64,6 +64,8 @@ class MusicController extends GetxService {
   MusicQueue _q = MusicQueue();
   MusicCore? _core;
   int _resolveSeq = 0;
+  int _prefetchSeq = 0;
+  String _lastResolveError = '';
   int _errorStreak = 0;
   // 当前轨 load 已成功返回。起播期（resolve/load 未返回）引擎错误事件一律
   // 丢弃——该阶段失败已由 load 异常路径处置，而 just_audio 一次起播失败会经
@@ -82,6 +84,10 @@ class MusicController extends GetxService {
       isActive && playState.value != MusicPlayState.stopped;
   MusicTrack? get current => _q.current;
   bool get isPlaying => playState.value == MusicPlayState.playing;
+
+  void _log(String msg, {bool warn = false}) {
+    LogBus.instance.log(warn ? LogLevel.warn : LogLevel.info, 'music', msg);
+  }
 
   /// 收藏判定链（设计 §六）：当前轨为已解析音频直链 → 收藏可用
   bool get canFavorite => current?.canFavorite ?? false;
@@ -169,6 +175,7 @@ class MusicController extends GetxService {
     )..replaceAll(tracks, startIndex: startIndex);
     queue.assignAll(tracks);
     _artPath.value = '';
+    _log('接管入队: ${site.name} ${vod.vodName} 共${tracks.length}首 起播${startIndex + 1}');
     await _playAt(_q.index);
   }
 
@@ -326,6 +333,7 @@ class MusicController extends GetxService {
       siteName: b.site.name,
       siteApi: b.site.api,
       siteExt: b.site.ext,
+      siteCategory: b.site.category,
       sourceType: b.site.sourceType,
       vodName: b.vod.vodName,
       resolveUrl: url,
@@ -365,7 +373,11 @@ class MusicController extends GetxService {
         final deadTrack = track.asDead;
         _q.tracks[_q.index] = deadTrack;
         queue[_q.index] = deadTrack;
-        SmartDialog.showToast('「${track.title}」不是音频直链，已跳过');
+        _log('懒解析失败跳过: ${track.title} site=${track.siteName} '
+            'err=$_lastResolveError', warn: true);
+        SmartDialog.showToast(_lastResolveError.isEmpty
+            ? '「${track.title}」不是音频直链，已跳过'
+            : '「${track.title}」解析失败：$_lastResolveError');
         _errorStreak++;
         if (_errorStreak >= 3 || _errorStreak >= queue.length) {
           await _setStopped('连续 $_errorStreak 首播放失败，已停止播放');
@@ -391,6 +403,8 @@ class MusicController extends GetxService {
     _artPath.value = '';
     unawaited(_fetchArt(track));
     _publishTrack(track);
+    _log('装载: ${track.title} pending=${track.pending != null} url形态=${track.url.split('?').first}');
+    BackgroundPlay.holdForMusic();
     try {
       // 弱网下 just_audio 的 setAudioSource 会挂到平台真正起播，无超时
       // 则整条起播链卡死（resolving/切歌全冻结）；20s 与 resolve 同款。
@@ -404,11 +418,15 @@ class MusicController extends GetxService {
       // 才可信并归因到当前轨（_engineReady）
       _engineReady = true;
       _errorStreak = 0;
+      BackgroundPlay.holdForMusic();
+      _log('起播: ${track.title} (${_q.index + 1}/${queue.length}) '
+          'mode=${mode.value} shuffle=${shuffle.value}');
+      unawaited(_prefetchNext());
     } on TimeoutException {
       unawaited(_ensureCore.stop()); // 超时轮的装载可能仍挂在后台，掐掉防串音
       _onLoadError(track, '起播超时');
     } catch (e) {
-      debugPrint('[DSDEBUG] music load error: $e');
+      _log('装载异常: ${track.title} err=$e', warn: true);
       _onLoadError(track, '$e');
     }
   }
@@ -416,7 +434,20 @@ class MusicController extends GetxService {
   /// 懒解析（DetailController 同款 20s 快速失败，弱网不死等）
   /// 本地引擎源（py/qjs/dr3）改由「本地源限速」档位裁决（2026-10-17
   /// 全局生效）：无限制档下不再被 20s 偷偷截断；HTTP 源维持 20s
+  /// 懒解析带一次重试：Web 源 resolver 回查源 WebView，页面刚切后台/
+  /// WebView 暂停时首调易超时或报「源页面已关闭」，重试一次再判死——
+  /// 此前一次失败即置灰跳过，连跳 3 首熔断 = 每首播完就停（kw WEB 实锤）。
   Future<MusicTrack?> _resolvePending(MusicTrack track, int seq) async {
+    _lastResolveError = '';
+    final first = await _resolvePendingOnce(track, seq);
+    if (first != null || seq != _resolveSeq) return first;
+    await Future<void>.delayed(const Duration(milliseconds: 800));
+    if (seq != _resolveSeq) return null;
+    _log('懒解析重试: ${track.title} err=$_lastResolveError', warn: true);
+    return _resolvePendingOnce(track, seq);
+  }
+
+  Future<MusicTrack?> _resolvePendingOnce(MusicTrack track, int seq) async {
     try {
       final site = T4Site(
         key: track.siteKey ?? '',
@@ -443,7 +474,10 @@ class MusicController extends GetxService {
         );
         if (seq != _resolveSeq) return null;
         final target = d == null ? null : mergedPlayTarget(d);
-        if (target == null || target.url.isEmpty) return null;
+        if (target == null || target.url.isEmpty) {
+          _lastResolveError = '合并条目无可播集';
+          return null;
+        }
         playUrl = target.url;
         flag = target.flag;
       }
@@ -454,7 +488,12 @@ class MusicController extends GetxService {
         httpFallback: const Duration(seconds: 20),
       );
       if (seq != _resolveSeq) return null;
-      if (result.type != PlayType.direct) return null;
+      if (result.type == PlayType.novel || result.type == PlayType.pics) {
+        _lastResolveError = '产物类型 ${result.type} 非音频';
+        return null;
+      }
+      // parse/sniff 型 http 产物同样入轨装载（见 musicResolveAccepts
+      // httpUrl 注）：kw WEB 后续曲判死是每首停/下一首无效根因候选
       var url = result.url;
       var headers = result.headers;
       var ext = musicAudioExtOf(url);
@@ -469,8 +508,20 @@ class MusicController extends GetxService {
           }
         }
       }
-      // music:// 显式音频声明（resolver 已剥前缀）：无后缀也放行
-      if (ext == null && !result.musicHint) return null;
+      // 放行判定与详情页接管同口径：后缀 / music:// 声明 / 音乐源免门禁。
+      // 只放行首曲、后续 pending 曲按后缀判死会连播每首播完就停
+      if (!musicResolveAccepts(
+        ext: ext,
+        musicHint: result.musicHint,
+        directHttp: result.type == PlayType.direct && url.startsWith('http'),
+        httpUrl: url.startsWith('http'),
+        siteCategory: track.siteCategory,
+        siteName: track.siteName,
+      )) {
+        _lastResolveError =
+            '产物非音频直链 type=${result.type} url形态=${url.split('?').first}';
+        return null;
+      }
       return track.resolved(
           url: url,
           headers: headers,
@@ -478,9 +529,12 @@ class MusicController extends GetxService {
           lrc: result.lrc,
           pic: result.pic);
     } on TimeoutException {
+      _lastResolveError = '解析超时';
+      _log('懒解析超时: ${track.title} site=${track.siteName}', warn: true);
       return null;
     } catch (e) {
-      debugPrint('[DSDEBUG] music resolve error: $e');
+      _lastResolveError = '$e';
+      _log('懒解析失败: ${track.title} site=${track.siteName} err=$e', warn: true);
       return null;
     }
   }
@@ -497,6 +551,7 @@ class MusicController extends GetxService {
   }
 
   void _onLoadError(MusicTrack track, String message) {
+    _log('装载失败: ${track.title} streak=${_errorStreak + 1} err=$message', warn: true);
     // 失效检测（设计 §六-5）：置灰标记不自动删除；自动推进防卡死，
     // 连续失败最多 3 次后停止（todo8#3：防全坏队列无限跳歌死循环）。
     // 归因定位：按出错轨道对象/id 找位置——连锁跳转推进很快，用 _q.index
@@ -561,8 +616,38 @@ class MusicController extends GetxService {
     }
   }
 
+  /// 预解析下一首：当前曲起播成功即后台解析下一 pending 轨回填队列。
+  /// Web 源集是 webresolve:// 哨兵，须回查源 WebView resolver——等播完
+  /// 再解析时源页面可能已关/被系统回收，token 失效整队跳歌停播；
+  /// 趁当前曲播放期（源页面尚存活）提前解析，播完直接装载。
+  /// 预解析失败不置灰（播到时走正常懒解析重试）。
+  Future<void> _prefetchNext() async {
+    if (queue.length < 2) return;
+    final next = _q.nextAfterComplete() ?? _q.nextManual();
+    if (next == null || next == _q.index) return;
+    final target = _q.nextAliveFrom(next);
+    if (target == null || target == _q.index) return;
+    final track = _q.tracks[target];
+    if (track.pending == null) return;
+    _log('预解析下一首开始: ${track.title}');
+    final seq = ++_prefetchSeq;
+    final resolved = await _resolvePendingOnce(track, _resolveSeq);
+    if (seq != _prefetchSeq) return;
+    if (resolved == null) {
+      _log('预解析下一首失败（播到时重试）: ${track.title} '
+          'err=$_lastResolveError', warn: true);
+      return;
+    }
+    if (target < _q.tracks.length && _q.tracks[target].id == track.id) {
+      _q.tracks[target] = resolved;
+      queue[target] = resolved;
+      _log('预解析下一首就绪: ${resolved.title}');
+    }
+  }
+
   /// 单曲播完 → 循环模式状态机（设计 §三：四档复用 + 随机）
   Future<void> _onCompleted() async {
+    _log('播完: ${current?.title} (${_q.index + 1}/${queue.length})');
     final next = _q.nextAfterComplete();
     if (next == null) {
       await _setStopped();
@@ -584,12 +669,29 @@ class MusicController extends GetxService {
   }
 
   Future<void> _setStopped([String reason = '播放完毕']) async {
+    _log('停止: $reason', warn: true);
+    BackgroundPlay.releaseMusicHold();
     playState.value = MusicPlayState.stopped;
     // 清残留进度：停止后「恢复播放」按 positionMs 续传，带着上一首的末尾
     // 位置起播新轨会 seek 超尾立即再触发 completed 连播——清零从头播
     positionMs.value = 0;
     _publishProgress(force: true);
     SmartDialog.showToast(reason);
+  }
+
+  /// 退后台/锁屏：证据落日志 + 再 hold 前台服务 + 重发媒体通知 playing 态
+  /// （audio_service 前台服务靠 playbackState.playing 维持，起播期 buffering
+  /// 发布 playing=false 时退后台易被系统冻结）
+  void onAppBackground(String state) {
+    if (queue.isEmpty) return;
+    _log('退后台($state): ${current?.title} state=${playState.value} '
+        'pos=${positionMs.value} handler=${_handler != null}');
+    if (playState.value == MusicPlayState.playing ||
+        playState.value == MusicPlayState.buffering) {
+      BackgroundPlay.holdForMusic();
+      _publishTrack(current);
+      _publishProgress(force: true);
+    }
   }
 
   // ============ 对外控制（UI/系统会话/自动化共用）============
@@ -630,6 +732,8 @@ class MusicController extends GetxService {
   }
 
   Future<void> playNext({bool fromSystem = false}) async {
+    _log('手动下一首 fromSystem=$fromSystem state=${playState.value} '
+        'index=${_q.index}/${queue.length}');
     if (queue.isEmpty) return;
     final next = _q.nextManual();
     if (next == null) return;
@@ -761,7 +865,7 @@ class MusicController extends GetxService {
   // ============ 退出 ============
 
   /// 清队列退出（通知栏关闭键/播放列表面板清空/app 退出）：**全量销毁**——
-  /// 释放内核 + 停 audio_service 前台服务撤通知 + 收悬浮岛。前台服务会把
+  /// 释放内核 + 停 audio_service 前台服务撤通知 + 释放后台保活持有。前台服务会把
   /// 进程拉住不退（实测连按返回退出 app 后音乐仍在播、通知残留），各组件
   /// 必须随主体显式销毁；下次起播 _ensureCore 重建引擎，无副作用
   Future<void> stopAndClear() async {
@@ -778,46 +882,8 @@ class MusicController extends GetxService {
     durationMs.value = 0;
     _artPath.value = '';
     _handler?.publishStopped();
-    IslandOverlay.hide(); // 悬浮岛一并收（勿留死岛）
+    BackgroundPlay.releaseMusicHold();
     await _handler?.stopService(); // 停前台服务撤通知（放最后：先息 UI 再拆台）
-  }
-
-  // ============ 后台灵动岛（悬浮窗，docs/music/MUSIC-BALL-FUSION-DESIGN.md §七）============
-
-  /// 生命周期切换（main.dart AppLifecycleListener 调用）：
-  /// [backgrounded]=true 退后台 → 开关开 + 岛形胶囊 + 队列活跃则呈现悬浮岛；
-  /// false 回前台 → 收岛（前台由自绘 IslandCapsule 接管，同位同形）。
-  /// 曲目/播放态变化走 [updateIslandOverlay]。
-  void syncIslandOverlay(bool backgrounded) {
-    if (!Platform.isAndroid) return;
-    final show = backgrounded &&
-        Pref.musicIslandBg &&
-        widgetForm.value == MusicWidgetForm.island &&
-        isActive;
-    if (show) {
-      IslandOverlay.show(
-        title: current?.title ?? '音乐播放中',
-        cover: current?.cover,
-        playing: isPlaying,
-      );
-    } else {
-      IslandOverlay.hide();
-    }
-  }
-
-  /// 后台期间曲目切换/播放暂停跟随岛内容（未显示时原生侧 no-op）
-  void updateIslandOverlay() {
-    if (!Platform.isAndroid) return;
-    if (!Pref.musicIslandBg ||
-        widgetForm.value != MusicWidgetForm.island ||
-        !isActive) {
-      return;
-    }
-    IslandOverlay.update(
-      title: current?.title ?? '音乐播放中',
-      cover: current?.cover,
-      playing: isPlaying,
-    );
   }
 
   // ============ 发布与封面 ============
@@ -831,13 +897,13 @@ class MusicController extends GetxService {
     }
     _handler?.publishTrack(
       track: track,
-      playing: playState.value == MusicPlayState.playing,
+      playing: playState.value == MusicPlayState.playing ||
+          playState.value == MusicPlayState.buffering,
       buffering: playState.value == MusicPlayState.buffering,
       positionMs: positionMs.value,
       durationMs: durationMs.value,
       artPath: _artPath.value.isEmpty ? null : _artPath.value,
     );
-    updateIslandOverlay();
   }
 
   /// 进度发布节流 1s（通知栏进度由系统按 updatePosition 外推，无需每帧推）；
@@ -851,12 +917,12 @@ class MusicController extends GetxService {
     }
     _lastProgressPublish = now;
     _handler?.publishProgress(
-      playing: playState.value == MusicPlayState.playing,
+      playing: playState.value == MusicPlayState.playing ||
+          playState.value == MusicPlayState.buffering,
       buffering: playState.value == MusicPlayState.buffering,
       positionMs: positionMs.value,
       durationMs: durationMs.value,
     );
-    if (force) updateIslandOverlay(); // 播放态切换跟随岛（进度不用逐秒推）
   }
 
   /// 海报落本地文件（设计 §八：系统通知不拉网络图）→ 回填后重发布

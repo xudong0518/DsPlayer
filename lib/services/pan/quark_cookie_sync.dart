@@ -239,13 +239,13 @@ abstract final class QuarkCookieSync {
 
       final gateOn = takeoverOn ?? PanStore.instance.rawTakeover('quark');
       if (!gateOn && !clearWhenNoAccount) {
-        if (!await file.exists()) {
-          if (await marker.exists()) await marker.delete();
+        if (!file.existsSync()) {
+          if (marker.existsSync()) await marker.delete();
           return _diag(QuarkCookieSyncResult.skippedTakeoverOff,
               '夸克接管开关已关闭，跳过 cookie 同步 jar 登录门');
         }
         final existing = (await file.readAsString()).trim();
-        final markerText = await marker.exists()
+        final markerText = marker.existsSync()
             ? (await marker.readAsString()).trim()
             : '';
         final ours = markerText == _fingerprint(existing) ||
@@ -257,7 +257,7 @@ abstract final class QuarkCookieSync {
               '夸克接管开关已关闭，jar 登录门文件非壳子同步所写，保留不动');
         }
         await file.delete();
-        if (await marker.exists()) await marker.delete();
+        if (marker.existsSync()) await marker.delete();
         return _diag(QuarkCookieSyncResult.cleared,
             '夸克接管开关已关闭，已删除同步的 jar 登录门 cookie 文件');
       }
@@ -267,13 +267,13 @@ abstract final class QuarkCookieSync {
             '壳子未登录夸克，保留 jar 原生登录态不动');
       }
       if (account == null || account.invalid || !account.hasCredential) {
-        if (await file.exists()) {
+        if (file.existsSync()) {
           await file.delete();
-          if (await marker.exists()) await marker.delete();
+          if (marker.existsSync()) await marker.delete();
           return _diag(QuarkCookieSyncResult.cleared,
               '壳子夸克已登出/失效，已清理 jar 登录门 cookie 文件');
         }
-        if (await marker.exists()) await marker.delete();
+        if (marker.existsSync()) await marker.delete();
         return QuarkCookieSyncResult.unchanged;
       }
       final cookie = extractQuarkCookie(account);
@@ -282,11 +282,11 @@ abstract final class QuarkCookieSync {
             '壳子夸克凭据未含 __puus，未同步 jar 登录门（需网页/扫码重新登录补抓）',
             warn: true);
       }
-      if (await file.exists()) {
+      if (file.existsSync()) {
         final existing = (await file.readAsString()).trim();
         if (existing == cookie) {
           // 旧版无 marker 文件认领：补落指纹，关开关时才能判归属删除
-          final markerText = await marker.exists()
+          final markerText = marker.existsSync()
               ? (await marker.readAsString()).trim()
               : '';
           if (markerText != _fingerprint(cookie)) {

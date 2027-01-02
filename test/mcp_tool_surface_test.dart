@@ -214,7 +214,7 @@ void main() {
   group('纯函数投影口径（AI 消费契约）', () {
     test('filtersJson：分类 → 组 → 选项三层完整', () {
       final json = filtersJson({
-        '1': const [
+        '1': [
           T4FilterGroup(key: 'year', name: '年份', options: [
             T4FilterOption(value: '2024', label: '2024'),
             T4FilterOption(value: '', label: '全部'),
@@ -235,7 +235,7 @@ void main() {
     });
 
     test('linesJson：线路/选集带下标与 URL', () {
-      final lines = linesJson(const [
+      final lines = linesJson([
         T4PlayLine(name: '线路A', episodes: [
           T4Episode(name: '第1集', url: 'http://x/1.m3u8'),
         ]),

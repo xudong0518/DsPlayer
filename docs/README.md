@@ -333,6 +333,7 @@
 | [docs/changelog/v1.3.62.md](changelog/v1.3.62.md) | v1.3.62 版本档案（网盘开关即时生效+目录选集） | 版本档案 |
 | [docs/changelog/v1.3.63.md](changelog/v1.3.63.md) | v1.3.63 版本档案（网盘开关诊断日志+推荐缓存失效） | 版本档案 |
 | [docs/changelog/v1.3.65.md](changelog/v1.3.65.md) | v1.3.65 版本档案（网盘媒体库MVP缩略图方案） | 版本档案 |
+| [docs/changelog/v1.3.71.md](changelog/v1.3.71.md) | v1.3.71 版本档案（1.4.5 对齐五项：深链/详细参数/过盾API/netdisk.js/HDR提示） | 版本档案 |
 | [docs/changelog/v1.3.70.md](changelog/v1.3.70.md) | v1.3.70 版本档案（媒体库最近观看标题进入） | 版本档案 |
 | [docs/changelog/v1.3.69.md](changelog/v1.3.69.md) | v1.3.69 版本档案（媒体库最近观看海报网格+搜索） | 版本档案 |
 | [docs/changelog/v1.3.68.md](changelog/v1.3.68.md) | v1.3.68 版本档案（媒体库最近观看查看全部与清除） | 版本档案 |

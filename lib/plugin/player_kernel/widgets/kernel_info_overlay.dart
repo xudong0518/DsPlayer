@@ -1,3 +1,4 @@
+import 'package:ds_player/plugin/player_kernel/play_stats.dart';
 import 'package:ds_player/plugin/player_kernel/player_kernel.dart';
 import 'package:ds_player/services/media/net_speed.dart';
 import 'package:get/get.dart' show Obx;
@@ -19,6 +20,9 @@ class KernelInfoOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Obx(() {
+      // 两档：关=不渲染；简版=分辨率·网速一行（详细版面板已移除）。
+      final mode = kernel.playStatsMode.value;
+      if (mode == PlayStatsMode.off) return const SizedBox.shrink();
       final res = kernel.resolutionLabel.value;
       final speed = NetSpeedMonitor.speed.value;
       if (res.isEmpty && speed.isEmpty) return const SizedBox.shrink();

@@ -360,7 +360,29 @@ object PyPluginBridge {
         // dartReady 暂存补发，冷启动参数不丢）。
         if (intent.scheme == "dsplayer") {
             val d = intent.data ?: return
-            if (d.host != "sub") return
+            // 全量深链（plugin/market/install/vpm/browser）：参数原样转发
+            // Dart DeepLinkRouter，确认/校验/落地全在 Dart 侧
+            if (d.host != "sub") {
+                val params = d.queryParameterNames.associateWith {
+                    d.getQueryParameter(it) ?: ""
+                }
+                val payload = mapOf(
+                    "kind" to "deeplink",
+                    "host" to (d.host ?: ""),
+                    "params" to params,
+                )
+                Log.d(TAG, "deep link ${d.host}: dartReady=$dartReady")
+                main.post {
+                    if (dartReady) {
+                        messengerRef?.let {
+                            MethodChannel(it, CHANNEL).invokeMethod("incoming", payload)
+                        }
+                    } else {
+                        pendingIncoming = payload
+                    }
+                }
+                return
+            }
             val payload = mapOf(
                 "kind" to "sub",
                 "lang" to (d.getQueryParameter("lang") ?: ""),

@@ -277,8 +277,7 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
   /// 据此不把临时倍速带进下一集）+ 步进 seek 自身标记（手动 seek
   /// 时清步进目标，防跳回旧目标）。
   Timer? _fsSpeedTimer;
-  int _fsSpeedTargetMs = 0;
-  bool _fsSpeedStepping = false;
+  final bool _fsSpeedStepping = false;
 
   /// 倍速锚点校准状态（v1.3.58）：锚点位置/时刻 + 步进计数与
   /// 起点（停表汇总日志算等效速率，步进 seek 本身不逐条打日志
@@ -305,7 +304,6 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
     final wasActive = _fsSpeedTimer != null;
     _fsSpeedTimer?.cancel();
     _fsSpeedTimer = null;
-    _fsSpeedTargetMs = 0;
     _fsStepSeekPending = false;
     _fsStepSeekInFlight = false;
     if (wasActive && _fsSpeedSteps > 0) {
@@ -342,7 +340,6 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
     }
     _clearSeekVerify();
     _seekGuardMs = null;
-    _fsSpeedTargetMs = targetMs;
     _fsSpeedSteps += 1;
     _fsStepSeekPending = true;
     _fsStepSeekInFlight = true;
@@ -376,7 +373,6 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
     _fsSpeedAnchorAtMs = now;
     _fsSpeedStartPosMs = _fsSpeedAnchorPosMs;
     _fsSpeedStartAtMs = now;
-    _fsSpeedTargetMs = _fsSpeedAnchorPosMs;
     LogBus.instance.log(LogLevel.info, _kernelTag,
         '倍速步进开始 target=${target}x applied=${applied}x '
         'pos=${_fsSpeedAnchorPosMs}ms');
@@ -467,6 +463,8 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
 
   @override
   int durationInMilliseconds = 0;
+
+  /// IJK/FS 共用桥内核实现，标签以实例身份为准（防 FS 显示成 IJK）
 
   @override
   final RxBool isBuffering = true.obs;
@@ -999,7 +997,6 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
       // 手动 seek 后锚点重置到新位，步进期望从新位续算不跳回旧位
       _fsSpeedAnchorPosMs = position.inMilliseconds;
       _fsSpeedAnchorAtMs = DateTime.now().millisecondsSinceEpoch;
-      _fsSpeedTargetMs = position.inMilliseconds;
     }
     if (position < Duration.zero) position = Duration.zero;
     // seek 到尾即播完收口：不真 seek（FS 桥 seek 到 EOF 不发

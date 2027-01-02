@@ -164,6 +164,68 @@ void main() {
       expect(t.resolved(url: 'http://cdn.com/x.mp3').sourceType, isNull);
     });
   });
+
+  group('连播懒解析放行（kw 酷我每首播完就停回归）', () {
+    test('音乐源无后缀 direct 产物放行（与详情页接管同口径）', () {
+      expect(
+        musicResolveAccepts(
+          ext: null,
+          musicHint: false,
+          directHttp: true,
+          siteCategory: '音乐',
+          siteName: 'kw(WEB)',
+        ),
+        isTrue,
+      );
+      expect(
+        isMusicSiteForAudio(category: '听书', name: 'x'),
+        isTrue,
+      );
+      expect(isMusicSiteForAudio(category: '影视', name: 'x[听]'), isTrue);
+      expect(isMusicSiteForAudio(category: '影视', name: 'kw(WEB)'), isFalse);
+    });
+
+    test('已入音乐队列的 direct http 无后缀放行，非 http 且无声明拒绝', () {
+      expect(
+        musicResolveAccepts(ext: null, musicHint: false, directHttp: true),
+        isTrue,
+      );
+      expect(
+        musicResolveAccepts(ext: null, musicHint: false, directHttp: false),
+        isFalse,
+      );
+      expect(
+        musicResolveAccepts(ext: 'mp3', musicHint: false, directHttp: false),
+        isTrue,
+      );
+    });
+
+    test('队列内 parse/sniff 型 http 产物放行，非 http 拒绝', () {
+      expect(
+        musicResolveAccepts(
+            ext: null, musicHint: false, directHttp: false, httpUrl: true),
+        isTrue,
+      );
+      expect(
+        musicResolveAccepts(
+            ext: null, musicHint: false, directHttp: false, httpUrl: false),
+        isFalse,
+      );
+    });
+
+    test('siteCategory 随 resolved/asDead/asBroken 副本保留', () {
+      final t = MusicTrack(
+        id: 'k1',
+        url: 'http://a.com/ep1',
+        title: '一',
+        siteCategory: '音乐',
+        pending: const PendingResolve(url: 'http://a.com/ep1'),
+      );
+      expect(t.resolved(url: 'http://cdn.com/1').siteCategory, '音乐');
+      expect(t.asDead.siteCategory, '音乐');
+      expect(t.asBroken.siteCategory, '音乐');
+    });
+  });
 }
 
 MusicTrack track0() => MusicTrack(id: 'k0', url: 'http://a.com/0', title: '零');

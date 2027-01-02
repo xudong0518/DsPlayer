@@ -347,6 +347,7 @@ class QjsEngineHost {
           'key': raw['key']?.toString() ?? '',
           'json': raw['json']?.toString() ?? '',
           'outdated': raw['outdated'] == true,
+          'msg': raw['msg']?.toString() ?? '',
         });
       }
       return;

@@ -21,6 +21,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert' show jsonDecode;
 import 'dart:isolate' show ReceivePort, SendPort;
 import 'dart:io' show File;
 
@@ -61,6 +62,11 @@ int _poolLimit = 8;
 final _hosts = <String, Drpy3Host>{};
 final _creating = <String, Future<Drpy3Host>>{};
 final _sourceDirs = <String, String>{};
+
+/// 主 isolate 随 load 直传的内置本地模块（归一名→源码）。文件播种到
+/// 源目录在真机未生效（evalModule 宿主未注册模块多次）——内容直传
+/// 不依赖源目录可写/引擎进程读 sdcard，loadAsset 优先命中此处。
+final _localModules = <String, Map<String, String>>{};
 int? _gatewayPort;
 late SendPort _main;
 late String _bundleSource;
@@ -99,6 +105,16 @@ void _onMessage(dynamic raw) {
   if (raw is! Map) return;
   final op = raw['op']?.toString() ?? '';
   switch (op) {
+    case 'webviewFetchResult':
+      final c = _webviewPending.remove(raw['wfId']?.toString());
+      if (c != null && !c.isCompleted) {
+        if (raw['ok'] == true) {
+          c.complete(Map<String, dynamic>.from(raw['result'] as Map));
+        } else {
+          c.completeError(StateError(raw['error']?.toString() ?? '过盾失败'));
+        }
+      }
+      return;
     case 'setGatewayPort':
       _gatewayPort = raw['port'] as int?;
       return;
@@ -107,6 +123,12 @@ void _onMessage(dynamic raw) {
         await loadSource(
             raw['code'].toString(), raw['key'].toString(),
             extend: raw['extend'], localDir: raw['localDir']?.toString(),
+            localModules: raw['localModules'] is Map
+                ? {
+                    for (final e in (raw['localModules'] as Map).entries)
+                      e.key.toString(): e.value.toString()
+                  }
+                : null,
             snapshot: raw['snapshot']?.toString());
         return null;
       });
@@ -210,8 +232,14 @@ Map<String, dynamic> _serializeError(Object e) {
 // ────────── 引擎池（原 Drpy3Service 私有实现整体内化） ──────────
 
 Future<void> loadSource(String code, String key,
-    {Object? extend, String? localDir, String? snapshot}) async {
+    {Object? extend,
+    String? localDir,
+    Map<String, String>? localModules,
+    String? snapshot}) async {
   if (localDir != null) _sourceDirs[key] = localDir;
+  if (localModules != null && localModules.isNotEmpty) {
+    _localModules[key] = localModules;
+  }
   if (_hosts.containsKey(key)) await _retire(key); // 重建 = 快照+close 旧实例
   final h = await _hostFor(key);
   // 快照恢复：门面随 load 携带（Pref 在主 isolate），建好引擎立即导入
@@ -230,6 +258,7 @@ Future<void> loadSource(String code, String key,
       debugPrint('[drpy3-worker] load bg error: $err');
     }
     debugPrint('[drpy3-worker] load $key failed: $e\n$st');
+    _main.send({'type': 'log', 'msg': 'dr3 load $key 失败: $e'});
     rethrow;
   }
 }
@@ -245,6 +274,7 @@ Future<Map<String, dynamic>> call(
       debugPrint('[drpy3-worker] bg error: $err');
     }
     debugPrint('[drpy3-worker] call $key.$method failed: $e\n$st');
+    _main.send({'type': 'log', 'msg': 'dr3 call $key.$method 失败: $e'});
     rethrow;
   }
 }
@@ -337,17 +367,133 @@ Future<void> _retire(String key) async {
 
 /// 桥处理器（原 _SourceHandlers 内化）：loadAsset 按 worker 内 _sourceDirs；
 /// getProxy 用动态端口拼三引擎统一代理形态。
+/// webview 过盾回环挂起表（worker 无 UI，请求转主 isolate 真 WebView）
+final _webviewPending = <String, Completer<Map<String, dynamic>>>{};
+int _webviewSeq = 0;
+
 class _WorkerHandlers extends Drpy3IoHandlers {
   _WorkerHandlers(this.key);
   final String key;
 
+  /// request({webview:true})：过盾取页，回传 content +
+  /// headers(cookie/user-agent) 供源复用。失败走 req 契约出错不抛
+  /// （content 空 + headers.error 明示原因），不挂死。
+  ///
+  /// 通道选择：优先主进程网关回环端点 /webviewFetch（与 py 源
+  /// self.webview_fetch 同一端点，仅 loopback）——本进程 isolate 与
+  /// IPC 引擎进程（:qjs）两种模式都通。原 _main.send 事件回环只在
+  /// isolate 模式成立：IPC 模式下事件只能随 dr3Call 响应捎带、而响应
+  /// 要等本次 home 调用完成才发出，worker 等回包与主进程等响应互锁，
+  /// home 必吃满超时（真机实锤过盾示例源首页恒空）。网关端口未注入时
+  /// （网关未起）才回落事件回环。
+  @override
+  Future<Map<String, dynamic>> req(
+      String url, Map<String, dynamic> options) async {
+    if (options['webview'] != true) return super.req(url, options);
+    final timeoutMs = (options['timeout'] as num?)?.toInt() ?? 45000;
+    final port = _gatewayPort;
+    if (port != null) return _webviewViaGateway(url, options, port, timeoutMs);
+    final wfId = 'wf${_webviewSeq++}';
+    final c = Completer<Map<String, dynamic>>();
+    _webviewPending[wfId] = c;
+    _main.send({
+      'type': 'webviewFetch',
+      'wfId': wfId,
+      'url': url,
+      'headers': options['headers'] ?? const {},
+      'timeoutMs': timeoutMs,
+    });
+    try {
+      final r = await c.future
+          .timeout(Duration(milliseconds: timeoutMs + 10000));
+      return {
+        'content': r['content'] ?? '',
+        'headers': {
+          'status': 'HTTP/1.1 200',
+          ...Map<String, dynamic>.from((r['headers'] as Map?) ?? const {}),
+        },
+      };
+    } catch (e) {
+      return {
+        'content': '',
+        'headers': {'error': 'webview 过盾失败: $e'},
+      };
+    } finally {
+      _webviewPending.remove(wfId);
+    }
+  }
+
+  /// 网关回环过盾：POST /webviewFetch {url, headers, timeout(秒)}，
+  /// 响应 {content, final_url, cookie, user_agent, headers} 或
+  /// {error}（local_gateway._handleWebviewFetch 契约，与 py 基类同款）。
+  Future<Map<String, dynamic>> _webviewViaGateway(String url,
+      Map<String, dynamic> options, int port, int timeoutMs) async {
+    final r = await super.req('http://127.0.0.1:$port/webviewFetch', {
+      'method': 'POST',
+      'headers': {'content-type': 'application/json'},
+      'data': {
+        'url': url,
+        'headers': options['headers'] ?? const {},
+        'timeout': (timeoutMs / 1000).ceil(),
+      },
+      // 网关侧过盾上限 timeout 秒，本侧多等 10s 收尾（同 py 基类 +15 口径）
+      'timeout': timeoutMs + 10000,
+    });
+    final raw = r['content']?.toString() ?? '';
+    Map<String, dynamic>? m;
+    try {
+      final d = jsonDecode(raw);
+      if (d is Map) m = d.cast<String, dynamic>();
+    } catch (_) {}
+    if (m == null || m['error'] != null) {
+      final err = m?['error']?.toString() ??
+          (r['headers'] as Map?)?['error']?.toString() ??
+          'webviewFetch 响应异常';
+      return {
+        'content': '',
+        'headers': {'error': 'webview 过盾失败: $err'},
+      };
+    }
+    return {
+      'content': m['content'] ?? '',
+      'headers': {
+        'status': 'HTTP/1.1 200',
+        ...Map<String, dynamic>.from((m['headers'] as Map?) ?? const {}),
+      },
+    };
+  }
+
   @override
   Future<Object?> loadAsset(String path) async {
+    final bundled = _localModules[key]?[path] ??
+        _localModules[key]?[path.replaceFirst(RegExp(r'^\./'), '')];
+    if (bundled != null && bundled.isNotEmpty) return bundled;
     final dir = _sourceDirs[key];
     if (dir == null) return null;
     final rel = path.replaceFirst(RegExp(r'^\./'), '');
+    // 逃逸守卫：归一后最多越到源目录上一级（../ 合法），再深拒绝
+    final parts = rel.split('/');
+    var depth = 0;
+    for (final seg in parts) {
+      if (seg == '..') {
+        depth--;
+        if (depth < -1) return null;
+      } else if (seg.isNotEmpty && seg != '.') {
+        depth++;
+      }
+    }
     final f = File('$dir/$rel');
     if (f.existsSync()) return f.readAsStringSync();
+    // 回退：源在子目录、lib/ 在 dr3 根目录时逐级向上找（最多两级，
+    // 覆盖 spider/dr3/<子目录>/源 + spider/dr3/lib/ 布局）
+    var parent = File(dir).parent.path;
+    for (var i = 0; i < 2; i++) {
+      final up = File('$parent/$rel');
+      if (up.existsSync()) return up.readAsStringSync();
+      final next = File(parent).parent.path;
+      if (next == parent) break;
+      parent = next;
+    }
     return null;
   }
 

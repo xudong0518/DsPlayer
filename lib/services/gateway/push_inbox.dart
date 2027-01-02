@@ -135,6 +135,6 @@ class PendingSitePreset {
     _url = null;
     _live = null;
     if ((u == null || u.isEmpty) && (l == null || l.isEmpty)) return null;
-    return (n ?? '推送接口', u ?? '', l ?? '');
+    return ((n == null || n.isEmpty) ? '推送接口' : n, u ?? '', l ?? '');
   }
 }

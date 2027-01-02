@@ -12,6 +12,7 @@ import 'package:ds_player/services/infra/storage_permission.dart';
 import 'package:ds_player/services/plugin_market/opened_zip_handler.dart';
 import 'package:ds_player/services/py_plugin/py_source_store.dart';
 import 'package:ds_player/services/site/site_service.dart';
+import 'package:ds_player/services/site/deep_link_router.dart';
 import 'package:ds_player/services/site/sub_link_import.dart';
 
 /// 外部 intent 接收端（docs/plugin/PY-PLUGIN-DESIGN.md §6.4 扩展）：
@@ -54,6 +55,11 @@ class PyIncomingService extends GetxService {
         final args = call.arguments;
         debugPrint('[PyIncoming]收到 incoming kind=${args is Map ? args['kind'] : '?'}');
         if (args is Map) {
+          if (args['kind'] == 'deeplink') {
+            // dsplayer:// 全量深链（plugin/market/install/vpm/browser）
+            unawaited(DeepLinkRouter.handle(Map<String, dynamic>.from(args)));
+            return null;
+          }
           if (args['kind'] == 'sub') {
             // dsplayer://sub 订阅深链：壳子通用能力，转交通用层
             unawaited(SubLinkImport.confirmAndFetch(Map<String, dynamic>.from(args)));

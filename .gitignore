@@ -114,3 +114,9 @@ ext/plugin_ffmpeg/**/build/
 # gradle convention plugin（included build，六插件共享）
 ext/build-conventions/**/build/
 tools/dart-scripts/pro_private_key.local
+# 签名/密钥防误提交（1.3.71 顺手补）
+*.jks
+*.keystore
+!android/debug.keystore
+.env
+key.properties

@@ -9,13 +9,13 @@ import 'package:ds_player/pages/music/music_library_page.dart';
 import 'package:ds_player/pages/settings/parse_manage_page.dart';
 import 'package:ds_player/pages/settings/sniff_rules_page.dart';
 import 'package:ds_player/plugin/player_kernel/kernel_id.dart';
+import 'package:ds_player/plugin/player_kernel/play_stats.dart';
 import 'package:ds_player/common/density.dart';
 import 'package:ds_player/services/player/kernel_bridge.dart';
 import 'package:ds_player/services/player/fs_kernel.dart';
 import 'package:ds_player/services/player/kernel_plugin.dart';
 import 'package:ds_player/services/site/local_source_limits.dart';
 import 'package:ds_player/services/log/audit_log.dart';
-import 'package:ds_player/services/music/island_overlay.dart';
 import 'package:ds_player/services/music/music_controller.dart';
 import 'package:ds_player/services/music/music_widget_spec.dart';
 import 'package:ds_player/services/t4/danmaku_match_service.dart';
@@ -479,7 +479,7 @@ class _PlayerTabState extends State<PlayerTab> {
                     MusicWidgetForm.ball =>
                       '常态旋转悬浮球 · 单击原地展开迷你条 · 长按/拖底熔断区隐藏（播放不停）',
                     MusicWidgetForm.island =>
-                      '前台贴顶包住挖孔摄像头的岛形胶囊 · 后台可选悬浮窗岛接力',
+                      '前台贴顶包住挖孔摄像头的岛形胶囊 · 后台走系统媒体通知控制',
                     MusicWidgetForm.off => '无前台挂件，仅系统通知/锁屏控制',
                   },
                   style: const TextStyle(fontSize: 11),
@@ -507,32 +507,6 @@ class _PlayerTabState extends State<PlayerTab> {
               ),
             ]);
           }),
-          if (!PlatformUtils.isDesktop)
-            SwitchListTile(
-              dense: true,
-              title: const Text('后台灵动岛（悬浮窗）',
-                  style: TextStyle(fontSize: 13)),
-              subtitle: Text(
-                Pref.musicIslandBg
-                    ? '退到桌面/后台时在状态栏正下方保留岛 · 点岛拉起 app'
-                    : '岛形胶囊形态下退后台仍显示 · 需「显示在其他应用上层」权限；'
-                        'MIUI 点岛拉起还需「后台弹出界面」权限',
-                style: const TextStyle(fontSize: 11),
-              ),
-              value: Pref.musicIslandBg,
-              onChanged: (v) async {
-                if (v && !await IslandOverlay.isPermissionGranted()) {
-                  await IslandOverlay.requestPermission();
-                  SmartDialog.showToast(
-                      '请先授予「显示在其他应用上层」权限，授权后重开此开关');
-                  return;
-                }
-                Pref.musicIslandBg = v;
-                SmartDialog.showToast(
-                    v ? '已开启：退到桌面/后台时呈现灵动岛' : '已关闭：退后台不再显示悬浮岛');
-                setState(() {});
-              },
-            ),
           ListTile(
             dense: true,
             title: const Text('我的音乐管理', style: TextStyle(fontSize: 13)),
@@ -547,6 +521,26 @@ class _PlayerTabState extends State<PlayerTab> {
             '硬件解码',
             Pref.enableHA,
             (v) => GStorage.setting.put('enableHA', v),
+          ),
+          ListTile(
+            dense: true,
+            title: const Text('播放参数浮层（I 键循环）',
+                style: TextStyle(fontSize: 13)),
+            subtitle: Wrap(
+              spacing: 8,
+              children: [
+                for (final m in PlayStatsMode.values)
+                  ChoiceChip(
+                    label:
+                        Text(m.label, style: const TextStyle(fontSize: 12)),
+                    selected: Pref.playStatsMode == m.index,
+                    onSelected: (_) {
+                      Pref.playStatsMode = m.index;
+                      setState(() {});
+                    },
+                  ),
+              ],
+            ),
           ),
           _switchTile(
             '画质增强（Anime4K 超分）默认开启',

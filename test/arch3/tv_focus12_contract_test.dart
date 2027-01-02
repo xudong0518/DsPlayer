@@ -12,7 +12,6 @@ import 'package:ds_player/pages/common/focus/ds_focus_scope.dart';
 import 'package:ds_player/pages/common/focus/focus_wrap.dart';
 import 'package:ds_player/utils/text_sanitize.dart' show hasLoneSurrogate;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
-import 'package:flutter/widgets.dart' show KeyEventResult;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -180,8 +179,8 @@ void main() {
     final focusable = src('lib/pages/common/focus/ds_focusable.dart');
     expect(focusable, contains('yield ancestorKeyLayer node=\${dsFocusNodeId(_node)}'));
     final pubspec = src('pubspec.yaml');
-    expect(pubspec, contains('version: 1.3.70+198'));
-    expect(pubspec, contains('- path: docs/changelog/v1.3.62.md'));
+    expect(pubspec, contains('version: 1.3.71+199'));
+    expect(pubspec, contains('- path: docs/changelog/v1.3.71.md'));
     expect(src('docs/changelog/v1.3.62.md'), contains('v1.3.62'));
     expect(src('docs/changelog/README.md'), contains('[v1.3.62]'));
     expect(src('docs/README.md'), contains('v1.3.62.md'));

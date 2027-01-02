@@ -1,3 +1,4 @@
+import 'dart:convert' show utf8;
 import 'dart:io';
 
 import 'package:ds_player/models/t4/t4.dart';
@@ -7,6 +8,7 @@ import 'package:ds_player/services/drpy3/drpy3_service.dart';
 import 'package:ds_player/services/qjs_plugin/qjs_plugin_manager.dart'
     show LocalGatewayPort;
 import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/services.dart' show rootBundle;
 
 /// drpy3 源客户端：与 T4Client/QjsSpiderClient 六方法同构（对外返回同构结构，
 /// 调用点无感）。实际执行在本体进程内 QJS 引擎（qjs_ultra，原 fjs 版换核；
@@ -49,19 +51,57 @@ class Drpy3SpiderClient {
     });
   }
 
+  /// 内置 dr3 本地模块播种：源相对 import `./lib/<name>.js` 而源目录
+  /// 缺该文件时（单文件导入只拷源文件、lib/ 没跟进，真机实锤
+  /// evalModule 宿主未注册模块），从内置资产 assets/drpy3/lib/ 释放
+  /// 到源目录 lib/ 再装载。已有文件不覆盖（用户自备版本优先）。
+  static const _bundledLibs = <String>['netdisk.js'];
+
+  Future<void> _seedBundledLibs(String code) async {
+    if (site.sourceType != 'drpy3-local') return;
+    final dir = File(site.api).parent.path;
+    for (final name in _bundledLibs) {
+      if (!code.contains('lib/$name')) continue;
+      final dst = File('$dir/lib/$name');
+      if (dst.existsSync()) continue;
+      try {
+        final data = await rootBundle.load('assets/drpy3/lib/$name');
+        dst.parent.createSync(recursive: true);
+        await dst.writeAsBytes(data.buffer.asUint8List(), flush: true);
+        debugPrint('[drpy3] 已播种内置模块 lib/$name 到 $dir');
+      } catch (e) {
+        debugPrint('[drpy3] 内置模块 lib/$name 播种失败: $e');
+      }
+    }
+  }
+
+  /// 内置模块内容直传（归一名 `lib/<name>`）：文件播种真机未生效时
+  /// worker loadAsset 优先命中直传内容，不依赖源目录/引擎进程文件权限。
+  Future<Map<String, String>?> _bundledModuleContents(String code) async {
+    final out = <String, String>{};
+    for (final name in _bundledLibs) {
+      if (!code.contains('lib/$name')) continue;
+      try {
+        final data = await rootBundle.load('assets/drpy3/lib/$name');
+        out['lib/$name'] = utf8.decode(data.buffer.asUint8List());
+      } catch (e) {
+        debugPrint('[drpy3] 内置模块 lib/$name 读取失败: $e');
+      }
+    }
+    return out.isEmpty ? null : out;
+  }
+
   Future<void> _load() async {
     final code = await _readSource();
+    await _seedBundledLibs(code);
     await Drpy3Service.loadSource(code, site.key,
         extend: site.ext.isEmpty ? null : site.ext,
+        localModules: await _bundledModuleContents(code),
         localDir: site.sourceType == 'drpy3-local'
             ? File(site.api).parent.path
             : null);
-    try {
-      await Drpy3Service.call(site.key, 'init', ['']);
-    } catch (e) {
-      // init 可选环节：失败不阻断（登录/取 token 类副作用源自行容错）
-      debugPrint('[drpy3] ${site.key} init 失败（忽略）: $e');
-    }
+    // 不再补调 init('')：bundle 装载 _warm 已以 load extend 调 def.init，
+    // 补调空串会把 this.extend 覆盖成 '' 并二次 init（写死配置源被冲掉）
   }
 
   Future<String> _readSource() async {

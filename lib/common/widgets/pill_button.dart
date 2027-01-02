@@ -1,7 +1,6 @@
 import 'package:ds_player/common/density.dart';
 import 'package:ds_player/pages/common/focus/ds_focusable.dart';
 import 'package:ds_player/utils/app_colors.dart';
-import 'package:flutter/widgets.dart' show FocusNode, TraversalDirection;
 import 'package:material_ui/material_ui.dart';
 
 /// 胶囊选择按钮（筛选面板/点播分类行共用）：StadiumBorder 描边胶囊，

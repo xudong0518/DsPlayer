@@ -78,8 +78,8 @@ void main() {
 
     test('homeJson：class/filters/list 三段', () {
       final j = T4Export.homeJson((
-        classes: const [T4Category(typeId: '1', name: '电影')],
-        filters: const {
+        classes: [T4Category(typeId: '1', name: '电影')],
+        filters: {
           '1': [
             T4FilterGroup(key: 'class', name: '类型', options: [
               T4FilterOption(value: '喜剧', label: '喜剧'),

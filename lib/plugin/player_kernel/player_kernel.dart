@@ -9,6 +9,8 @@ import 'package:ds_player/models/video/play/url.dart' show Volume;
 import 'package:ds_player/models/danmaku/danmaku_model.dart';
 import 'package:ds_player/pages/common/focus/ds_focusable.dart';
 import 'package:ds_player/plugin/player_kernel/kernel_capabilities.dart';
+import 'package:ds_player/plugin/player_kernel/hdr_detect.dart';
+import 'package:ds_player/plugin/player_kernel/play_stats.dart';
 import 'package:ds_player/services/diag/play_diag.dart';
 import 'package:ds_player/services/subtitle/sub_entry.dart';
 import 'package:ds_player/utils/duration_utils.dart';
@@ -314,6 +316,39 @@ abstract class PlayerKernel extends GetxController {
 
   /// 当前视频分辨率标签（1080P 等，控制栏左上显示；空=未知）
   final RxString resolutionLabel = ''.obs;
+
+  /// 播放参数浮层两档（关/简版），I 键循环、设置页同键持久化
+  final Rx<PlayStatsMode> playStatsMode =
+      Rx(PlayStatsMode.fromIndex(Pref.playStatsMode));
+
+  void cyclePlayStatsMode() {
+    playStatsMode.value = playStatsMode.value.next;
+    Pref.playStatsMode = playStatsMode.value.index;
+  }
+
+  /// 当前源 HDR 类型（探测结果，SDR 为 none）
+  final Rx<HdrKind> hdrKind = Rx(HdrKind.none);
+  String _hdrPromptedFor = '';
+
+  /// 内核切硬件直绘（子类按能力覆写）；返回是否已应用。
+  bool applyHdrDirect() => false;
+
+  /// HDR 探测命中统一提示（同源只提示一次防刷屏）：自动直绘开且内核
+  /// 支持则直接切并告知，关则提示手动切。weak=true 为文件名弱标记，
+  /// 只提示不自动切（防误报改渲染路径）。
+  void maybePromptHdr(HdrKind kind, String sourceKey,
+      {bool weak = false}) {
+    if (!kind.isHdr) return;
+    hdrKind.value = kind;
+    if (_hdrPromptedFor == sourceKey) return;
+    _hdrPromptedFor = sourceKey;
+    if (!weak && Pref.hdrAutoDirect && applyHdrDirect()) {
+      SmartDialog.showToast('检测到${kind.label}，已自动切硬件直绘（下次起播生效）');
+    } else {
+      SmartDialog.showToast(
+          '检测到${kind.label}内容，颜色异常时请切硬件直绘/换内核');
+    }
+  }
 
   /// 换源信号：内核更换 video controller 实例时 ++（Exo 换集是销毁重建），
   /// 视图层订阅它重建 VideoPlayer，否则全屏页（无流驱动的 StatelessWidget）换集后黑屏

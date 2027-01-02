@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'package:ds_player/services/gateway/media_proxy_isolate.dart';
-import 'dart:convert' show base64Url, jsonEncode;
+import 'dart:convert' show base64Url, jsonEncode, jsonDecode, utf8;
 import 'dart:io';
 
 import 'package:ds_player/models/t4/t4.dart';
@@ -24,6 +24,7 @@ import 'package:ds_player/services/qjs_plugin/qjs_plugin_manager.dart';
 import 'package:ds_player/services/qjs_plugin/qjs_engine_ipc.dart';
 import 'package:ds_player/services/qjs_plugin/qjs_runner_pool.dart';
 import 'package:ds_player/services/site/site_service.dart';
+import 'package:ds_player/services/web/webview_fetch_service.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:path_provider/path_provider.dart';
@@ -319,6 +320,8 @@ class LocalGateway {
         await McpServer.instance.handle(req);
       } else if (path.startsWith('/agent/doc/')) {
         await _handleAgentDoc(req);
+      } else if (path == '/webviewFetch') {
+        await _handleWebviewFetch(req);
       } else if (path == '/ping') {
         _text(req, 200, 'dsplayer gateway');
       } else {
@@ -803,6 +806,40 @@ class LocalGateway {
     final next = (count: e.count + 1, window: e.window);
     _rate[ip] = next;
     return next.count <= _ratePerMinute;
+  }
+
+  /// py 源 self.webview_fetch() 回环端点：仅本机进程可调（局域网不得
+  /// 驱动 WebView 过盾），POST JSON {url, headers?, timeout?秒}，
+  /// 返回 {content, final_url, cookie, user_agent, headers} 或 {error}。
+  Future<void> _handleWebviewFetch(HttpRequest req) async {
+    final remote = req.connectionInfo?.remoteAddress;
+    if (remote == null || !remote.isLoopback) {
+      _text(req, 403, 'webviewFetch loopback only');
+      return;
+    }
+    try {
+      final body = await utf8.decoder.bind(req).join();
+      final m = jsonDecode(body) as Map<String, dynamic>;
+      final headers = <String, String>{
+        if (m['headers'] is Map)
+          for (final e in (m['headers'] as Map).entries)
+            e.key.toString(): e.value.toString(),
+      };
+      final timeoutSec = (m['timeout'] as num?)?.toInt() ?? 45;
+      final r = await WebviewFetchService.fetch(
+        m['url']?.toString() ?? '',
+        headers: headers,
+        timeout: Duration(seconds: timeoutSec.clamp(5, 120)),
+      );
+      req.response.headers
+          .set(HttpHeaders.contentTypeHeader, 'application/json; charset=utf-8');
+      req.response.write(jsonEncode(r.toJson()));
+    } catch (e) {
+      req.response.statusCode = 502;
+      req.response.headers
+          .set(HttpHeaders.contentTypeHeader, 'application/json; charset=utf-8');
+      req.response.write(jsonEncode({'error': e.toString()}));
+    }
   }
 
   void _text(HttpRequest req, int status, String body) {

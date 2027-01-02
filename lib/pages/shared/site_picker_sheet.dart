@@ -21,7 +21,6 @@ import 'package:ds_player/utils/storage_pref.dart';
 import 'package:material_ui/material_ui.dart';
 // ScrollCacheExtent（3.47 新 cache API）经 rendering 层导出，widgets 未转发
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
-import 'package:flutter/widgets.dart' show FocusNode, TraversalDirection;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 import 'package:ds_player/common/widgets/clearable_text_field.dart';

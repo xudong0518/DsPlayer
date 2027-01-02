@@ -1,7 +1,7 @@
 import 'package:flutter/widgets.dart' show EdgeInsets, Rect, Size;
 
 /// 前台挂件形态（docs/music/MUSIC-BALL-FUSION-DESIGN.md §七设置收敛）：
-/// 悬浮球融合（默认）/ 岛形胶囊（L2 前台自绘，后台照旧 L1 系统岛）/ 关闭。
+/// 悬浮球融合（默认）/ 岛形胶囊（前台自绘）/ 关闭。后台播放走系统媒体通知/锁屏控制，不再有悬浮窗岛。
 /// 旧「悬浮球 + 迷你条」双开关经 [migrateWidgetForm] 迁移，老用户升级不丢设置。
 enum MusicWidgetForm { ball, island, off }
 
@@ -11,6 +11,7 @@ String musicWidgetFormTitle(MusicWidgetForm f) => switch (f) {
       MusicWidgetForm.island => '岛形胶囊',
       MusicWidgetForm.off => '关闭',
     };
+
 
 /// 三形态循环切换（设置页/DebugAutomation 共用）：ball→island→off→ball
 MusicWidgetForm nextWidgetForm(MusicWidgetForm f) =>

@@ -43,7 +43,7 @@ class _ActionMarkdownViewState extends State<ActionMarkdownView> {
     }
     try {
       final f = File(path);
-      final total = await f.length();
+      final total = f.lengthSync();
       final builder = BytesBuilder(copy: false);
       await for (final chunk in f.openRead(
           0, total > kMarkdownMaxBytes ? kMarkdownMaxBytes : total)) {

@@ -986,6 +986,12 @@ abstract final class Pref {
   static bool get enableShowDanmaku =>
       _setting.get(SettingBoxKey.enableShowDanmaku, defaultValue: true);
 
+  /// 播放参数浮层三档（0关/1简版/2详细版，默认简版=既有分辨率·网速）
+  static int get playStatsMode =>
+      _setting.get(SettingBoxKey.playStatsMode, defaultValue: 1);
+  static set playStatsMode(int v) =>
+      _setting.put(SettingBoxKey.playStatsMode, v);
+
   static bool get enableShowLiveDanmaku =>
       _setting.get(SettingBoxKey.enableShowLiveDanmaku, defaultValue: true);
 
@@ -1231,6 +1237,14 @@ abstract final class Pref {
   /// mpv 渲染模式：false=软件渲染（默认，兼容黑屏机器），true=硬件 D3D11
   static bool get hwRender =>
       _setting.get(SettingBoxKey.hwRender, defaultValue: false);
+  static set hwRender(bool v) => _setting.put(SettingBoxKey.hwRender, v);
+
+  /// HDR 内容自动直绘（默认关）：探测到 HDR/DV 时自动切硬件直绘
+  /// （MPV hwRender，下次起播生效）；关时只提示不自动切。
+  static bool get hdrAutoDirect =>
+      _setting.get(SettingBoxKey.hdrAutoDirect, defaultValue: false);
+  static set hdrAutoDirect(bool v) =>
+      _setting.put(SettingBoxKey.hdrAutoDirect, v);
 
   /// 后台播放前台服务：锁屏/切后台保活（听歌场景），默认关
   /// 匿名使用统计开关（2026-10-20 用户拍板：默认开启）。

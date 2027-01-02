@@ -67,15 +67,15 @@ void main() {
     expect(parseFolderTitle('海尔兄弟 1995').year, 1995);
   });
 
-  test('源码契约：双视图+thumb+lib令牌+版本 1.3.70', () {
+  test('源码契约：双视图+thumb+lib令牌+版本 1.3.71', () {
     expect(src('lib/pages/shell/scoped_vod_page.dart'), contains('媒体库'));
     expect(src('lib/pages/shell/scoped_vod_page.dart'), contains('资源库'));
     expect(src('lib/services/pan/pan_drive_client.dart'), contains("item['thumb']"));
     expect(src('lib/services/pan/pan_site_client.dart'), contains("startsWith('lib:')"));
     expect(src('lib/services/pan/pan_drive.dart'), contains('mediaRoot'));
     final pubspec = src('pubspec.yaml');
-    expect(pubspec, contains('version: 1.3.70+198'));
-    expect(pubspec, contains('- path: docs/changelog/v1.3.70.md'));
-    expect(src('docs/changelog/v1.3.70.md'), contains('v1.3.70'));
+    expect(pubspec, contains('version: 1.3.71+199'));
+    expect(pubspec, contains('- path: docs/changelog/v1.3.71.md'));
+    expect(src('docs/changelog/v1.3.71.md'), contains('v1.3.71'));
   });
 }
