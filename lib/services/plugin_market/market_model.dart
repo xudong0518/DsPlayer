@@ -429,9 +429,10 @@ class MarketIndex {
 
     final fitting = versions.where(abiFits).toList();
     final pool = fitting.isNotEmpty ? fitting : versions;
-    pool.sort((a, b) => PluginCenter.compareVersions(
-        b['version'].toString(), a['version'].toString()));
-    final ver = pool.first;
+    final ver = (pool
+          ..sort((a, b) => PluginCenter.compareVersions(
+              b['version'].toString(), a['version'].toString())))
+        .first;
     final abi = ver['abi']?.toString() ?? 'any';
     var icon = MarketEntry._nonEmpty(e['icon']);
     if (icon != null && icon.startsWith('./')) icon = icon.substring(2);

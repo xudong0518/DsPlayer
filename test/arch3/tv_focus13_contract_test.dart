@@ -21,7 +21,6 @@ import 'package:ds_player/pages/common/focus/focus_wrap.dart';
 import 'package:ds_player/utils/text_sanitize.dart'
     show hasLoneSurrogate, safeFirstChar;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
-import 'package:flutter/widgets.dart' show KeyEventResult;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 

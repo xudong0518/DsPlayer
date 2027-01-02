@@ -425,8 +425,8 @@ void main() {
     test('分享未到壳子时留引导（未登录口径）', () {
       PanStore.instance.accounts.clear();
       PanStore.instance.takeover.clear();
-      final first = PanPlayFirst(resolver: PanResolver.instance);
-      first.noteShareUnresolved();
+      final first = PanPlayFirst(resolver: PanResolver.instance)
+        ..noteShareUnresolved();
       final g = first.takeGuidance();
       expect(g?.message, contains('未返回网盘分享链接'));
       expect(g?.message, contains('未登录'));
@@ -455,26 +455,22 @@ void main() {
     test('已登录 + 接管关：分享未到壳子不留引导（只剩 jar 提示）', () {
       PanStore.instance.saveLogin('quark', credentials: {'cookie': 'c'});
       PanStore.instance.setTakeover('quark', false);
-      final first = fresh();
-      first.noteShareUnresolved();
+      final first = fresh()..noteShareUnresolved();
       expect(first.takeGuidance(), isNull);
     });
 
     test('已登录 + 接管开：分享未到壳子引导照旧', () {
       PanStore.instance.saveLogin('quark', credentials: {'cookie': 'c'});
       PanStore.instance.setTakeover('quark', true);
-      final first = fresh();
-      first.noteShareUnresolved();
+      final first = fresh()..noteShareUnresolved();
       expect(first.takeGuidance()?.message, contains('无从接管'));
     });
 
     test('未登录：接管开引导照旧，接管关静默', () {
-      final on = fresh();
-      on.noteShareUnresolved();
+      final on = fresh()..noteShareUnresolved();
       expect(on.takeGuidance()?.message, contains('未登录'));
       PanStore.instance.setTakeover('quark', false);
-      final off = fresh();
-      off.noteShareUnresolved();
+      final off = fresh()..noteShareUnresolved();
       expect(off.takeGuidance(), isNull);
     });
 
@@ -482,12 +478,10 @@ void main() {
       PanStore.instance.saveLogin('quark', credentials: {'cookie': 'c'});
       PanStore.instance.setInvalid('quark', true);
       PanStore.instance.setTakeover('quark', true);
-      final on = fresh();
-      on.noteShareUnresolved();
+      final on = fresh()..noteShareUnresolved();
       expect(on.takeGuidance()?.message, contains('已失效'));
       PanStore.instance.setTakeover('quark', false);
-      final off = fresh();
-      off.noteShareUnresolved();
+      final off = fresh()..noteShareUnresolved();
       expect(off.takeGuidance(), isNull);
     });
 
@@ -500,8 +494,7 @@ void main() {
     });
 
     test('接管关清掉先前残留引导，防过期误跳', () {
-      final first = fresh();
-      first.noteShareUnresolved();
+      final first = fresh()..noteShareUnresolved();
       PanStore.instance.setTakeover('quark', false);
       first.noteShareUnresolved();
       expect(first.takeGuidance(), isNull);

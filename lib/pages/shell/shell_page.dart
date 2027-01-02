@@ -162,7 +162,7 @@ class ShellController extends GetxController {
       dismissed: Pref.panTabDismissed,
     );
     if (next.length == customTabs.length &&
-        next.every((c) => customTabs.contains(c))) {
+        next.every(customTabs.contains)) {
       return;
     }
     saveCustomTabs(next, systemSync: true);

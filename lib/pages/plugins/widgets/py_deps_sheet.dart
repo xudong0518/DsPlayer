@@ -366,16 +366,16 @@ class _PyDepsSheetState extends State<_PyDepsSheet> {
             enabled: _pkgs.isNotEmpty && !_installing,
             style: const TextStyle(fontSize: 12),
             onChanged: (_) => setState(() {}),
-            decoration: InputDecoration(
+            decoration: const InputDecoration(
               isDense: true,
               hintText: '搜索已装依赖（名称/版本）',
-              prefixIcon: const Icon(Icons.search, size: 16),
-              prefixIconConstraints: const BoxConstraints(minWidth: 34),
+              prefixIcon: Icon(Icons.search, size: 16),
+              prefixIconConstraints: BoxConstraints(minWidth: 34),
               // 清除钮由 ClearableTextField 统一提供（清除走
               // onChanged('') 刷新列表，同手删空路径）
-              border: const OutlineInputBorder(),
+              border: OutlineInputBorder(),
               contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  EdgeInsets.symmetric(horizontal: 10, vertical: 8),
             ),
           ),
           const SizedBox(height: 4),

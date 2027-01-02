@@ -593,10 +593,8 @@ class PlayResolver {
     if (content.length >= 24 &&
         RegExp(r'^[A-Za-z0-9+/=_-]+$').hasMatch(content)) {
       try {
-        var norm = content.replaceAll('-', '+').replaceAll('_', '/');
-        while (norm.length % 4 != 0) {
-          norm += '=';
-        }
+        final raw = content.replaceAll('-', '+').replaceAll('_', '/');
+        final norm = raw.padRight(((raw.length + 3) ~/ 4) * 4, '=');
         final text = utf8.decode(base64.decode(norm));
         if (text.trim().isNotEmpty &&
             !text.contains('\uFFFD') &&

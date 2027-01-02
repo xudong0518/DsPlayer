@@ -277,7 +277,7 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
   /// 据此不把临时倍速带进下一集）+ 步进 seek 自身标记（手动 seek
   /// 时清步进目标，防跳回旧目标）。
   Timer? _fsSpeedTimer;
-  bool _fsSpeedStepping = false;
+  final bool _fsSpeedStepping = false;
 
   /// 倍速锚点校准状态（v1.3.58）：锚点位置/时刻 + 步进计数与
   /// 起点（停表汇总日志算等效速率，步进 seek 本身不逐条打日志
