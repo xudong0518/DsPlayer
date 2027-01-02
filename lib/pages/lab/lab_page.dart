@@ -610,17 +610,35 @@ class _LabPageState extends State<LabPage> {
       try {
         final req = await client.getUrl(Uri.parse(url));
         final res = await req.close().timeout(const Duration(seconds: 8));
-        final buf = StringBuffer();
-        await for (final chunk in res.transform(utf8.decoder)) {
-          buf.write(chunk);
-          if (buf.length > 65536) break;
+        if (res.statusCode != 200) {
+          if (mounted) {
+            setState(() => _hdrResult = '探测失败：服务器返回 ${res.statusCode}，请确认是可直达的 m3u8 直链');
+          }
+          return;
         }
-        kind = HdrDetect.fromM3u8(buf.toString());
+        final bytes = <int>[];
+        await for (final chunk in res) {
+          bytes.addAll(chunk);
+          if (bytes.length > 65536) break;
+        }
+        // 容错解码：gzip/二进制响应不再抛 FormatException 原始错误
+        final text = utf8.decode(bytes, allowMalformed: true);
+        if (!text.contains('#EXTM3U')) {
+          if (mounted) {
+            setState(() => _hdrResult = '探测失败：返回内容不是 m3u8 播放列表，请贴 HLS 直链');
+          }
+          return;
+        }
+        kind = HdrDetect.fromM3u8(text);
       } finally {
         client.close(force: true);
       }
     } catch (e) {
-      if (mounted) setState(() => _hdrResult = '探测失败：$e');
+      if (mounted) {
+        setState(() => _hdrResult = e is FormatException
+            ? '探测失败：链接格式不正确，请贴完整的 https m3u8 直链'
+            : '探测失败：网络请求未完成，请检查链接可达性后重试');
+      }
       return;
     }
     final weak = kind.isHdr ? kind : HdrDetect.fromName(Uri.decodeFull(url));

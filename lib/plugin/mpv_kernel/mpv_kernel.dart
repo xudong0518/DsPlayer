@@ -18,6 +18,7 @@ import 'package:ds_player/plugin/player_kernel/models/data_source.dart';
 import 'package:ds_player/plugin/player_kernel/models/data_status.dart';
 import 'package:ds_player/plugin/player_kernel/models/play_status.dart';
 import 'package:ds_player/plugin/player_kernel/hdr_detect.dart';
+import 'package:ds_player/plugin/player_kernel/kernel_id.dart';
 import 'package:ds_player/plugin/player_kernel/player_kernel.dart';
 import 'package:ds_player/services/diag/play_diag.dart';
 import 'package:ds_player/services/log/log_bus.dart';
@@ -204,6 +205,8 @@ class MpvKernel extends PlayerKernel with AudioNormalizationMixin {
   final RxInt duration = 0.obs;
   @override
   int durationInMilliseconds = 0;
+  @override
+  String get statsKernelLabel => KernelId.mpv.label;
   @override
   final RxBool isBuffering = false.obs;
   @override

@@ -21,6 +21,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert' show jsonDecode;
 import 'dart:isolate' show ReceivePort, SendPort;
 import 'dart:io' show File;
 
@@ -355,17 +356,27 @@ class _WorkerHandlers extends Drpy3IoHandlers {
   _WorkerHandlers(this.key);
   final String key;
 
-  /// request({webview:true})：转主 isolate WebviewFetchService 过盾取页，
-  /// 回传 content + headers(cookie/user-agent) 供源复用。失败走 req 契约
-  /// 出错不抛（content 空 + headers.error 明示原因），不挂死。
+  /// request({webview:true})：过盾取页，回传 content +
+  /// headers(cookie/user-agent) 供源复用。失败走 req 契约出错不抛
+  /// （content 空 + headers.error 明示原因），不挂死。
+  ///
+  /// 通道选择：优先主进程网关回环端点 /webviewFetch（与 py 源
+  /// self.webview_fetch 同一端点，仅 loopback）——本进程 isolate 与
+  /// IPC 引擎进程（:qjs）两种模式都通。原 _main.send 事件回环只在
+  /// isolate 模式成立：IPC 模式下事件只能随 dr3Call 响应捎带、而响应
+  /// 要等本次 home 调用完成才发出，worker 等回包与主进程等响应互锁，
+  /// home 必吃满超时（真机实锤过盾示例源首页恒空）。网关端口未注入时
+  /// （网关未起）才回落事件回环。
   @override
   Future<Map<String, dynamic>> req(
       String url, Map<String, dynamic> options) async {
     if (options['webview'] != true) return super.req(url, options);
+    final timeoutMs = (options['timeout'] as num?)?.toInt() ?? 45000;
+    final port = _gatewayPort;
+    if (port != null) return _webviewViaGateway(url, options, port, timeoutMs);
     final wfId = 'wf${_webviewSeq++}';
     final c = Completer<Map<String, dynamic>>();
     _webviewPending[wfId] = c;
-    final timeoutMs = (options['timeout'] as num?)?.toInt() ?? 45000;
     _main.send({
       'type': 'webviewFetch',
       'wfId': wfId,
@@ -393,6 +404,46 @@ class _WorkerHandlers extends Drpy3IoHandlers {
     }
   }
 
+  /// 网关回环过盾：POST /webviewFetch {url, headers, timeout(秒)}，
+  /// 响应 {content, final_url, cookie, user_agent, headers} 或
+  /// {error}（local_gateway._handleWebviewFetch 契约，与 py 基类同款）。
+  Future<Map<String, dynamic>> _webviewViaGateway(String url,
+      Map<String, dynamic> options, int port, int timeoutMs) async {
+    final r = await super.req('http://127.0.0.1:$port/webviewFetch', {
+      'method': 'POST',
+      'headers': {'content-type': 'application/json'},
+      'data': {
+        'url': url,
+        'headers': options['headers'] ?? const {},
+        'timeout': (timeoutMs / 1000).ceil(),
+      },
+      // 网关侧过盾上限 timeout 秒，本侧多等 10s 收尾（同 py 基类 +15 口径）
+      'timeout': timeoutMs + 10000,
+    });
+    final raw = r['content']?.toString() ?? '';
+    Map<String, dynamic>? m;
+    try {
+      final d = jsonDecode(raw);
+      if (d is Map) m = d.cast<String, dynamic>();
+    } catch (_) {}
+    if (m == null || m['error'] != null) {
+      final err = m?['error']?.toString() ??
+          (r['headers'] as Map?)?['error']?.toString() ??
+          'webviewFetch 响应异常';
+      return {
+        'content': '',
+        'headers': {'error': 'webview 过盾失败: $err'},
+      };
+    }
+    return {
+      'content': m['content'] ?? '',
+      'headers': {
+        'status': 'HTTP/1.1 200',
+        ...Map<String, dynamic>.from((m['headers'] as Map?) ?? const {}),
+      },
+    };
+  }
+
   @override
   Future<Object?> loadAsset(String path) async {
     final dir = _sourceDirs[key];
@@ -411,6 +462,16 @@ class _WorkerHandlers extends Drpy3IoHandlers {
     }
     final f = File('$dir/$rel');
     if (f.existsSync()) return f.readAsStringSync();
+    // 回退：源在子目录、lib/ 在 dr3 根目录时逐级向上找（最多两级，
+    // 覆盖 spider/dr3/<子目录>/源 + spider/dr3/lib/ 布局）
+    var parent = File(dir).parent.path;
+    for (var i = 0; i < 2; i++) {
+      final up = File('$parent/$rel');
+      if (up.existsSync()) return up.readAsStringSync();
+      final next = File(parent).parent.path;
+      if (next == parent) break;
+      parent = next;
+    }
     return null;
   }
 

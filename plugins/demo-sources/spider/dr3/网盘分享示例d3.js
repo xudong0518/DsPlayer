@@ -15,7 +15,7 @@ import { detectShare, listShare, getDownload } from './lib/netdisk.js';
 let SHARE = '';
 const _m = {
   meta: { title: '网盘分享示例[DR3]', host: 'https://pan.quark.cn' },
-  async init(extend) { SHARE = String(extend || ''); },
+  async init(extend) { if (extend) SHARE = String(extend); },
   async home() {
     const s = detectShare(SHARE);
     return {

@@ -27,7 +27,7 @@ class KernelInfoOverlay extends StatelessWidget {
       final mode = kernel.playStatsMode.value;
       if (mode == PlayStatsMode.off) return const SizedBox.shrink();
       kernel.vcEpoch.value;
-      if (mode == PlayStatsMode.detail) return _detailPanel();
+      if (mode == PlayStatsMode.detail) return _detailPanel(context);
       final res = kernel.resolutionLabel.value;
       final speed = NetSpeedMonitor.speed.value;
       if (res.isEmpty && speed.isEmpty) return const SizedBox.shrink();
@@ -50,7 +50,9 @@ class KernelInfoOverlay extends StatelessWidget {
   }
 
   /// 详细版面板：五组字段现取现组，取不到 '-';点按复制纯文本（无源地址）。
-  Widget _detailPanel() {
+  /// 限高为屏高 55% 并可滚动——五组全展开约 23 行，不限高盖住大半屏
+  /// （真机实锤）；横屏全屏同样按屏高比例收。
+  Widget _detailPanel(BuildContext context) {
     // 订阅位置/缓冲/状态变化驱动刷新（Obx 内读 Rx）
     kernel.position.value;
     kernel.buffered.value;
@@ -69,30 +71,35 @@ class KernelInfoOverlay extends StatelessWidget {
           SmartDialog.showToast('播放参数已复制');
         },
         child: Container(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.55,
+          ),
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           decoration: const BoxDecoration(
             color: Color(0x99000000),
             borderRadius: BorderRadius.all(Radius.circular(8)),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final e in snap.groups.entries) ...[
-                Text(e.key,
-                    style: const TextStyle(
-                        color: Color(0xB3FFFFFF),
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w600)),
-                for (final (k, v) in e.value)
-                  Text('$k  $v',
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final e in snap.groups.entries) ...[
+                  Text(e.key,
                       style: const TextStyle(
-                          color: Color(0xF0FFFFFF), fontSize: 11.5)),
+                          color: Color(0xB3FFFFFF),
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600)),
+                  for (final (k, v) in e.value)
+                    Text('$k  $v',
+                        style: const TextStyle(
+                            color: Color(0xF0FFFFFF), fontSize: 11.5)),
+                ],
+                const Text('点按复制',
+                    style:
+                        TextStyle(color: Color(0x8CFFFFFF), fontSize: 10)),
               ],
-              const Text('点按复制',
-                  style:
-                      TextStyle(color: Color(0x8CFFFFFF), fontSize: 10)),
-            ],
+            ),
           ),
         ),
       ),

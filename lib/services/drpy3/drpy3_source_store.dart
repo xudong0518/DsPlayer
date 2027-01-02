@@ -42,7 +42,9 @@ class Drpy3SourceStore {
       return listFilesDeep(dir, maxDepth: 2)
           .where((f) =>
               f.path.toLowerCase().endsWith('.js') &&
-              !f.uri.pathSegments.last.startsWith('_lib.'))
+              !f.uri.pathSegments.last.startsWith('_lib.') &&
+              // lib/ 下是相对 import 依赖模块（如 netdisk.js），不成源
+              !f.uri.pathSegments.contains('lib'))
           .where((f) => !_isDrpy2(f.readAsStringSync()))
           .map(siteFromLocalFile)
           .toList();

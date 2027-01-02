@@ -464,6 +464,10 @@ class IjkKernel extends PlayerKernel with WidgetsBindingObserver {
   @override
   int durationInMilliseconds = 0;
 
+  /// IJK/FS 共用桥内核实现，标签以实例身份为准（防 FS 显示成 IJK）
+  @override
+  String get statsKernelLabel => pluginKernelId.label;
+
   @override
   final RxBool isBuffering = true.obs;
 

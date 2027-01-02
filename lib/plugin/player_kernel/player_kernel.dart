@@ -9,6 +9,7 @@ import 'package:ds_player/models/video/play/url.dart' show Volume;
 import 'package:ds_player/models/danmaku/danmaku_model.dart';
 import 'package:ds_player/pages/common/focus/ds_focusable.dart';
 import 'package:ds_player/plugin/player_kernel/kernel_capabilities.dart';
+import 'package:ds_player/plugin/player_kernel/kernel_id.dart';
 import 'package:ds_player/plugin/player_kernel/hdr_detect.dart';
 import 'package:ds_player/plugin/player_kernel/play_stats.dart';
 import 'package:ds_player/services/diag/play_diag.dart';
@@ -354,15 +355,26 @@ abstract class PlayerKernel extends GetxController {
     }
   }
 
+  /// 参数浮层展示的内核名。禁止用 runtimeType——release 混淆后类名变
+  /// 短码（真机实锤 Exo 显示成 Tka）。基类默认平台缺省（Exo/MDK），
+  /// MPV/IJK/FS 子类覆写为自身身份标签。
+  String get statsKernelLabel => KernelId.platformDefault().label;
+
   /// 现取参数快照（不缓存，换源不串台）。netSpeed 由浮层注入。
+  /// position/buffered/duration 三个 RxInt 全内核统一为**秒**（各子类
+  /// 写入点均为 inSeconds），快照字段是毫秒——必须换算，直传会把
+  /// 45 分钟时长显示成 00:02（真机实锤全 00:00）。
   PlayStatsSnapshot statsSnapshot({String? netSpeed}) => PlayStatsSnapshot(
-        // ignore: avoid_type_to_string
-        kernelLabel: runtimeType.toString(),
+        kernelLabel: statsKernelLabel,
         resolution:
             resolutionLabel.value.isEmpty ? null : resolutionLabel.value,
-        positionMs: position.value,
-        durationMs: duration.value,
-        bufferedMs: buffered.value,
+        positionMs: positionInMilliseconds > 0
+            ? positionInMilliseconds
+            : position.value * 1000,
+        durationMs: durationInMilliseconds > 0
+            ? durationInMilliseconds
+            : duration.value * 1000,
+        bufferedMs: buffered.value * 1000,
         isBuffering: isBuffering.value,
         playbackSpeed: playbackSpeed,
         netSpeed: netSpeed,

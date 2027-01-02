@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'dart:io' show File;
 
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -59,7 +60,10 @@ class DeepLinkTarget {
 abstract final class DeepLinkRouter {
   static const hosts = <String>{'plugin', 'market', 'install', 'vpm', 'browser'};
 
-  static bool _inFlight = false;
+  /// 深链串行队列：逐条弹确认，前一条未决不吞后一条。旧实现 _inFlight
+  /// 布尔 + await _land（Get.toNamed 直到页面弹出才完成）会把后续深链
+  /// 全部静默丢弃/无确认直跳（真机实锤：只有第一条 market 弹确认）。
+  static Future<void> _chain = Future<void>.value();
 
   /// 纯解析（单测覆盖）：host+query → 目标；非法返回 (null, 原因)。
   static (DeepLinkTarget?, String?) parse(
@@ -107,9 +111,14 @@ abstract final class DeepLinkRouter {
   }
 
   /// 外部 intent 入口（PyIncomingService 转发 kind=deeplink 时调用）。
-  static Future<void> handle(Map<String, dynamic> args) async {
-    if (_inFlight) return;
-    _inFlight = true;
+  static Future<void> handle(Map<String, dynamic> args) {
+    // 入队串行：确认弹窗逐条出现，落地（导航/下载）不阻塞下一条确认
+    final run = _chain.then((_) => _handleOne(args));
+    _chain = run.catchError((_) {});
+    return run;
+  }
+
+  static Future<void> _handleOne(Map<String, dynamic> args) async {
     try {
       final host = args['host']?.toString() ?? '';
       final raw = args['params'];
@@ -143,9 +152,13 @@ abstract final class DeepLinkRouter {
         ),
       );
       if (ok != true) return;
-      await _land(target);
-    } finally {
-      _inFlight = false;
+      // 落地不 await：Get.toNamed 的 Future 要等目标页弹出才完成，
+      // await 会卡住队列让后续深链无确认（真机实锤）
+      unawaited(_land(target).catchError((Object e) {
+        SmartDialog.showToast('深链打开失败：$e');
+      }));
+    } catch (e) {
+      SmartDialog.showToast('深链处理失败：$e');
     }
   }
 

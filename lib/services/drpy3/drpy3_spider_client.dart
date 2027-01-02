@@ -7,6 +7,7 @@ import 'package:ds_player/services/drpy3/drpy3_service.dart';
 import 'package:ds_player/services/qjs_plugin/qjs_plugin_manager.dart'
     show LocalGatewayPort;
 import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/services.dart' show rootBundle;
 
 /// drpy3 源客户端：与 T4Client/QjsSpiderClient 六方法同构（对外返回同构结构，
 /// 调用点无感）。实际执行在本体进程内 QJS 引擎（qjs_ultra，原 fjs 版换核；
@@ -49,8 +50,33 @@ class Drpy3SpiderClient {
     });
   }
 
+  /// 内置 dr3 本地模块播种：源相对 import `./lib/<name>.js` 而源目录
+  /// 缺该文件时（单文件导入只拷源文件、lib/ 没跟进，真机实锤
+  /// evalModule 宿主未注册模块），从内置资产 assets/drpy3/lib/ 释放
+  /// 到源目录 lib/ 再装载。已有文件不覆盖（用户自备版本优先）。
+  static const _bundledLibs = <String>['netdisk.js'];
+
+  Future<void> _seedBundledLibs(String code) async {
+    if (site.sourceType != 'drpy3-local') return;
+    final dir = File(site.api).parent.path;
+    for (final name in _bundledLibs) {
+      if (!code.contains('lib/$name')) continue;
+      final dst = File('$dir/lib/$name');
+      if (dst.existsSync()) continue;
+      try {
+        final data = await rootBundle.load('assets/drpy3/lib/$name');
+        dst.parent.createSync(recursive: true);
+        await dst.writeAsBytes(data.buffer.asUint8List(), flush: true);
+        debugPrint('[drpy3] 已播种内置模块 lib/$name 到 $dir');
+      } catch (e) {
+        debugPrint('[drpy3] 内置模块 lib/$name 播种失败: $e');
+      }
+    }
+  }
+
   Future<void> _load() async {
     final code = await _readSource();
+    await _seedBundledLibs(code);
     await Drpy3Service.loadSource(code, site.key,
         extend: site.ext.isEmpty ? null : site.ext,
         localDir: site.sourceType == 'drpy3-local'
