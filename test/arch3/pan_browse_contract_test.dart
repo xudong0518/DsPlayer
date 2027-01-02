@@ -76,7 +76,7 @@ void main() {
 
     final pubspec = src('pubspec.yaml');
     expect(pubspec, contains('version: 1.3.71+199'));
-    expect(pubspec, contains('- path: docs/changelog/v1.3.62.md'));
+    expect(pubspec, contains('- path: docs/changelog/v1.3.71.md'));
     expect(src('docs/changelog/v1.3.62.md'), contains('v1.3.62'));
     expect(src('docs/changelog/README.md'), contains('[v1.3.62]'));
     expect(src('docs/README.md'), contains('v1.3.62.md'));
