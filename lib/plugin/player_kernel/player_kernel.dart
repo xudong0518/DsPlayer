@@ -356,6 +356,7 @@ abstract class PlayerKernel extends GetxController {
 
   /// 现取参数快照（不缓存，换源不串台）。netSpeed 由浮层注入。
   PlayStatsSnapshot statsSnapshot({String? netSpeed}) => PlayStatsSnapshot(
+        // ignore: avoid_type_to_string
         kernelLabel: runtimeType.toString(),
         resolution:
             resolutionLabel.value.isEmpty ? null : resolutionLabel.value,

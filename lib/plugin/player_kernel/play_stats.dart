@@ -101,8 +101,9 @@ class PlayStatsSnapshot {
   String get plainText {
     final b = StringBuffer('DsPlayer 播放参数');
     for (final e in groups.entries) {
-      b.writeln();
-      b.writeln('[${e.key}]');
+      b
+        ..writeln()
+        ..writeln('[${e.key}]');
       for (final (k, v) in e.value) {
         b.writeln('$k: $v');
       }

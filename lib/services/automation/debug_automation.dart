@@ -2515,6 +2515,7 @@ abstract final class DebugAutomation {
           if (pfCtx != null) {
             final types = <String>[];
             pfCtx.visitAncestorElements((el) {
+              // ignore: avoid_type_to_string
               final t = el.widget.runtimeType.toString();
               if (types.isEmpty || types.last != t) types.add(t);
               return types.length < 22;
