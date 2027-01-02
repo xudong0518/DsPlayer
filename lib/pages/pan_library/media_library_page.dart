@@ -1,3 +1,4 @@
+import 'package:ds_player/common/widgets/clearable_text_field.dart';
 import 'package:ds_player/models/t4/t4.dart';
 import 'package:ds_player/pages/detail/detail_controller.dart' show DetailArgs;
 import 'package:ds_player/router/app_pages.dart';
@@ -74,23 +75,14 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
           if (items.isNotEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-              child: TextField(
+              child: ClearableTextField(
                 controller: _searchCtrl,
                 onChanged: (v) => setState(() => _query = v.trim()),
-                decoration: InputDecoration(
+                clearTooltip: '清除搜索',
+                decoration: const InputDecoration(
                   hintText: '搜索媒体库影视名',
-                  prefixIcon: const Icon(Icons.search),
-                  suffixIcon: _query.isEmpty
-                      ? null
-                      : IconButton(
-                          icon: const Icon(Icons.clear),
-                          tooltip: '清除搜索',
-                          onPressed: () {
-                            _searchCtrl.clear();
-                            setState(() => _query = '');
-                          },
-                        ),
-                  border: const OutlineInputBorder(),
+                  prefixIcon: Icon(Icons.search),
+                  border: OutlineInputBorder(),
                   isDense: true,
                 ),
               ),

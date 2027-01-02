@@ -20,9 +20,9 @@ import 'package:ds_player/services/vpm_plugin/vpm_plugin_manager.dart';
 /// - `dsplayer://install?url=<https直链>[&name=<文件名>]`
 ///     下载 zip 包后交 OpenedZipHandler 分流安装（插件包/备份包/VPM 均由
 ///     其内部再确认）；本层先弹确认，绝不静默下载/安装
-/// - dsplayer://vpm?id=<模块id>[&route=<模块内路由>]
+/// - `dsplayer://vpm?id=<模块id>[&route=<模块内路由>]`
 ///     打开已装 VPM 模块页（未装时 VpmPluginManager 返回失败并提示）
-/// - dsplayer://browser?url=<http(s)地址>[&title=<标题>]
+/// - `dsplayer://browser?url=<http(s)地址>[&title=<标题>]`
 ///     内置浏览器打开
 ///
 /// 所有路由落地前统一弹确认框（展示目标），取消即终止；参数非法直接
