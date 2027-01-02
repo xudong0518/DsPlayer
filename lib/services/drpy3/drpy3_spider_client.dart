@@ -75,7 +75,7 @@ class Drpy3SpiderClient {
     }
   }
 
-  /// 内置模块内容直传（归一名 lib/<name>）：文件播种真机未生效时
+  /// 内置模块内容直传（归一名 `lib/<name>`）：文件播种真机未生效时
   /// worker loadAsset 优先命中直传内容，不依赖源目录/引擎进程文件权限。
   Future<Map<String, String>?> _bundledModuleContents(String code) async {
     final out = <String, String>{};

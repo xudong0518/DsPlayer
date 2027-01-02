@@ -348,7 +348,7 @@ class Drpy3Host {
     } catch (e) {
       // callBridge 吞异常返 null，JS 侧只见误导文案（如 evalModule
       // 「宿主未注册模块」）——真因必须落日志可查
-      debugPrint('[drpy3] bridge ${str('action')} 失败: $e');
+      debugPrint('[drpy3] bridge 失败: $e');
       throw StateError('bridge 处理异常: $e'); // 异步桥会把异常转成 JS rejection
     }
   }
