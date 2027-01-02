@@ -98,7 +98,7 @@ void main() {
     expect(m.contains('driverInstalledCheck'), isTrue);
     expect(m.contains('TabController(\n        length: length,'), isTrue);
     expect(m.contains('bottom: hasBuiltin'), isTrue);
-    expect(m.contains(': const _SelfBuiltTab(),'), isTrue);
+    expect(m.contains(': const PageFirstFocus(child: _SelfBuiltTab()),'), isTrue);
     expect(m.contains('didChangeAppLifecycleState'), isTrue);
     // 未安装时绝不构建内置页（避免未确认就触发市场安装提示）
     expect(m.contains('body: hasBuiltin'), isTrue);

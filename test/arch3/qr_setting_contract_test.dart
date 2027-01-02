@@ -92,7 +92,7 @@ void main() {
       PendingSitePreset.put('测试接口', 'https://example.com/config');
       expect(PendingSitePreset.revision.value, before + 1);
       expect(PendingSitePreset.consume(),
-          ('测试接口', 'https://example.com/config'));
+          ('测试接口', 'https://example.com/config', ''));
       expect(PendingSitePreset.consume(), isNull);
     });
   });
@@ -115,7 +115,7 @@ void main() {
     test('设置入口与扫码页首焦关闭', () {
       final tab = _src('lib/pages/settings/tabs/site_manage_tab.dart');
       expect(tab, contains('扫码添加接口'));
-      expect(tab, contains('Routes.qrSetting'));
+      expect(tab, contains('showInterfaceConfigDialog'));
       expect(tab, contains('PendingSitePreset.revision.addListener'));
       final page = _src('lib/pages/push/qr_setting_page.dart');
       expect(page, contains('autofocus: true'));

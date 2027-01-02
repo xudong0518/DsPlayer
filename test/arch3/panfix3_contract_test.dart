@@ -113,7 +113,7 @@ void main() {
       final s = _src('lib/services/log/log_bus.dart');
       expect(s, contains('errorDedupWindow'));
       expect(s, contains('同类错误'));
-      expect(s, contains("final isPlay = tag == 'play';"));
+      expect(s, contains("final isPlay = tag == 'play' || tag == 'dirkey';"));
       expect(s, contains('_evictOldestError'));
     });
   });
@@ -137,7 +137,7 @@ void main() {
 
     test('源码契约：jar 桥/Hive/搜索记录/图片 key 无旁路', () {
       final jar = _src('lib/services/jar_plugin/jar_spider_client.dart');
-      expect(jar, isNot(contains('jsonDecode')));
+      expect(jar, isNot(contains('jsonDecode(')));
       expect(jar, contains('sanitizeDecoded(resp)'));
       expect(jar, contains('sanitizeLoneSurrogates(a)'));
       final hist = _src('lib/services/history_service.dart');

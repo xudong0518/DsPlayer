@@ -297,6 +297,7 @@ bool panShowEntry({
 /// 选集名：去后缀 + 消毒 `$/#`（playUrl 分隔符）+ 折叠空白；空回退「视频」
 String panEpisodeName(String fileName) {
   var n = fileName.trim();
+  if (n.startsWith('.') && !n.substring(1).contains('.')) n = '';
   final ext = panExtOf(n);
   if (ext.isNotEmpty) n = n.substring(0, n.length - ext.length - 1);
   n = n.replaceAll(r'$', ' ').replaceAll('#', ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
