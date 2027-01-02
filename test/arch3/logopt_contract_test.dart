@@ -156,7 +156,7 @@ void main() {
     expect(svc, contains("debugPrint('[SVC:\${h.id}] \$clean')"));
     expect(svc, isNot(contains('h.id.substring(0, h.id.length < 8')));
     final pubspec = src('pubspec.yaml');
-    expect(pubspec, contains('version: 1.3.70+198'));
+    expect(pubspec, contains('version: 1.3.71+199'));
     expect(pubspec, contains('- path: docs/changelog/v1.3.62.md'));
     expect(src('docs/changelog/v1.3.62.md'), contains('v1.3.62'));
     expect(src('docs/changelog/README.md'), contains('[v1.3.62]'));

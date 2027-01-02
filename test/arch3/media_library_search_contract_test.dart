@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 String src(String path) => File(path).readAsStringSync();
 
 void main() {
-  test('源码契约：查看全部海报网格+搜索过滤+版本 1.3.70', () {
+  test('源码契约：查看全部海报网格+搜索过滤+版本 1.3.71', () {
     final page = src('lib/pages/pan_library/media_library_page.dart');
     // 查看全部同分类展开海报网格，单条删/清除保留
     expect(page, contains('_recentPosterCard'));
@@ -19,8 +19,8 @@ void main() {
     expect(page, contains('i.title.toLowerCase().contains(q)'));
     expect(page, contains('没有找到'));
     final pubspec = src('pubspec.yaml');
-    expect(pubspec, contains('version: 1.3.70+198'));
-    expect(pubspec, contains('- path: docs/changelog/v1.3.70.md'));
-    expect(src('docs/changelog/v1.3.70.md'), contains('v1.3.70'));
+    expect(pubspec, contains('version: 1.3.71+199'));
+    expect(pubspec, contains('- path: docs/changelog/v1.3.71.md'));
+    expect(src('docs/changelog/v1.3.71.md'), contains('v1.3.71'));
   });
 }
