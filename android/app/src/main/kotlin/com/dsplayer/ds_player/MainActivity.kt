@@ -197,8 +197,6 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onResume() {
         super.onResume()
-        // 回前台强制收后台岛（IslandOverlay 悬浮窗兜底收起，防与前台岛叠影）
-        IslandOverlay.forceHideIfShowing()
         // 智能安装转发（2026-10-14）：ImportGate 经进程内静态通道塞的
         // aiScan payload（主任务被 moveTaskToFront 拉回的场景没有新
         // intent，onResume 是唯一触发点）；Dart 未就绪时暂存 pendingIncoming
@@ -1126,45 +1124,6 @@ class MainActivity : AudioServiceActivity() {
                         } else {
                             result.success(false)
                         }
-                    }
-                    else -> result.notImplemented()
-                }
-            }
-        // 后台灵动岛悬浮窗桥（docs/music/MUSIC-BALL-FUSION-DESIGN.md §七）：权限探测/
-        // 授权跳转 + 退后台呈现/回前台收岛 + 后台期间曲目与播放态跟随
-        val islandChannel =
-            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.dsplayer/island")
-        // 岛控制键（上一曲/暂停-播放/下一曲）原生点击回调 Dart 分发
-        IslandOverlay.onControl = { action ->
-            islandChannel.invokeMethod("control", action)
-        }
-        islandChannel
-            .setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "isPermission" -> result.success(IslandOverlay.isPermission(this))
-                    "requestPermission" -> {
-                        IslandOverlay.requestPermission(this)
-                        result.success(true)
-                    }
-                    "show", "update" -> {
-                        val title = call.argument<String>("title") ?: ""
-                        val cover = call.argument<String>("cover")
-                        val playing = call.argument<Boolean>("playing") ?: false
-                        val hasQueue = call.argument<Boolean>("hasQueue") ?: false
-                        if (call.method == "show") {
-                            IslandOverlay.show(
-                                applicationContext, title, cover, playing, hasQueue,
-                            )
-                        } else {
-                            IslandOverlay.update(
-                                applicationContext, title, cover, playing, hasQueue,
-                            )
-                        }
-                        result.success(true)
-                    }
-                    "hide" -> {
-                        IslandOverlay.hide()
-                        result.success(true)
                     }
                     else -> result.notImplemented()
                 }

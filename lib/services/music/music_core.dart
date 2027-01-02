@@ -175,6 +175,12 @@ class AndroidMusicCore extends MusicCore {
     await _player.setAudioSource(src, initialPosition: initialPosition);
     if (seq != _loadSeq) return; // 本轮已被 stop/新一轮 load 作废
     if (autoplay) {
+      // 显式激活音频会话（请求焦点）：全局 session 只 configure 未
+      // setActive，音乐此前裸 play——部分 ROM 无焦点后台/锁屏静音或被暂停
+      try {
+        final session = await AudioSession.instance;
+        await session.setActive(true);
+      } catch (_) {}
       // just_audio 的 play() 返回「播完/暂停/停止」Future 而非「已起播」信号
       //——await 它会让上层 20s 起播超时把任何长过 20s 的歌误判「起播超时」
       //（2026-10-11 实锤：有声音在播仍提示失败）。load 到此即返回（起播期
@@ -186,7 +192,13 @@ class AndroidMusicCore extends MusicCore {
   }
 
   @override
-  Future<void> play() => _player.play();
+  Future<void> play() async {
+    try {
+      final session = await AudioSession.instance;
+      await session.setActive(true);
+    } catch (_) {}
+    await _player.play();
+  }
 
   @override
   Future<void> pause() => _player.pause();

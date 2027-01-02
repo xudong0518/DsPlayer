@@ -108,7 +108,6 @@ abstract final class AutomationCore {
 - music_sw_toggle                音乐播放器开关（on/off/无参=切换）
 - music_widget_form              前台挂件形态（arg=ball/island/off，无参循环）
 - music_ball_toggle              同 music_widget_form（旧名别名）
-- music_island_bg                后台灵动岛悬浮窗开关（on/off/无参=切换）
 - music_lib_tab local|fav        我的音乐切分区（页面已开时）
 - local_scan                     触发本地音乐扫描（剔除/补录条数走 logcat）
 - music_download all|current     收藏全量下载 / 当前曲下载

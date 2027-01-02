@@ -1,6 +1,6 @@
 /*
  * netdisk.js —— dr3 网盘分享工具类（夸克/UC/百度/阿里/移动）
- * 用法：import { detectShare, listShare, getDownload } from './lib/netdisk.js';
+ * 用法：源文件相对导入本模块（detectShare/listShare/getDownload）。
  *       const r = await listShare(shareUrl, { request, code });
  * request 注入 dr3 全局 request（签名 request(url, opts) -> 响应文本或
  * {content, headers}）；不注入时用 globalThis.request。

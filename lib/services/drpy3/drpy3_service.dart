@@ -338,6 +338,10 @@ abstract final class Drpy3Service {
         final json = raw['json']?.toString() ?? '';
         if (key.isNotEmpty && json.isNotEmpty) _saveSnapshot(key, json);
         return;
+      case 'log':
+        LogBus.instance
+            .log(LogLevel.warn, 'drpy3', raw['msg']?.toString() ?? '');
+        return;
       case 'evicted':
         _loadedKeys.remove(raw['key']?.toString());
         return;

@@ -81,8 +81,6 @@
          MusicController._publishTrack 咽喉点经 MediaNotif（com.dsplayer/media_notif
          通道）起播时申请，每次安装只主动弹一次 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-    <!-- 后台灵动岛悬浮窗（岛形胶囊形态退后台在挖孔处保留岛，docs/music/MUSIC-BALL-FUSION-DESIGN.md §七） -->
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
     <!-- 插件市场 APK 直装型（docs/plugin/PLUGIN-MARKET-DESIGN.md §6.2）：
          经系统安装器安装市场下载的插件 APK（py 引擎等 installMode=apk 插件），
          无静默安装面，用户在系统页手动确认 -->

@@ -11,12 +11,57 @@ abstract final class Drpy3ModuleResolve {
   );
 
   /// 扫描源码中的静态/动态 import 说明符（去重保序）。
+  /// 先剥注释：模块头注释里的用法示例 `import ... from './lib/x.js'`
+  /// 不是真依赖——netdisk.js 注释示例被当依赖递归归一成
+  /// lib/lib/netdisk.js 必 miss，evalModule 恒报未注册（真机实锤）。
   static List<String> scanImports(String code) {
+    final stripped = stripComments(code);
     final seen = <String>{};
     return [
-      for (final m in _importRe.allMatches(code))
+      for (final m in _importRe.allMatches(stripped))
         if (seen.add(m.group(1)!)) m.group(1)!,
     ];
+  }
+
+  /// 剥块/行注释（保留字符串字面量原样，避免误删 URL 里的 //）。
+  static String stripComments(String code) {
+    final out = StringBuffer();
+    var i = 0;
+    String? quote;
+    while (i < code.length) {
+      final c = code[i];
+      if (quote != null) {
+        out.write(c);
+        if (c == r'\' && i + 1 < code.length) {
+          out.write(code[i + 1]);
+          i += 2;
+          continue;
+        }
+        if (c == quote) quote = null;
+        i++;
+        continue;
+      }
+      if (c == "'" || c == '"' || c == '`') {
+        quote = c;
+        out.write(c);
+        i++;
+        continue;
+      }
+      if (c == '/' && i + 1 < code.length && code[i + 1] == '*') {
+        final end = code.indexOf('*/', i + 2);
+        i = end < 0 ? code.length : end + 2;
+        out.write(' ');
+        continue;
+      }
+      if (c == '/' && i + 1 < code.length && code[i + 1] == '/') {
+        final end = code.indexOf('\n', i + 2);
+        i = end < 0 ? code.length : end;
+        continue;
+      }
+      out.write(c);
+      i++;
+    }
+    return out.toString();
   }
 
   static bool isLocalSpec(String spec) =>

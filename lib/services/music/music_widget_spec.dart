@@ -1,7 +1,7 @@
 import 'package:flutter/widgets.dart' show EdgeInsets, Rect, Size;
 
 /// 前台挂件形态（docs/music/MUSIC-BALL-FUSION-DESIGN.md §七设置收敛）：
-/// 悬浮球融合（默认）/ 岛形胶囊（L2 前台自绘，后台照旧 L1 系统岛）/ 关闭。
+/// 悬浮球融合（默认）/ 岛形胶囊（前台自绘）/ 关闭。后台播放走系统媒体通知/锁屏控制，不再有悬浮窗岛。
 /// 旧「悬浮球 + 迷你条」双开关经 [migrateWidgetForm] 迁移，老用户升级不丢设置。
 enum MusicWidgetForm { ball, island, off }
 
@@ -12,29 +12,6 @@ String musicWidgetFormTitle(MusicWidgetForm f) => switch (f) {
       MusicWidgetForm.off => '关闭',
     };
 
-/// 后台灵动岛呈现判定：与设置页文案契约一致——岛形胶囊 + 后台开关开 +
-/// 退后台即呈现，不以音乐队列非空为前提（无队列时岛作回前台入口，
-/// 标题走 DsPlayer 兜底；曾因 isActive 门控导致开关全开退后台无岛）。
-bool islandOverlayShouldShow({
-  required bool backgrounded,
-  required bool bgEnabled,
-  required MusicWidgetForm form,
-}) =>
-    backgrounded && bgEnabled && form == MusicWidgetForm.island;
-
-/// 后台灵动岛控制键动作（原生按钮点击经 MethodChannel 回调 Dart 分发）
-enum IslandControlAction { prev, playPause, next }
-
-/// 原生回调动作名解析：未知/空返回 null（Dart 侧忽略，不崩）
-IslandControlAction? islandControlActionOf(String? name) => switch (name) {
-      'prev' => IslandControlAction.prev,
-      'playPause' => IslandControlAction.playPause,
-      'next' => IslandControlAction.next,
-      _ => null,
-    };
-
-/// 控制键可用判定：有音乐队列才可用；无队列岛仅作回前台入口，按钮禁用
-bool islandControlsEnabled({required bool hasQueue}) => hasQueue;
 
 /// 三形态循环切换（设置页/DebugAutomation 共用）：ball→island→off→ball
 MusicWidgetForm nextWidgetForm(MusicWidgetForm f) =>

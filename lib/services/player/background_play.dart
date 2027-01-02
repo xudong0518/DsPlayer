@@ -15,6 +15,21 @@ import 'package:ds_player/utils/storage_pref.dart';
 abstract final class BackgroundPlay {
   static const _channel = MethodChannel('com.dsplayer/background');
 
+  /// 音乐播放持有：音乐起播置位、停止/清队列释放。详情页关闭调 [stop]
+  /// 时若音乐仍在播（接管态退详情听歌），不得摘前台服务——此前详情
+  /// onClose 无条件 stop，退后台进程被国产 ROM 回收 = 后台播放中断。
+  static bool _musicHold = false;
+
+  static void holdForMusic() {
+    _musicHold = true;
+    startIfEnabled();
+  }
+
+  static void releaseMusicHold() {
+    _musicHold = false;
+    stop();
+  }
+
   static Future<void> startIfEnabled() async {
     if (!Platform.isAndroid || !Pref.backgroundPlay) return;
     try {
@@ -26,6 +41,7 @@ abstract final class BackgroundPlay {
   }
 
   static Future<void> stop() async {
+    if (_musicHold) return; // 音乐仍在播：保活服务由音乐持有，详情页不摘
     if (!Platform.isAndroid) return;
     try {
       await _channel.invokeMethod<bool>('stop');

@@ -325,24 +325,18 @@ Future<void> _bootstrap() async {
   unawaited(QuarkCookieSync.syncFromStore());
   // 生命周期兜底：退后台拍站点配置快照（native crash 杀进程时不丢配置）；
   // 回前台补发状态栏样式（锁屏解锁后 Android 重置状态栏外观，见 _recoverSystemBars）；
-  // 后台灵动岛悬浮窗随退/回切换（岛形胶囊形态 + 后台开关开时呈现，融合篇 §七）
+  // 后台播放由 audio_service 媒体通知 + BackgroundPlay 前台服务保活，无悬浮窗
   AppLifecycleListener(
     onHide: () {
       PanDriverGuard.onPause();
       // L1 防损层统一拍点（G3）：全部备份实例退后台各拍一次快照
       DataGuard.snapshotAll();
-      if (Get.isRegistered<MusicController>()) {
-        MusicController.to.syncIslandOverlay(true);
-      }
     },
     // 单语句 lambda 直接 tearoff（unnecessary_lambdas）
     onPause: () {
       PanDriverGuard.onPause();
       DataGuard.snapshotAll();
       // onHide 已呈现则原生侧仅更新内容；onHide 通道丢失时此处兜底再触发
-      if (Get.isRegistered<MusicController>()) {
-        MusicController.to.syncIslandOverlay(true);
-      }
     },
     onResume: () {
       // 回前台立刻复验网盘驱动真实就绪（/health + token），不健康当场自愈，
@@ -351,9 +345,6 @@ Future<void> _bootstrap() async {
       if (PlatformUtils.isMobile) _recoverSystemBars();
       // sdcard/dsplayer .nomedia 守卫：被误删后回前台自动补（utils/nomedia_guard.dart）
       unawaited(ensureDsPlayerNoMedia());
-      if (Get.isRegistered<MusicController>()) {
-        MusicController.to.syncIslandOverlay(false);
-      }
     },
   );
   // 图片缓存内存压力响应（docs/ui/VOD-PERF-OPT-DESIGN.md P1-5，对标 onTrimMemory）：

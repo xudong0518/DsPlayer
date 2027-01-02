@@ -258,6 +258,7 @@ Future<void> loadSource(String code, String key,
       debugPrint('[drpy3-worker] load bg error: $err');
     }
     debugPrint('[drpy3-worker] load $key failed: $e\n$st');
+    _main.send({'type': 'log', 'msg': 'dr3 load $key 失败: $e'});
     rethrow;
   }
 }
@@ -273,6 +274,7 @@ Future<Map<String, dynamic>> call(
       debugPrint('[drpy3-worker] bg error: $err');
     }
     debugPrint('[drpy3-worker] call $key.$method failed: $e\n$st');
+    _main.send({'type': 'log', 'msg': 'dr3 call $key.$method 失败: $e'});
     rethrow;
   }
 }

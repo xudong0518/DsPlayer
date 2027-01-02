@@ -9,7 +9,6 @@ import 'package:ds_player/models/video/play/url.dart' show Volume;
 import 'package:ds_player/models/danmaku/danmaku_model.dart';
 import 'package:ds_player/pages/common/focus/ds_focusable.dart';
 import 'package:ds_player/plugin/player_kernel/kernel_capabilities.dart';
-import 'package:ds_player/plugin/player_kernel/kernel_id.dart';
 import 'package:ds_player/plugin/player_kernel/hdr_detect.dart';
 import 'package:ds_player/plugin/player_kernel/play_stats.dart';
 import 'package:ds_player/services/diag/play_diag.dart';
@@ -318,7 +317,7 @@ abstract class PlayerKernel extends GetxController {
   /// 当前视频分辨率标签（1080P 等，控制栏左上显示；空=未知）
   final RxString resolutionLabel = ''.obs;
 
-  /// 播放参数浮层三档（关/简版/详细版），I 键循环、设置页同键持久化
+  /// 播放参数浮层两档（关/简版），I 键循环、设置页同键持久化
   final Rx<PlayStatsMode> playStatsMode =
       Rx(PlayStatsMode.fromIndex(Pref.playStatsMode));
 
@@ -326,10 +325,6 @@ abstract class PlayerKernel extends GetxController {
     playStatsMode.value = playStatsMode.value.next;
     Pref.playStatsMode = playStatsMode.value.index;
   }
-
-  /// 内核专属参数字段（视频编码/帧率/解码等），子类按桥能力覆写；
-  /// 取不到不填，展示层显示 '-'，不编数。
-  Map<String, String?> statsExtra() => const {};
 
   /// 当前源 HDR 类型（探测结果，SDR 为 none）
   final Rx<HdrKind> hdrKind = Rx(HdrKind.none);
@@ -354,33 +349,6 @@ abstract class PlayerKernel extends GetxController {
           '检测到${kind.label}内容，颜色异常时请切硬件直绘/换内核');
     }
   }
-
-  /// 参数浮层展示的内核名。禁止用 runtimeType——release 混淆后类名变
-  /// 短码（真机实锤 Exo 显示成 Tka）。基类默认平台缺省（Exo/MDK），
-  /// MPV/IJK/FS 子类覆写为自身身份标签。
-  String get statsKernelLabel => KernelId.platformDefault().label;
-
-  /// 现取参数快照（不缓存，换源不串台）。netSpeed 由浮层注入。
-  /// position/buffered/duration 三个 RxInt 全内核统一为**秒**（各子类
-  /// 写入点均为 inSeconds），快照字段是毫秒——必须换算，直传会把
-  /// 45 分钟时长显示成 00:02（真机实锤全 00:00）。
-  PlayStatsSnapshot statsSnapshot({String? netSpeed}) => PlayStatsSnapshot(
-        kernelLabel: statsKernelLabel,
-        resolution:
-            resolutionLabel.value.isEmpty ? null : resolutionLabel.value,
-        positionMs: positionInMilliseconds > 0
-            ? positionInMilliseconds
-            : position.value * 1000,
-        durationMs: durationInMilliseconds > 0
-            ? durationInMilliseconds
-            : duration.value * 1000,
-        bufferedMs: buffered.value * 1000,
-        isBuffering: isBuffering.value,
-        playbackSpeed: playbackSpeed,
-        netSpeed: netSpeed,
-        volumePercent: (volume.value * 100).round(),
-        extra: statsExtra(),
-      );
 
   /// 换源信号：内核更换 video controller 实例时 ++（Exo 换集是销毁重建），
   /// 视图层订阅它重建 VideoPlayer，否则全屏页（无流驱动的 StatelessWidget）换集后黑屏
