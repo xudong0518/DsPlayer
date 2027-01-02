@@ -62,6 +62,11 @@ int _poolLimit = 8;
 final _hosts = <String, Drpy3Host>{};
 final _creating = <String, Future<Drpy3Host>>{};
 final _sourceDirs = <String, String>{};
+
+/// 主 isolate 随 load 直传的内置本地模块（归一名→源码）。文件播种到
+/// 源目录在真机未生效（evalModule 宿主未注册模块多次）——内容直传
+/// 不依赖源目录可写/引擎进程读 sdcard，loadAsset 优先命中此处。
+final _localModules = <String, Map<String, String>>{};
 int? _gatewayPort;
 late SendPort _main;
 late String _bundleSource;
@@ -118,6 +123,12 @@ void _onMessage(dynamic raw) {
         await loadSource(
             raw['code'].toString(), raw['key'].toString(),
             extend: raw['extend'], localDir: raw['localDir']?.toString(),
+            localModules: raw['localModules'] is Map
+                ? {
+                    for (final e in (raw['localModules'] as Map).entries)
+                      e.key.toString(): e.value.toString()
+                  }
+                : null,
             snapshot: raw['snapshot']?.toString());
         return null;
       });
@@ -221,8 +232,14 @@ Map<String, dynamic> _serializeError(Object e) {
 // ────────── 引擎池（原 Drpy3Service 私有实现整体内化） ──────────
 
 Future<void> loadSource(String code, String key,
-    {Object? extend, String? localDir, String? snapshot}) async {
+    {Object? extend,
+    String? localDir,
+    Map<String, String>? localModules,
+    String? snapshot}) async {
   if (localDir != null) _sourceDirs[key] = localDir;
+  if (localModules != null && localModules.isNotEmpty) {
+    _localModules[key] = localModules;
+  }
   if (_hosts.containsKey(key)) await _retire(key); // 重建 = 快照+close 旧实例
   final h = await _hostFor(key);
   // 快照恢复：门面随 load 携带（Pref 在主 isolate），建好引擎立即导入
@@ -446,6 +463,9 @@ class _WorkerHandlers extends Drpy3IoHandlers {
 
   @override
   Future<Object?> loadAsset(String path) async {
+    final bundled = _localModules[key]?[path] ??
+        _localModules[key]?[path.replaceFirst(RegExp(r'^\./'), '')];
+    if (bundled != null && bundled.isNotEmpty) return bundled;
     final dir = _sourceDirs[key];
     if (dir == null) return null;
     final rel = path.replaceFirst(RegExp(r'^\./'), '');

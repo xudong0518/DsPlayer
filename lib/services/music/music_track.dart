@@ -54,10 +54,15 @@ bool musicResolveAccepts({
   required bool directHttp,
   String? siteCategory,
   String? siteName,
+  bool httpUrl = false,
 }) =>
     ext != null ||
     musicHint ||
     directHttp ||
+    // 队列内 pending 曲懒解析产物为 parse/sniff 型 http 地址（kw WEB
+    // 类源后续曲常态）也放行装载：首曲已过接管判定，同线路后续曲
+    // 同性质；判死只会每首播完停、手动下一首无效（真机实锤）
+    httpUrl ||
     isMusicSiteForAudio(category: siteCategory, name: siteName);
 
 /// 收藏/去重键：url md5（设计 §五——Hive 盒 key 天然去重）

@@ -237,6 +237,21 @@ class Drpy3Host {
 })()
 ''');
       await host._call('drpy3Setup', [jsonEncode({'fjsVersion': fjsVersion})]);
+      // 全局 request/req 兼容注入：bundle 只把 request 挂 ctx（源须
+      // home(ctx) 取 ctx.request），但 drpy2 习惯与示例源用裸全局
+      // request(url,{webview:true})——真机实锤 'request' is not defined
+      // 使过盾示例 home 恒失败。委托 fjs 桥 req（webview 选项原样透传
+      // Dart 过盾通道），已有全局不覆盖。
+      await engine.evaluateAsync('''
+(() => {
+  const g = globalThis;
+  if (typeof g.request !== 'function') {
+    g.request = (url, options) =>
+      g.fjs.bridge_call({action: 'req', url: String(url), options: options || {}});
+  }
+  if (typeof g.req !== 'function') g.req = g.request;
+})()
+''');
       return host;
     } catch (_) {
       engine.dispose();
@@ -331,6 +346,9 @@ class Drpy3Host {
           return null;
       }
     } catch (e) {
+      // callBridge 吞异常返 null，JS 侧只见误导文案（如 evalModule
+      // 「宿主未注册模块」）——真因必须落日志可查
+      debugPrint('[drpy3] bridge ${str('action')} 失败: $e');
       throw StateError('bridge 处理异常: $e'); // 异步桥会把异常转成 JS rejection
     }
   }

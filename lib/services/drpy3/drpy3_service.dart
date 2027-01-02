@@ -100,7 +100,9 @@ abstract final class Drpy3Service {
   /// drpy2 老源不支持，调用方负责特征过滤。
   /// [localDir]：本地源文件目录（loadAsset 相对资产如 ./cntv-wasm.cjs 的解析根）。
   static Future<void> loadSource(String code, String key,
-      {Object? extend, String? localDir}) async {
+      {Object? extend,
+      String? localDir,
+      Map<String, String>? localModules}) async {
     // 装载上限随档位（LocalSourceLimits.loadLimit：性能 30s / 常规 60s /
     // 无限制 null）——冷路径不随方法档缩，但「无限制」不再被 30s 截断
     await _rpc('load', {
@@ -108,6 +110,7 @@ abstract final class Drpy3Service {
       'code': code,
       'extend': ?extend,
       'localDir': ?localDir,
+      'localModules': ?localModules,
       'snapshot': ?_snapshotFor(key),
     }, timeout: LocalSourceLimits.loadLimit);
     _loadedKeys.add(key);

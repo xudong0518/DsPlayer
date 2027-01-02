@@ -15,17 +15,17 @@ import { detectShare, listShare, getDownload } from './lib/netdisk.js';
 let SHARE = '';
 const _m = {
   meta: { title: '网盘分享示例[DR3]', host: 'https://pan.quark.cn' },
-  async init(extend) { if (extend) SHARE = String(extend); },
-  async home() {
+  async init(ctx, extend) { if (extend) SHARE = String(extend); },
+  async home(ctx) {
     const s = detectShare(SHARE);
     return {
       class: [{ type_id: 'share', type_name: s ? s.name + '分享' : '未配置分享链接' }],
       list: [],
     };
   },
-  async category(tid, pg) {
+  async category(ctx, tid, pg) {
     if (!SHARE) return { list: [], page: 1, pagecount: 1 };
-    const r = await listShare(SHARE, { request });
+    const r = await listShare(SHARE, { request: ctx.request });
     return {
       list: r.files.filter((f) => !f.isDir).map((f) => ({
         vod_id: f.id, vod_name: f.name, vod_remarks: r.name,
@@ -33,8 +33,8 @@ const _m = {
       page: pg || 1, pagecount: 1,
     };
   },
-  async detail(id) {
-    const r = await listShare(SHARE, { request });
+  async detail(ctx, id) {
+    const r = await listShare(SHARE, { request: ctx.request });
     const f = r.files.find((x) => x.id === id) || r.files[0];
     if (!f) return { list: [] };
     return {
@@ -45,9 +45,9 @@ const _m = {
       }],
     };
   },
-  async search(wd) { return { list: [] }; },
-  async play(flag, id) {
-    const d = await getDownload(SHARE, { id }, { request });
+  async search(ctx, wd) { return { list: [] }; },
+  async play(ctx, flag, id) {
+    const d = await getDownload(SHARE, { id }, { request: ctx.request });
     return { parse: 0, url: d.url, header: d.headers };
   },
 };

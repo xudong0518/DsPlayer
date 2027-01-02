@@ -200,6 +200,19 @@ void main() {
       );
     });
 
+    test('队列内 parse/sniff 型 http 产物放行，非 http 拒绝', () {
+      expect(
+        musicResolveAccepts(
+            ext: null, musicHint: false, directHttp: false, httpUrl: true),
+        isTrue,
+      );
+      expect(
+        musicResolveAccepts(
+            ext: null, musicHint: false, directHttp: false, httpUrl: false),
+        isFalse,
+      );
+    });
+
     test('siteCategory 随 resolved/asDead/asBroken 副本保留', () {
       final t = MusicTrack(
         id: 'k1',

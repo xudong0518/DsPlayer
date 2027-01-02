@@ -11,22 +11,22 @@
  * 供后续普通 request 复用。把 host 换成目标站、按站结构改解析即可。
  */
 const HOST = 'https://example.com';
-async function fetchPage(url) {
-  const r = await request(url, { webview: true, timeout: 45000 });
+async function fetchPage(ctx, url) {
+  const r = await ctx.request(url, { webview: true, timeout: 45000 });
   const html = typeof r === 'string' ? r : (r && r.content) || '';
   if (!html) throw new Error('过盾取页失败：' + JSON.stringify(r && r.headers || {}));
   return html;
 }
 const _m = {
   meta: { title: '过盾示例[DR3]', host: HOST },
-  async home() {
-    const html = await fetchPage(HOST + '/');
+  async home(ctx) {
+    const html = await fetchPage(ctx, HOST + '/');
     const title = (html.match(/<title>([^<]*)<\/title>/i) || [])[1] || '过盾成功';
     return { class: [{ type_id: 'home', type_name: title }], list: [] };
   },
-  async category(tid, pg) { return { list: [], page: pg || 1, pagecount: 1 }; },
-  async detail(id) { return { list: [] }; },
-  async search(wd) { return { list: [] }; },
-  async play(flag, id) { return { parse: 0, url: id }; },
+  async category(ctx, tid, pg) { return { list: [], page: pg || 1, pagecount: 1 }; },
+  async detail(ctx, id) { return { list: [] }; },
+  async search(ctx, wd) { return { list: [] }; },
+  async play(ctx, flag, id) { return { parse: 0, url: id }; },
 };
 export default _m;

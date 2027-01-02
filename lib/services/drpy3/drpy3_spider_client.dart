@@ -1,3 +1,4 @@
+import 'dart:convert' show utf8;
 import 'dart:io';
 
 import 'package:ds_player/models/t4/t4.dart';
@@ -74,11 +75,28 @@ class Drpy3SpiderClient {
     }
   }
 
+  /// 内置模块内容直传（归一名 lib/<name>）：文件播种真机未生效时
+  /// worker loadAsset 优先命中直传内容，不依赖源目录/引擎进程文件权限。
+  Future<Map<String, String>?> _bundledModuleContents(String code) async {
+    final out = <String, String>{};
+    for (final name in _bundledLibs) {
+      if (!code.contains('lib/$name')) continue;
+      try {
+        final data = await rootBundle.load('assets/drpy3/lib/$name');
+        out['lib/$name'] = utf8.decode(data.buffer.asUint8List());
+      } catch (e) {
+        debugPrint('[drpy3] 内置模块 lib/$name 读取失败: $e');
+      }
+    }
+    return out.isEmpty ? null : out;
+  }
+
   Future<void> _load() async {
     final code = await _readSource();
     await _seedBundledLibs(code);
     await Drpy3Service.loadSource(code, site.key,
         extend: site.ext.isEmpty ? null : site.ext,
+        localModules: await _bundledModuleContents(code),
         localDir: site.sourceType == 'drpy3-local'
             ? File(site.api).parent.path
             : null);
