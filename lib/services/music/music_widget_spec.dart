@@ -22,6 +22,20 @@ bool islandOverlayShouldShow({
 }) =>
     backgrounded && bgEnabled && form == MusicWidgetForm.island;
 
+/// 后台灵动岛控制键动作（原生按钮点击经 MethodChannel 回调 Dart 分发）
+enum IslandControlAction { prev, playPause, next }
+
+/// 原生回调动作名解析：未知/空返回 null（Dart 侧忽略，不崩）
+IslandControlAction? islandControlActionOf(String? name) => switch (name) {
+      'prev' => IslandControlAction.prev,
+      'playPause' => IslandControlAction.playPause,
+      'next' => IslandControlAction.next,
+      _ => null,
+    };
+
+/// 控制键可用判定：有音乐队列才可用；无队列岛仅作回前台入口，按钮禁用
+bool islandControlsEnabled({required bool hasQueue}) => hasQueue;
+
 /// 三形态循环切换（设置页/DebugAutomation 共用）：ball→island→off→ball
 MusicWidgetForm nextWidgetForm(MusicWidgetForm f) =>
     MusicWidgetForm.values[(f.index + 1) % MusicWidgetForm.values.length];

@@ -7,6 +7,16 @@ import 'package:flutter/services.dart';
 abstract final class IslandOverlay {
   static const _ch = MethodChannel('com.dsplayer/island');
 
+  /// 注册原生控制键回调（上一曲/暂停-播放/下一曲，动作名 prev/playPause/next）
+  static void setControlHandler(void Function(String action) handler) {
+    _ch.setMethodCallHandler((call) async {
+      if (call.method == 'control' && call.arguments is String) {
+        handler(call.arguments as String);
+      }
+      return null;
+    });
+  }
+
   static Future<bool> isPermissionGranted() async {
     try {
       return await _ch.invokeMethod<bool>('isPermission') ?? false;
@@ -27,12 +37,14 @@ abstract final class IslandOverlay {
     required String title,
     String? cover,
     required bool playing,
+    required bool hasQueue,
   }) async {
     try {
       await _ch.invokeMethod('show', {
         'title': title,
         'cover': cover,
         'playing': playing,
+        'hasQueue': hasQueue,
       });
     } catch (_) {}
   }
@@ -42,12 +54,14 @@ abstract final class IslandOverlay {
     required String title,
     String? cover,
     required bool playing,
+    required bool hasQueue,
   }) async {
     try {
       await _ch.invokeMethod('update', {
         'title': title,
         'cover': cover,
         'playing': playing,
+        'hasQueue': hasQueue,
       });
     } catch (_) {}
   }

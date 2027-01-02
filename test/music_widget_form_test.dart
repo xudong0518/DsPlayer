@@ -105,4 +105,23 @@ void main() {
       }
     });
   });
+
+  group('后台灵动岛控制键', () {
+    test('动作名解析 prev/playPause/next，未知返回 null', () {
+      expect(islandControlActionOf('prev'), IslandControlAction.prev);
+      expect(
+        islandControlActionOf('playPause'),
+        IslandControlAction.playPause,
+      );
+      expect(islandControlActionOf('next'), IslandControlAction.next);
+      expect(islandControlActionOf(''), isNull);
+      expect(islandControlActionOf(null), isNull);
+      expect(islandControlActionOf('stop'), isNull);
+    });
+
+    test('有队列才可用，无队列禁用', () {
+      expect(islandControlsEnabled(hasQueue: true), isTrue);
+      expect(islandControlsEnabled(hasQueue: false), isFalse);
+    });
+  });
 }

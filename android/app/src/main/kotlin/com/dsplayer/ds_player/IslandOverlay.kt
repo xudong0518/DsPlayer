@@ -44,6 +44,12 @@ object IslandOverlay {
     private var root: LinearLayout? = null
     private var titleView: TextView? = null
     private var playView: TextView? = null
+    private var prevView: TextView? = null
+    private var nextView: TextView? = null
+
+    /** 控制键回调（MainActivity 注入，经 MethodChannel 回 Dart 分发） */
+    @JvmField
+    var onControl: ((String) -> Unit)? = null
     private var coverView: ImageView? = null
     private var shown = false
     private var loadedCoverUrl: String? = null
@@ -61,14 +67,14 @@ object IslandOverlay {
 
     /** 退后台呈现（已显示则仅更新内容）；未授权静默跳过 */
     @JvmStatic
-    fun show(ctx: Context, title: String, cover: String?, playing: Boolean) {
+    fun show(ctx: Context, title: String, cover: String?, playing: Boolean, hasQueue: Boolean) {
         if (!isPermission(ctx)) return
         main.post {
             try {
                 val c = ctx.applicationContext
                 appCtx = c
                 if (root == null) build(c)
-                apply(title, cover, playing)
+                apply(title, cover, playing, hasQueue)
                 val manager = wm ?: c.getSystemService(Context.WINDOW_SERVICE) as WindowManager
                 wm = manager
                 if (!shown) {
@@ -86,12 +92,12 @@ object IslandOverlay {
 
     /** 曲目/播放态变化跟随（未显示时 no-op） */
     @JvmStatic
-    fun update(ctx: Context, title: String, cover: String?, playing: Boolean) {
+    fun update(ctx: Context, title: String, cover: String?, playing: Boolean, hasQueue: Boolean) {
         if (!shown) return
         main.post {
             if (shown) {
                 try {
-                    apply(title, cover, playing)
+                    apply(title, cover, playing, hasQueue)
                 } catch (_: Exception) {
                 }
             }
@@ -177,26 +183,46 @@ object IslandOverlay {
             ellipsize = TextUtils.TruncateAt.END
             maxWidth = (120 * d).toInt()
         }
-        val play = TextView(ctx).apply {
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { marginStart = pad }
-        }
+        fun controlBtn(label: String, action: String): TextView =
+            TextView(ctx).apply {
+                text = label
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                gravity = Gravity.CENTER
+                // 触摸区约 32dp 见方，与岛身点击（拉起 app）互不冲突：
+                // 子 View 消费点击，不冒泡到 panel
+                layoutParams = LinearLayout.LayoutParams(
+                    (32 * d).toInt(), (32 * d).toInt(),
+                )
+                isClickable = true
+                setOnClickListener { onControl?.invoke(action) }
+            }
+        val prev = controlBtn("⏮", "prev")
+        val play = controlBtn("▶", "playPause")
+        val next = controlBtn("⏭", "next")
         panel.addView(iv)
         panel.addView(tv)
+        panel.addView(prev)
         panel.addView(play)
+        panel.addView(next)
         root = panel
         coverView = iv
         titleView = tv
+        prevView = prev
         playView = play
+        nextView = next
     }
 
-    private fun apply(title: String, cover: String?, playing: Boolean) {
+    private fun apply(
+        title: String, cover: String?, playing: Boolean, hasQueue: Boolean,
+    ) {
         titleView?.text = title
         playView?.text = if (playing) "❚❚" else "▶"
+        // 无队列：控制键禁用置灰（岛仅作回前台入口），点击无副作用
+        for (b in listOf(prevView, playView, nextView)) {
+            b?.isEnabled = hasQueue
+            b?.alpha = if (hasQueue) 1f else 0.35f
+        }
         val iv = coverView
         if (iv == null || cover.isNullOrEmpty()) {
             iv?.setImageDrawable(null)

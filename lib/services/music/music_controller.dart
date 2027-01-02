@@ -108,6 +108,28 @@ class MusicController extends GetxService {
         .values[Pref.musicRepeatMode.clamp(0, PlayRepeatMode.values.length - 1)];
     shuffle.value = Pref.musicShuffle;
     widgetForm.value = _loadWidgetForm();
+    if (Platform.isAndroid) {
+      IslandOverlay.setControlHandler(_onIslandControl);
+    }
+  }
+
+  /// 后台灵动岛控制键分发：无队列忽略（按钮原生侧已禁用，双保险）
+  void _onIslandControl(String name) {
+    final action = islandControlActionOf(name);
+    if (action == null || !islandControlsEnabled(hasQueue: isActive)) {
+      return;
+    }
+    unawaited(() async {
+      switch (action) {
+        case IslandControlAction.prev:
+          await playPrev();
+        case IslandControlAction.playPause:
+          await playPause();
+        case IslandControlAction.next:
+          await playNext();
+      }
+      updateIslandOverlay();
+    }());
   }
 
   /// 形态装载：新键优先；未写入（老版本升级）→ 旧双开关迁移
@@ -801,6 +823,7 @@ class MusicController extends GetxService {
         title: current?.title ?? 'DsPlayer',
         cover: current?.cover,
         playing: isPlaying,
+        hasQueue: isActive,
       );
     } else {
       IslandOverlay.hide();
@@ -817,6 +840,7 @@ class MusicController extends GetxService {
       title: current?.title ?? 'DsPlayer',
       cover: current?.cover,
       playing: isPlaying,
+      hasQueue: isActive,
     );
   }
 
