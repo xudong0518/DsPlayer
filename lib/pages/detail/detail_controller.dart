@@ -51,7 +51,8 @@ import 'package:ds_player/services/music/music_controller.dart';
 import 'package:ds_player/services/pan/pan_play_first.dart';
 import 'package:ds_player/services/site/local_source_limits.dart';
 import 'package:ds_player/services/py_plugin/py_plugin_manager.dart';
-import 'package:ds_player/services/music/music_track.dart' show musicAudioExtOf;
+import 'package:ds_player/services/music/music_track.dart'
+    show isMusicSiteForAudio, musicAudioExtOf;
 import 'package:ds_player/services/history_service.dart';
 import 'package:ds_player/services/media/traffic_stat.dart';
 import 'package:ds_player/services/media/net_speed.dart';
@@ -2589,8 +2590,7 @@ class DetailController extends GetxController {
   /// （kg.php?type=mp3 302→mp3），后缀白名单会整类漏掉，故音乐源免后缀
   /// 门禁直接接管（非音乐源仍严格走白名单，防普通影视误分流）
   bool _isMusicSite() =>
-      const ['音乐', '听', '听书'].contains(site.category) ||
-      site.name.contains('[听]');
+      isMusicSiteForAudio(category: site.category, name: site.name);
 
   /// 音乐分流判定 + 接管（docs/music/MUSIC-PLAYER-DESIGN.md §四，单点收口）：
   /// 开关关 / 产物非音频直链返回 false（照旧视频）。判定链 §六：

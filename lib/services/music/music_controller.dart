@@ -348,6 +348,7 @@ class MusicController extends GetxService {
       siteName: b.site.name,
       siteApi: b.site.api,
       siteExt: b.site.ext,
+      siteCategory: b.site.category,
       sourceType: b.site.sourceType,
       vodName: b.vod.vodName,
       resolveUrl: url,
@@ -491,8 +492,17 @@ class MusicController extends GetxService {
           }
         }
       }
-      // music:// 显式音频声明（resolver 已剥前缀）：无后缀也放行
-      if (ext == null && !result.musicHint) return null;
+      // 放行判定与详情页接管同口径：后缀 / music:// 声明 / 音乐源免门禁。
+      // 只放行首曲、后续 pending 曲按后缀判死会连播每首播完就停
+      if (!musicResolveAccepts(
+        ext: ext,
+        musicHint: result.musicHint,
+        directHttp: url.startsWith('http'),
+        siteCategory: track.siteCategory,
+        siteName: track.siteName,
+      )) {
+        return null;
+      }
       return track.resolved(
           url: url,
           headers: headers,

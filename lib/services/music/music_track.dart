@@ -35,6 +35,31 @@ String? musicAudioExtOf(String url) {
   return kMusicAudioExt.contains(ext) ? ext : null;
 }
 
+/// 音乐源判定（drpyS `类型` 字段 + 源名 [听] 标签）：音乐源 direct 产物
+/// 语义上就是音频，php 中转/无后缀直链常态存在，后缀白名单会整类漏掉。
+/// 详情页分流接管与队列懒解析**必须同口径**——曾只有接管放行、后续
+/// pending 曲懒解析仍按后缀判非音频置灰跳过，连播每首播完就停
+/// （kw(WEB) 酷我真机实锤）。
+bool isMusicSiteForAudio({String? category, String? name}) =>
+    const ['音乐', '听', '听书'].contains(category) ||
+    (name?.contains('[听]') ?? false);
+
+/// 懒解析产物音频放行判定：后缀命中 / music:// 显式声明 / 音乐源免门禁 /
+/// 已在音乐队列内的 direct http 产物，任一放行。pending 曲只来自详情页
+/// 已判定接管的整季入队（首曲已过分流判定），同线路后续曲同性质——
+/// 再按后缀判死只会连播中断；真非音频产物装载失败走 load 错误跳过链。
+bool musicResolveAccepts({
+  required String? ext,
+  required bool musicHint,
+  required bool directHttp,
+  String? siteCategory,
+  String? siteName,
+}) =>
+    ext != null ||
+    musicHint ||
+    directHttp ||
+    isMusicSiteForAudio(category: siteCategory, name: siteName);
+
 /// 收藏/去重键：url md5（设计 §五——Hive 盒 key 天然去重）
 String musicTrackId(String url) => md5.convert(utf8.encode(url)).toString();
 
@@ -114,6 +139,10 @@ class MusicTrack {
   final String? siteApi;
   final String? siteExt;
 
+  /// 源类别（T4Site.category，懒解析音乐源免后缀门禁判定用；不进 JSON，
+  /// 收藏轨恒已解析不会再解析）
+  final String? siteCategory;
+
   /// 剧名（回跳详情页显示）
   final String? vodName;
 
@@ -156,6 +185,7 @@ class MusicTrack {
     this.siteName,
     this.siteApi,
     this.siteExt,
+    this.siteCategory,
     this.vodName,
     this.resolveUrl,
     this.lineName,
@@ -204,6 +234,7 @@ class MusicTrack {
         siteName: siteName,
         siteApi: siteApi,
         siteExt: siteExt,
+        siteCategory: siteCategory,
         vodName: vodName,
         // 解析素材与源运行时类型随副本保留：直链失效时仍有再解析凭据，
         // 重建 T4Site 时 sourceType 不丢（引擎类源解析通道分发依据）
@@ -233,6 +264,7 @@ class MusicTrack {
         siteName: siteName,
         siteApi: siteApi,
         siteExt: siteExt,
+        siteCategory: siteCategory,
         vodName: vodName,
         resolveUrl: resolveUrl,
         lineName: lineName,
@@ -260,6 +292,7 @@ class MusicTrack {
         siteName: siteName,
         siteApi: siteApi,
         siteExt: siteExt,
+        siteCategory: siteCategory,
         vodName: vodName,
         resolveUrl: resolveUrl,
         lineName: lineName,
