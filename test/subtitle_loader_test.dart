@@ -75,7 +75,7 @@ void main() {
     });
 
     tearDown(() async {
-      if (await tmp.exists()) await tmp.delete(recursive: true);
+      if (tmp.existsSync()) await tmp.delete(recursive: true);
     });
 
     SubEntry entryOf(String id) => SubEntry(

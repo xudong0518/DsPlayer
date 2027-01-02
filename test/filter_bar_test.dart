@@ -14,7 +14,7 @@ import 'package:material_ui/material_ui.dart' show GlobalMaterialLocalizations;
 /// 点击即生效）。面板走 showAppSheetBox → fork showModalBottomSheet，
 /// 本地化 delegates 必须双注册（真机 main.dart 同款，缺一则红屏）。
 void main() {
-  const groups = <T4FilterGroup>[
+  final groups = <T4FilterGroup>[
     T4FilterGroup(key: 'type', name: '类型', options: [
       T4FilterOption(value: '', label: '全部'),
       T4FilterOption(value: 'act', label: '动作片'),

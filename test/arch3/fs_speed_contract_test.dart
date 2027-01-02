@@ -99,8 +99,8 @@ void main() {
     expect(ijk, contains('const int bridgeFsStepIntervalMs = 200;'));
     expect(ijk, contains('_fsSpeedAnchorAtMs += bridgeFsStepIntervalMs;'));
     expect(ijk, contains('_fsStepSeekInFlight'));
-    expect(ijk, contains('fails=$_fsStepSeekFails'));
-    expect(ijk, contains('skips=$_fsStepSkips'));
+    expect(ijk, contains('fails=\$_fsStepSeekFails'));
+    expect(ijk, contains('skips=\$_fsStepSkips'));
     expect(ijk, contains('_fsSpeedAnchorPosMs = position.inMilliseconds;'));
     final pubspec = src('pubspec.yaml');
     expect(pubspec, contains('version: 1.3.71+199'));

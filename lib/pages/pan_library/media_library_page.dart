@@ -210,7 +210,7 @@ class _MediaLibraryPageState extends State<MediaLibraryPage> {
       width: w,
       height: h,
       fit: BoxFit.cover,
-      errorBuilder: (_, __, ___) => placeholder,
+      errorBuilder: (_, _, _) => placeholder,
     );
   }
 

@@ -104,7 +104,7 @@ void main() {
       target = File('${base.path}/${QuarkCookieSync.relativePath}');
     });
     tearDown(() async {
-      if (await base.exists()) await base.delete(recursive: true);
+      if (base.existsSync()) await base.delete(recursive: true);
     });
 
     test('已登录写入 <base>/aowu/quark.cookie 纯 cookie 串，重复同步幂等',
@@ -134,13 +134,13 @@ void main() {
     test('失效清理文件；登出（无账号+clear）清理；无账号默认保留 jar 原生',
         () async {
       await QuarkCookieSync.sync(account: _account(), baseDir: base);
-      expect(await target.exists(), isTrue);
+      expect(target.existsSync(), isTrue);
       expect(
         await QuarkCookieSync.sync(
             account: _account(invalid: true), baseDir: base),
         QuarkCookieSyncResult.cleared,
       );
-      expect(await target.exists(), isFalse);
+      expect(target.existsSync(), isFalse);
 
       await QuarkCookieSync.sync(account: _account(), baseDir: base);
       // 启动/点集兜底的无账号同步不删（jar 配置中心原生登录）
@@ -148,14 +148,14 @@ void main() {
         await QuarkCookieSync.sync(account: null, baseDir: base),
         QuarkCookieSyncResult.keptNoAccount,
       );
-      expect(await target.exists(), isTrue);
+      expect(target.existsSync(), isTrue);
       // 壳子登出动作才清理
       expect(
         await QuarkCookieSync.sync(
             account: null, baseDir: base, clearWhenNoAccount: true),
         QuarkCookieSyncResult.cleared,
       );
-      expect(await target.exists(), isFalse);
+      expect(target.existsSync(), isFalse);
     });
 
     test('已登录但凭据无 __puus：不写、不覆盖已有文件', () async {
@@ -204,7 +204,7 @@ void main() {
       marker = File('${base.path}/${QuarkCookieSync.markerRelativePath}');
     });
     tearDown(() async {
-      if (await base.exists()) await base.delete(recursive: true);
+      if (base.existsSync()) await base.delete(recursive: true);
     });
 
     test('开关关不写；无文件时跳过', () async {
@@ -213,7 +213,7 @@ void main() {
             account: _account(), baseDir: base, takeoverOn: false),
         QuarkCookieSyncResult.skippedTakeoverOff,
       );
-      expect(await target.exists(), isFalse);
+      expect(target.existsSync(), isFalse);
     });
 
     test('开时写+落 marker 指纹（不含原文）；关时删文件与 marker', () async {
@@ -222,7 +222,7 @@ void main() {
             account: _account(), baseDir: base, takeoverOn: true),
         QuarkCookieSyncResult.written,
       );
-      expect(await marker.exists(), isTrue);
+      expect(marker.existsSync(), isTrue);
       final markerText = await marker.readAsString();
       expect(markerText.startsWith('sha256:'), isTrue);
       expect(markerText.contains('puus-secret-value'), isFalse);
@@ -232,8 +232,8 @@ void main() {
             account: _account(), baseDir: base, takeoverOn: false),
         QuarkCookieSyncResult.cleared,
       );
-      expect(await target.exists(), isFalse);
-      expect(await marker.exists(), isFalse);
+      expect(target.existsSync(), isFalse);
+      expect(marker.existsSync(), isFalse);
 
       // 再开恢复写入（关→开立即同步的同一路径）
       expect(
@@ -252,7 +252,7 @@ void main() {
             account: _account(), baseDir: base, takeoverOn: false),
         QuarkCookieSyncResult.cleared,
       );
-      expect(await target.exists(), isFalse);
+      expect(target.existsSync(), isFalse);
     });
 
     test('旧版无 marker 文件：开时幂等认领补 marker，之后关可删', () async {
@@ -263,13 +263,13 @@ void main() {
             account: _account(), baseDir: base, takeoverOn: true),
         QuarkCookieSyncResult.unchanged,
       );
-      expect(await marker.exists(), isTrue);
+      expect(marker.existsSync(), isTrue);
       expect(
         await QuarkCookieSync.sync(
             account: null, baseDir: base, takeoverOn: false),
         QuarkCookieSyncResult.cleared,
       );
-      expect(await target.exists(), isFalse);
+      expect(target.existsSync(), isFalse);
     });
 
     test('jar 原生登录（内容不同、无 marker）关时不误删', () async {
@@ -295,8 +295,8 @@ void main() {
         ),
         QuarkCookieSyncResult.cleared,
       );
-      expect(await target.exists(), isFalse);
-      expect(await marker.exists(), isFalse);
+      expect(target.existsSync(), isFalse);
+      expect(marker.existsSync(), isFalse);
     });
 
     test('开关关跳过/删除各记一行 pan 日志且不含 cookie 原文', () async {

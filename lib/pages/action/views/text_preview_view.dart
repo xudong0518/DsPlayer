@@ -54,7 +54,7 @@ class _TextPreviewViewState extends State<TextPreviewView> {
     }
     try {
       final f = File(path);
-      final total = await f.length();
+      final total = f.lengthSync();
       // 区间读前 2MB（大文件不整载进内存）
       final builder = BytesBuilder(copy: false);
       await for (final chunk in f.openRead(
