@@ -5,7 +5,7 @@ import 'package:ds_player/models/common/play_repeat_mode.dart';
 import 'package:ds_player/models/t4/t4.dart';
 import 'package:ds_player/router/app_pages.dart';
 import 'package:ds_player/services/log/log_bus.dart';
-import 'package:ds_player/services/log/log_level.dart';
+import 'package:ds_player/services/log/log_level.dart' as ds_log;
 import 'package:ds_player/services/media/image_cache.dart';
 import 'package:ds_player/services/site/local_source_limits.dart';
 import 'package:ds_player/services/music/media_notif.dart';
@@ -518,12 +518,12 @@ class MusicController extends GetxService {
           lrc: result.lrc,
           pic: result.pic);
     } on TimeoutException {
-      LogBus.instance.log(LogLevel.warn, 'music',
+      LogBus.instance.log(ds_log.LogLevel.warn, 'music',
           '懒解析超时: ${track.title} site=${track.siteName}');
       return null;
     } catch (e) {
       debugPrint('[DSDEBUG] music resolve error: $e');
-      LogBus.instance.log(LogLevel.warn, 'music',
+      LogBus.instance.log(ds_log.LogLevel.warn, 'music',
           '懒解析失败: ${track.title} site=${track.siteName} err=$e');
       return null;
     }
@@ -541,7 +541,7 @@ class MusicController extends GetxService {
   }
 
   void _onLoadError(MusicTrack track, String message) {
-    LogBus.instance.log(LogLevel.warn, 'music',
+    LogBus.instance.log(ds_log.LogLevel.warn, 'music',
         '装载失败: ${track.title} streak=${_errorStreak + 1} err=$message');
     // 失效检测（设计 §六-5）：置灰标记不自动删除；自动推进防卡死，
     // 连续失败最多 3 次后停止（todo8#3：防全坏队列无限跳歌死循环）。
