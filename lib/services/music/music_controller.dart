@@ -19,7 +19,6 @@ import 'package:ds_player/services/t4/play_resolver.dart';
 import 'package:ds_player/services/t4/t4_client.dart';
 import 'package:ds_player/services/media/traffic_stat.dart';
 import 'package:ds_player/utils/storage_pref.dart';
-import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 
@@ -176,6 +175,7 @@ class MusicController extends GetxService {
     )..replaceAll(tracks, startIndex: startIndex);
     queue.assignAll(tracks);
     _artPath.value = '';
+    _log('接管入队: ${site.name} ${vod.vodName} 共${tracks.length}首 起播${startIndex + 1}');
     await _playAt(_q.index);
   }
 
@@ -403,6 +403,8 @@ class MusicController extends GetxService {
     _artPath.value = '';
     unawaited(_fetchArt(track));
     _publishTrack(track);
+    _log('装载: ${track.title} pending=${track.pending != null} url形态=${track.url.split('?').first}');
+    BackgroundPlay.holdForMusic();
     try {
       // 弱网下 just_audio 的 setAudioSource 会挂到平台真正起播，无超时
       // 则整条起播链卡死（resolving/切歌全冻结）；20s 与 resolve 同款。
@@ -424,7 +426,7 @@ class MusicController extends GetxService {
       unawaited(_ensureCore.stop()); // 超时轮的装载可能仍挂在后台，掐掉防串音
       _onLoadError(track, '起播超时');
     } catch (e) {
-      debugPrint('[DSDEBUG] music load error: $e');
+      _log('装载异常: ${track.title} err=$e', warn: true);
       _onLoadError(track, '$e');
     }
   }
@@ -528,11 +530,11 @@ class MusicController extends GetxService {
           pic: result.pic);
     } on TimeoutException {
       _lastResolveError = '解析超时';
-      debugPrint('[music] 懒解析超时: ${track.title} site=${track.siteName}');
+      _log('懒解析超时: ${track.title} site=${track.siteName}', warn: true);
       return null;
     } catch (e) {
       _lastResolveError = '$e';
-      debugPrint('[music] 懒解析失败: ${track.title} site=${track.siteName} err=$e');
+      _log('懒解析失败: ${track.title} site=${track.siteName} err=$e', warn: true);
       return null;
     }
   }
@@ -549,7 +551,7 @@ class MusicController extends GetxService {
   }
 
   void _onLoadError(MusicTrack track, String message) {
-    debugPrint('[music] 装载失败: ${track.title} streak=${_errorStreak + 1} err=$message');
+    _log('装载失败: ${track.title} streak=${_errorStreak + 1} err=$message', warn: true);
     // 失效检测（设计 §六-5）：置灰标记不自动删除；自动推进防卡死，
     // 连续失败最多 3 次后停止（todo8#3：防全坏队列无限跳歌死循环）。
     // 归因定位：按出错轨道对象/id 找位置——连锁跳转推进很快，用 _q.index
@@ -627,6 +629,7 @@ class MusicController extends GetxService {
     if (target == null || target == _q.index) return;
     final track = _q.tracks[target];
     if (track.pending == null) return;
+    _log('预解析下一首开始: ${track.title}');
     final seq = ++_prefetchSeq;
     final resolved = await _resolvePendingOnce(track, _resolveSeq);
     if (seq != _prefetchSeq) return;
@@ -674,6 +677,21 @@ class MusicController extends GetxService {
     positionMs.value = 0;
     _publishProgress(force: true);
     SmartDialog.showToast(reason);
+  }
+
+  /// 退后台/锁屏：证据落日志 + 再 hold 前台服务 + 重发媒体通知 playing 态
+  /// （audio_service 前台服务靠 playbackState.playing 维持，起播期 buffering
+  /// 发布 playing=false 时退后台易被系统冻结）
+  void onAppBackground(String state) {
+    if (queue.isEmpty) return;
+    _log('退后台($state): ${current?.title} state=${playState.value} '
+        'pos=${positionMs.value} handler=${_handler != null}');
+    if (playState.value == MusicPlayState.playing ||
+        playState.value == MusicPlayState.buffering) {
+      BackgroundPlay.holdForMusic();
+      _publishTrack(current);
+      _publishProgress(force: true);
+    }
   }
 
   // ============ 对外控制（UI/系统会话/自动化共用）============
@@ -879,7 +897,8 @@ class MusicController extends GetxService {
     }
     _handler?.publishTrack(
       track: track,
-      playing: playState.value == MusicPlayState.playing,
+      playing: playState.value == MusicPlayState.playing ||
+          playState.value == MusicPlayState.buffering,
       buffering: playState.value == MusicPlayState.buffering,
       positionMs: positionMs.value,
       durationMs: durationMs.value,
@@ -898,7 +917,8 @@ class MusicController extends GetxService {
     }
     _lastProgressPublish = now;
     _handler?.publishProgress(
-      playing: playState.value == MusicPlayState.playing,
+      playing: playState.value == MusicPlayState.playing ||
+          playState.value == MusicPlayState.buffering,
       buffering: playState.value == MusicPlayState.buffering,
       positionMs: positionMs.value,
       durationMs: durationMs.value,

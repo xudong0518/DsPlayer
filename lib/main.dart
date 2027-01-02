@@ -328,12 +328,18 @@ Future<void> _bootstrap() async {
   // 后台播放由 audio_service 媒体通知 + BackgroundPlay 前台服务保活，无悬浮窗
   AppLifecycleListener(
     onHide: () {
+      if (Get.isRegistered<MusicController>()) {
+        MusicController.to.onAppBackground('hide');
+      }
       PanDriverGuard.onPause();
       // L1 防损层统一拍点（G3）：全部备份实例退后台各拍一次快照
       DataGuard.snapshotAll();
     },
     // 单语句 lambda 直接 tearoff（unnecessary_lambdas）
     onPause: () {
+      if (Get.isRegistered<MusicController>()) {
+        MusicController.to.onAppBackground('pause');
+      }
       PanDriverGuard.onPause();
       DataGuard.snapshotAll();
       // onHide 已呈现则原生侧仅更新内容；onHide 通道丢失时此处兜底再触发

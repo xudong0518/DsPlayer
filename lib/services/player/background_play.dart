@@ -4,6 +4,8 @@ import 'package:flutter/services.dart' show MethodChannel;
 
 import 'package:ds_player/services/qjs_plugin/qjs_plugin_manager.dart'
     show LocalGatewayPort;
+import 'package:ds_player/services/log/log_bus.dart';
+import 'package:ds_player/services/log/log_level.dart';
 import 'package:ds_player/utils/storage_pref.dart';
 
 /// 后台播放前台服务桥：锁屏/切后台保活（听歌场景）。
@@ -31,13 +33,23 @@ abstract final class BackgroundPlay {
   }
 
   static Future<void> startIfEnabled() async {
-    if (!Platform.isAndroid || !Pref.backgroundPlay) return;
+    if (!Platform.isAndroid) return;
+    if (!Pref.backgroundPlay) {
+      LogBus.instance.log(LogLevel.warn, 'music',
+          '后台保活未启动: 后台播放开关关（设置→播放器→后台播放）');
+      return;
+    }
     try {
-      await _channel.invokeMethod<bool>(
+      final ok = await _channel.invokeMethod<bool>(
         'start',
         {'gw': await LocalGatewayPort.lanUrl()},
       );
-    } catch (_) {}
+      LogBus.instance
+          .log(LogLevel.info, 'music', '后台保活前台服务 start=$ok hold=$_musicHold');
+    } catch (e) {
+      LogBus.instance
+          .log(LogLevel.warn, 'music', '后台保活前台服务启动失败: $e');
+    }
   }
 
   static Future<void> stop() async {

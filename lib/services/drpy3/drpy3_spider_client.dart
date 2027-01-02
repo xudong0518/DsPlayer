@@ -100,12 +100,8 @@ class Drpy3SpiderClient {
         localDir: site.sourceType == 'drpy3-local'
             ? File(site.api).parent.path
             : null);
-    try {
-      await Drpy3Service.call(site.key, 'init', ['']);
-    } catch (e) {
-      // init 可选环节：失败不阻断（登录/取 token 类副作用源自行容错）
-      debugPrint('[drpy3] ${site.key} init 失败（忽略）: $e');
-    }
+    // 不再补调 init('')：bundle 装载 _warm 已以 load extend 调 def.init，
+    // 补调空串会把 this.extend 覆盖成 '' 并二次 init（写死配置源被冲掉）
   }
 
   Future<String> _readSource() async {

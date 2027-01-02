@@ -33,6 +33,38 @@ import 'package:path_provider/path_provider.dart' show getTemporaryDirectory;
 /// 调用点契约不变：call 抛 Drpy3Exception（结构化字段）；超时统一走
 /// LocalSourceLimits 档位表（call 与 callDynamic 同口径，2026-10-17
 /// 本地源限速；网关侧不再包外层超时）。
+
+/// extend 规范化（真机实锤：本地源 ext 存成 '{}' 对象形态时，源 init 收到
+/// 对象覆盖写死配置，category 报 [object Object]）：空对象/空数组/空串
+/// → null（源内写死默认值保留）；对象含 share/url/link/ext 字符串字段
+/// → 取该字符串；其余对象原样（真配置对象源不受影响）。字符串是 JSON
+/// 对象文本时先解码再同口径判定。
+Object? normalizeDrpy3Extend(Object? extend) {
+  if (extend == null) return null;
+  if (extend is String) {
+    final t = extend.trim();
+    if (t.isEmpty || t == '{}' || t == '[]' || t == 'null') return null;
+    if (t.startsWith('{')) {
+      try {
+        return normalizeDrpy3Extend(jsonDecode(t));
+      } catch (_) {
+        return extend;
+      }
+    }
+    return extend;
+  }
+  if (extend is Map) {
+    if (extend.isEmpty) return null;
+    for (final k in const ['share', 'url', 'link', 'ext']) {
+      final v = extend[k];
+      if (v is String && v.trim().isNotEmpty) return v;
+    }
+    return extend;
+  }
+  if (extend is List && extend.isEmpty) return null;
+  return extend;
+}
+
 abstract final class Drpy3Service {
   // ── worker isolate 状态 ──
   static Isolate? _worker;
@@ -108,7 +140,7 @@ abstract final class Drpy3Service {
     await _rpc('load', {
       'key': key,
       'code': code,
-      'extend': ?extend,
+      'extend': ?normalizeDrpy3Extend(extend),
       'localDir': ?localDir,
       'localModules': ?localModules,
       'snapshot': ?_snapshotFor(key),
